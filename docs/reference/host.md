@@ -95,7 +95,7 @@ The unit of such a task is the unit of "A task", with these differences:
   `ignore-cgroups`: `runsc` makes no cgroup, and its processes stay in the unit of the task, where the limits of the realm bind them and a stop or a kill of the unit ends them.
   `host-uds=open`: the task connects to its socket, which a process of the host holds.
   `host-uds=all` in its place for a task that serves a name, so that the host connects to the socket that the task binds, and for an attached task.
-  `network=host` for a task with tethers: the task uses the network stack of the host's kernel in the namespace of its tethers.
+  `network=host` for a task with tethers: the task uses the network stack of the host's kernel in the task's network namespace, which `sealab-tether` makes.
 - The image `sealab` comes to `/run/sealab-bin` by a bind, read-only.
   podman gives an image mount to the runtime as a mount of the type `overlay`, and `runsc` does not make it.
   So the unit's shell mounts the image with `podman image mount` and gives the run a bind of that mount.

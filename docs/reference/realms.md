@@ -809,7 +809,7 @@ Under `sandbox`:
   A database that two such tasks share, such as SQLite, is not safe.
 - A task has no device: a start that names one is refused, and `/dev/kvm` does not open.
 - A task receives a descriptor over a unix socket, and cannot send one.
-- A task with a tether uses the network stack of the host's kernel, in the namespace of its tethers.
+- A task with a tether uses the network stack of the host's kernel, in the task's network namespace, which `sealab-tether` makes.
   A task with no tether uses gVisor's own network stack.
 - A task reads the kernel release `4.19.0-gvisor`.
 - Work that is dense in system calls is slower, and a task's memory and processor time count the processes of the sandbox too.

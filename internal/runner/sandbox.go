@@ -74,10 +74,12 @@ func (r *Runner) sandboxRuntime(in StartInput) (string, error) {
 		options = append(options, "--runtime-flag=host-uds=open")
 	}
 	if len(in.Tethers) > 0 {
-		// The network of a tether is in the namespace that sealab-tether
-		// made, and gVisor's own network stack does not work with it. The
-		// task then uses the network stack of the host's kernel in that
-		// namespace. A task with no tether keeps gVisor's own.
+		// A task with tethers uses the network stack of the host's kernel,
+		// in the network namespace that sealab-tether makes for the task.
+		// gVisor's own stack on the task's end of the pair is tried with a
+		// stand-in for the gate, and not with the gate
+		// (tether/rfcs/0002-the-two-namespaces.md, "The layout"). A task with
+		// no tether keeps gVisor's own.
 		options = append(options, "--runtime-flag=network=host")
 	}
 	return strings.Join(options, " "), nil
