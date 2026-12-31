@@ -250,18 +250,21 @@ func (rs *realmState) get(id string) *entry {
 // 1,000, and gives the traces that they name to the tick.
 func (tv *traceView) runDiscover(path, reader string) {
 	tv.followOn(tv.ctx, path, reader, maxExports, nil, "the Follow of the exports of this path", func(fl followLine) {
-		for _, id := range tracesOf(fl) {
-			tv.rs.addPending(id)
-		}
+		tv.rs.addPending(tracesOf(fl))
 	})
 }
 
-func (rs *realmState) addPending(id string) {
+// addPending holds the traces of one line of Follow for the next tick. One
+// tick takes them all: a tick that took a part could read a trace of that part
+// before the view knew the newer ones of the line.
+func (rs *realmState) addPending(ids []string) {
 	rs.pendMu.Lock()
 	defer rs.pendMu.Unlock()
-	if !rs.pendSet[id] {
-		rs.pendSet[id] = true
-		rs.pend = append(rs.pend, id)
+	for _, id := range ids {
+		if !rs.pendSet[id] {
+			rs.pendSet[id] = true
+			rs.pend = append(rs.pend, id)
+		}
 	}
 }
 

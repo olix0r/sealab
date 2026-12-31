@@ -239,11 +239,16 @@ func TestAFoldedTraceThatEndedIsReadOnce(t *testing.T) {
 	}
 }
 
-// 201 traces: the view holds the newest 200, says so, and reads the oldest
-// not at all.
+// 201 traces: the view holds the newest 200, says so, and reads the oldest not
+// at all. One line of Follow names them all: a view that hears of them in parts
+// can read the oldest before it hears of 200 newer ones.
 func TestTheViewOfTheHostHoldsTheNewest200Traces(t *testing.T) {
-	traces, lines := jobs(201, false)
-	h := realmHost(traces, lines...)
+	traces, _ := jobs(201, false)
+	var spans []string
+	for i := range 201 {
+		spans = append(spans, otlpSpan(fmt.Sprintf("%032x", i+1), sid(i+1), fmt.Sprintf("job-%d", i)))
+	}
+	h := realmHost(traces, exportLine("/x", spans...))
 	sim := hostScreen(t, h, 140, 30)
 	wait(t, sim, "job-200")
 	wait(t, sim, "newest 200 of 201 traces")
