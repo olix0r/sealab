@@ -253,6 +253,13 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 	return err
 }
 
+// stopScript is the script of a unit's ExecStop, whose arguments are the Stop
+// command. It runs none once the main process has exited, which systemd says in
+// EXIT_CODE: ExecStopPost follows, and runs the command. A main process that a
+// signal ended can leave processes, which the command ends with more care than
+// systemd's SIGKILL, so the script runs it then.
+const stopScript = `[ "$EXIT_CODE" = exited ] || exec "$@"`
+
 // serviceProps are the properties of the transient service that Start makes.
 func serviceProps(slice, description string, cmd Command) []property {
 	props := []property{
@@ -287,13 +294,16 @@ func serviceProps(slice, description string, cmd Command) []property {
 	if cmd.Stdin != nil {
 		props = append(props, property{"StandardInputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(cmd.Stdin.Fd()))})
 	}
-	// systemd runs ExecStop only for a unit that became active, and
-	// ExecStopPost after every end of the unit, also a kill and a failed
-	// start. A failure in ExecStopPost must not turn a service that exited
+	// systemd runs ExecStop only for a unit that became active, also one whose
+	// main process has exited, and ExecStopPost after every end of the unit,
+	// also a kill and a failed start. So ExecStopPost runs the Stop command in
+	// each case, and ExecStop for a main process that has not exited, which
+	// stopScript decides. A failure in ExecStopPost must not turn a service that exited
 	// with status 0 into a failed unit.
 	var post []execCommand
 	if len(cmd.Stop) > 0 {
-		props = append(props, property{"ExecStopEx", dbus.MakeVariant(newExecCommand(cmd.Stop, false))})
+		stop := append([]string{"/bin/sh", "-c", stopScript, "sh"}, cmd.Stop...)
+		props = append(props, property{"ExecStopEx", dbus.MakeVariant(newExecCommand(stop, false))})
 		post = newExecCommand(cmd.Stop, true)
 	}
 	if len(cmd.After) > 0 {

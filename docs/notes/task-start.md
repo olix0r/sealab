@@ -1,5 +1,10 @@
 # Where the time of a task's start goes
 
+Two proposals of this note are built: the Runner makes its independent asks at the same time, and a task that ends by itself has one `podman rm`.
+Each figure in this note is of the Runner before them.
+No figure of the Runner with them exists: a task's start runs the Runner that the host has installed, so only the host can measure it.
+"What only the host can measure" gives the commands.
+
 A task that runs `true` takes about 480 ms from the start of `sealab task run` to its exit.
 Two steps are the bulk: the Runner's checks before the unit (215 ms), and the wait for the end of the unit after the task's status (134 ms).
 Together they are 350 ms.
@@ -44,7 +49,8 @@ Each row is a realm that differs from the others in one property, in ms.
 | no volume, a tether | 125 | 85 | 99 | 135 | 454 |
 | no volume, sandbox | 123 | 126 | 84 | 205 | 560 |
 
-The checks ask the host one question at a time, and each question is a transient unit (`runner.go`, `start()`).
+Each question of the checks is a transient unit (`runner.go`, `start()`).
+The measured Runner asks one question at a time.
 These are the asks, and what the rows give for them.
 
 - **Volumes**: `podman volume ls` two times, one for each label (`volume.go`, `volumes()`).
@@ -73,7 +79,7 @@ The status reaches the caller 1 ms after the program ends.
 `sealab task run` then asks `Wait` until the Linker holds the end (`task.go`, `settle()`).
 The Linker learns the end from the Runner, which learns it when the unit is inactive.
 Before the unit is inactive, systemd runs its `ExecStop` and its `ExecStopPost`.
-Each is `podman rm --force` (`systemd.go`, `serviceProps()`; `runner.go`, `podmanStopArgs()`).
+In the measured Runner, each is `podman rm --force` (`systemd.go`, `serviceProps()`; `runner.go`, `podmanStopArgs()`).
 `sealab-tether` runs no exit command of `podman`, so `ExecStop` is what removes the container.
 `ExecStopPost` then finds no container, and still starts `podman`.
 
@@ -82,36 +88,40 @@ The measure gives the 134 ms of `settle` as one figure, and does not split it.
 
 ## Proposals
 
-None is built.
+Two are built, and each says so.
 Each saving is an estimate from the figures above, and not a measure.
 
 ### Checks
 
-1. **Ask at the same time.** Run the two `volume ls` and the image inspection together, and the directory asks after the list.
+1. **Ask at the same time.** Built (`runner.go`, `start()`; `volume.go`, `volumes()` and `volumeArgs()`).
+   The two `volume ls`, the image inspection, the certificates, `sealab-tether` and `runsc` are asked together, and the directory asks together after the list.
+   The check for links and the ask for the image's WORKDIR follow them.
    The checks of a realm with one volume go from 215 ms toward 118 ms at best, which is the figure of a realm with no volume: the start still waits for the image inspection.
-   Cost: three `podman` processes at once for each start, which compete for processors and for `podman`'s locks, and more code to order the errors.
+   Cost: several `podman` processes at once for each start, which compete for processors and for `podman`'s locks.
 2. **Ask before the start.** Keep the volume list and the image inspection, and refresh them on `podman`'s events.
-   This saves the 97 ms of the volume lists, which is measured, and the image inspection, which is not: about 190 ms together, if each of the inspection's two `podman` processes costs 45 to 50 ms.
+   The two are asked at the same time, so keeping one of them saves only what it takes longer than the other asks.
+   What keeping both saves is not known.
    Cost: the Runner keeps no list of volumes now, on purpose.
    A stale volume list lets `podman` make an empty volume in silence.
    A stale image answer runs the old image after a build or a pull.
 3. **Ask a service of `podman`.** A long-lived `podman system service` answers without the start of a process.
    This saves part of each 45 ms, and the figure is not known.
    Cost: one more daemon, and a socket that gives all of the account's `podman`.
-4. **Ask the host for `sealab-tether` once.** This saves about 6 ms, by the figures of the two other asks of a shell alone.
+4. **Ask the host for `sealab-tether` once.** The ask is made beside slower ones, so this saves little or no time.
    Cost: a host that loses the program is found at the task's start, and not at the call.
 
 ### Settle
 
-1. **One `podman rm`.** `ExecStop` does nothing when the main process has ended, and leaves the removal to `ExecStopPost`.
-   systemd sets `$EXIT_CODE` for a stop command in that case.
+1. **One `podman rm`.** Built for a task that ends by itself (`systemd.go`, `stopScript`).
+   `ExecStop` runs no `podman` when the main process has exited, which systemd says in `$EXIT_CODE`, and leaves the removal to `ExecStopPost`.
    This saves about 45 ms.
-   Cost: a shell in the stop command, and a stop of a running task must still remove at `ExecStop`.
+   `ExecStopPost` is also what removes the container of a unit that never became active, which has no `ExecStop`.
+   A stop of a running task still runs two: `ExecStop` removes the container with the grace of a stop, and `ExecStopPost` finds none.
 2. **End the task when its monitor exits**, and remove the container after.
-   The caller then waits for neither `podman rm`, which saves most of 134 ms.
+   The caller then waits for no `podman rm`.
    Cost: a `Remove` of the task or of a volume must still wait for the unit, and `realm-contract.md`, "A task's end", changes.
 3. **Return at the status**, with no `settle`.
-   This saves 134 ms for `sealab task run` alone.
+   This saves the whole of `settle` for `sealab task run` alone.
    Cost: the next command can find the task running, and a change of the realm can be refused.
 
 ### Create and run
@@ -177,7 +187,7 @@ Each measured realm is one level below the realm of the benchmark, so it is deep
 
 A task cannot read the journal of the host.
 These commands split `checks`, `create` and `settle` by their units.
-The table after them is one run of them, the second start of a warm realm with one empty volume, at a load of about 1.
+The table after them is one run of them, on the Runner before the two proposals, the second start of a warm realm with one empty volume, at a load of about 1.
 
 ```sh
 sealab realm new taskstart --image dev --volume VOLUME:work --cpus 4 --memory 4G
@@ -221,6 +231,6 @@ done
 | the second `podman rm` of the stop | 45 |
 | from the first ask to the end of the unit | 435 |
 
-The four asks run one after another.
+In this run, the four asks run one after another.
 Alone, the first two `podman` commands take about 20 ms each, and the image inspection about 60 ms: a transient unit adds about 20 ms to each ask.
 

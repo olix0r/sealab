@@ -10,6 +10,14 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-31: a task starts and ends sooner
+
+### New
+
+Before it starts a task's unit, the Runner asks the host at the same time for what does not depend on another answer.
+A task that ends by itself has its container removed with one `podman rm`, in place of two.
+A stop of a running task still runs two.
+
 ## 2026-12-31: a client of connect/v1 speaks HTTP/1.1 unless its caller asks for HTTP/2
 
 ### New

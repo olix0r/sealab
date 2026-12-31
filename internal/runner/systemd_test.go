@@ -9,7 +9,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -831,5 +833,83 @@ func TestSystemdReadOfACommandThatDoesNotEndGivesEOFAfterTheStop(t *testing.T) {
 			t.Fatalf("%s is still loaded after EOF", unit)
 		case <-time.After(50 * time.Millisecond):
 		}
+	}
+}
+
+// The stop command of a unit is its ExecStop and its ExecStopPost. ExecStop
+// does nothing once the main process has exited, which $EXIT_CODE then says:
+// ExecStopPost runs the command. After a signal, and while the main process
+// runs, ExecStop runs it too.
+func TestTheStopCommandRunsOnceAfterAMainProcessThatExited(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "stops")
+	props := serviceProps("a.slice", "d", Command{Argv: []string{"/bin/run"}, Stop: []string{"/bin/sh", "-c", `echo "$1" >>"$0"`, file, "a $word"}})
+	for _, c := range []struct {
+		property, exit string
+		runs           bool
+	}{
+		{"ExecStopEx", "", true},
+		{"ExecStopEx", "exited", false},
+		{"ExecStopEx", "killed", true},
+		{"ExecStopEx", "dumped", true},
+		{"ExecStopPostEx", "", true},
+		{"ExecStopPostEx", "exited", true},
+		{"ExecStopPostEx", "killed", true},
+	} {
+		os.Remove(file)
+		i := slices.IndexFunc(props, func(p property) bool { return p.Name == c.property })
+		x := props[i].Value.Value().([]execCommand)[0]
+		if !slices.Contains(x.Flags, "no-env-expand") {
+			t.Errorf("%s has the flags %q", c.property, x.Flags)
+		}
+		cmd := exec.Command(x.Path, x.Argv[1:]...)
+		cmd.Env = []string{}
+		if c.exit != "" {
+			cmd.Env = append(cmd.Env, "EXIT_CODE="+c.exit)
+		}
+		if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+			t.Fatalf("%s with %q: %v: %s", c.property, c.exit, err, out)
+		}
+		want := ""
+		if c.runs {
+			want = "a $word\n"
+		}
+		if got, _ := os.ReadFile(file); string(got) != want {
+			t.Errorf("%s with EXIT_CODE %q wrote %q, want %q", c.property, c.exit, got, want)
+		}
+	}
+}
+
+// systemd runs the Stop command once for a unit whose main process exits by
+// itself, and once for a unit that never became active, which has no ExecStop.
+func TestSystemdRunsTheStopCommandOnceForAUnitThatEndsByItself(t *testing.T) {
+	t.Parallel()
+	for name, argv := range map[string]Command{
+		"a main process that exits": notifying("/usr/bin/sleep", "1"),
+		"a unit that never reports": {Argv: []string{"/usr/bin/false"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, ctx := testManager(t), testContext(t)
+			unit := newTestUnit(t, m)
+			file := filepath.Join(t.TempDir(), "stops")
+			cmd := argv
+			cmd.Stop = []string{"/bin/sh", "-c", `echo x >>"$0"`, file}
+			if err := start(ctx, m, unit, cmd); err != nil {
+				t.Fatal(err)
+			}
+			for {
+				u, ok := find(t, ctx, m, unit)
+				if !ok || u.Active == "inactive" || u.Active == "failed" {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatalf("%s did not end", unit)
+				case <-time.After(50 * time.Millisecond):
+				}
+			}
+			if b, err := os.ReadFile(file); err != nil || string(b) != "x\n" {
+				t.Errorf("the Stop command wrote %q (%v), want one line", b, err)
+			}
+		})
 	}
 }

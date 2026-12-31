@@ -119,7 +119,7 @@ func (r *Runner) readImage(ctx context.Context, name string) (*taskImage, error)
 	return &image, nil
 }
 
-// checkImage refuses a start whose image would have the runtime make a
+// checkImage refuses a start whose image, as readImage gave it, would have the runtime make a
 // directory or a file on the host, in the realm directory of the task or in a
 // read-only volume of it. dirs holds the host's directory of each volume of the
 // task, by its path. The working directory that it checks is the task's own,
@@ -150,20 +150,19 @@ func (r *Runner) readImage(ctx context.Context, name string) (*taskImage, error)
 // checked, and the answer of imageScript for that id and those paths is kept.
 // Without the mount, each names the image, and a new image under the same name
 // between them is not checked.
-func (r *Runner) checkImage(ctx context.Context, in StartInput, dirs map[string]string, certs bool) (*taskImage, error) {
-	image, err := r.readImage(ctx, in.Image)
-	if image == nil || err != nil {
-		return nil, err
+func (r *Runner) checkImage(ctx context.Context, in StartInput, image *taskImage, dirs map[string]string, certs bool) error {
+	if image == nil {
+		return nil
 	}
 	workdir := cmp.Or(in.Workdir, image.Workdir, "/")
 	if in.Workdir == "" && (!cleanPath(workdir) || strings.IndexFunc(workdir, unicode.IsControl) >= 0) {
-		return nil, service.Errorf(service.InvalidArgument, "the WORKDIR of the image %s is no absolute, clean path of at most %d bytes without a control character: give --workdir", in.Image, MaxWorkdir)
+		return service.Errorf(service.InvalidArgument, "the WORKDIR of the image %s is no absolute, clean path of at most %d bytes without a control character: give --workdir", in.Image, MaxWorkdir)
 	}
 	if r.SealabImage != "" && strings.HasPrefix(workdir, sealabMount+"/") {
-		return nil, service.Errorf(service.InvalidArgument, "the WORKDIR of the image %s, %s, is below %s, where the task has sealab: give --workdir", in.Image, workdir, sealabMount)
+		return service.Errorf(service.InvalidArgument, "the WORKDIR of the image %s, %s, is below %s, where the task has sealab: give --workdir", in.Image, workdir, sealabMount)
 	}
 	if certs && strings.HasPrefix(workdir, certsDir+"/") {
-		return nil, service.Errorf(service.InvalidArgument, "the WORKDIR of the image %s, %s, is below %s, where the task has the certificates of the host: give --workdir", in.Image, workdir, certsDir)
+		return service.Errorf(service.InvalidArgument, "the WORKDIR of the image %s, %s, is below %s, where the task has the certificates of the host: give --workdir", in.Image, workdir, certsDir)
 	}
 	kept := map[string]string{realmMount: r.realmDir(in.ID)}
 	paths := []string{in.Image, realmMount, serveMount}
@@ -185,11 +184,11 @@ func (r *Runner) checkImage(ctx context.Context, in StartInput, dirs map[string]
 	got := strings.Split(string(out), "\x00")
 	switch {
 	case err == nil && len(got) == 4 && got[0] == "link":
-		return nil, service.Errorf(service.InvalidArgument, "the image %s has a link at %q, which leads to %q, on the path of a mount or of the working directory of the task: no part of such a path may be a link", in.Image, got[1], got[2])
+		return service.Errorf(service.InvalidArgument, "the image %s has a link at %q, which leads to %q, on the path of a mount or of the working directory of the task: no part of such a path may be a link", in.Image, got[1], got[2])
 	case err != nil || string(out) != "ok\x00":
-		return nil, service.Errorf(service.Internal, "podman did not answer what the image %s holds", in.Image)
+		return service.Errorf(service.Internal, "podman did not answer what the image %s holds", in.Image)
 	case in.Workdir != "":
-		return image, nil
+		return nil
 	}
 	for k, dir := range kept {
 		rest, below := strings.CutPrefix(workdir, k+"/")
@@ -198,20 +197,20 @@ func (r *Runner) checkImage(ctx context.Context, in StartInput, dirs map[string]
 		}
 		if k == realmMount {
 			if err := r.checkRealmDir(in.ID); err != nil {
-				return nil, err
+				return err
 			}
 		} else if !filepath.IsAbs(dir) {
-			return nil, service.Errorf(service.Internal, "podman did not say where the files of the volume at %s are", k)
+			return service.Errorf(service.Internal, "podman did not say where the files of the volume at %s are", k)
 		}
 		if ok, err := r.areDirectories(ctx, workdir, dir, rest); err != nil {
-			return nil, err
+			return err
 		} else if !ok && k == realmMount {
-			return nil, service.Errorf(service.InvalidArgument, "the WORKDIR of the image, %s, is no directory in the realm directory at %s: give --workdir", workdir, k)
+			return service.Errorf(service.InvalidArgument, "the WORKDIR of the image, %s, is no directory in the realm directory at %s: give --workdir", workdir, k)
 		} else if !ok {
-			return nil, service.Errorf(service.InvalidArgument, "the WORKDIR of the image, %s, is no directory in %s, which is read-only: make it there, or give --workdir", workdir, k)
+			return service.Errorf(service.InvalidArgument, "the WORKDIR of the image, %s, is no directory in %s, which is read-only: make it there, or give --workdir", workdir, k)
 		}
 	}
-	return image, nil
+	return nil
 }
 
 // checkLinks answers imageScript for the image and the paths of args. With the

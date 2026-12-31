@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -159,13 +160,22 @@ func (v podmanVolume) files() filesDir {
 // it, so that the answer stays below what Ask reads whatever other volumes
 // the host holds. podman takes two label filters in one ask as both, and
 // not as either. A volume that has both labels is in both answers, and
-// counts once.
+// counts once. The two asks are made at the same time, and their answers are
+// read in the order of the labels.
 func (r *Runner) volumes(ctx context.Context) (offered, owned map[string]string, dirs map[string]filesDir, err error) {
 	var all []podmanVolume
 	seen := map[string]bool{}
-	for _, label := range []string{VolumeLabel, RealmLabel} {
-		out, err := r.Manager.Ask(ctx, r.names.once("volumes"), []string{r.Podman, "volume", "ls", "--format=json", "--filter=label=" + label})
-		if err != nil {
+	labels := []string{VolumeLabel, RealmLabel}
+	outs, errs := make([][]byte, len(labels)), make([]error, len(labels))
+	var asks sync.WaitGroup
+	for i, label := range labels {
+		asks.Go(func() {
+			outs[i], errs[i] = r.Manager.Ask(ctx, r.names.once("volumes"), []string{r.Podman, "volume", "ls", "--format=json", "--filter=label=" + label})
+		})
+	}
+	asks.Wait()
+	for i, out := range outs {
+		if err := errs[i]; err != nil {
 			return nil, nil, nil, fmt.Errorf("podman's volumes cannot be listed: %w", err)
 		}
 		var some []podmanVolume
@@ -492,10 +502,30 @@ func (r *Runner) removeVolume(ctx context.Context, name string) error {
 	return nil
 }
 
+// checkVolumes refuses the volumes of a start in scope that have no form that a
+// task takes. It asks the host nothing.
+func checkVolumes(scope service.RealmPath, vols []Volume) error {
+	for _, v := range vols {
+		if name, ok := strings.CutPrefix(v.Path, VolumeDir+"/"); !ok || !ValidNamePart(name) || v.Name == "" || v.Realm != "" && !service.ValidServiceName(v.Name) || v.Realm != "" && !slices.Contains(scope.Parts(), v.Realm) || v.Mode != "" && v.Mode != "ro" && v.Mode != "rw" || v.Part != "" && !ValidPart(v.Part) {
+			return service.Errorf(service.InvalidArgument, "the volume at %q is not at /vol/NAME, names no source of the task's, has a mode other than ro and rw, or has a part that is no path below the volume", v.Path)
+		}
+	}
+	if countParts(vols) > MaxParts {
+		return service.Errorf(service.InvalidArgument, "a task has at most %d parts of volumes", MaxParts)
+	}
+	return nil
+}
+
 // volumeArgs returns the options of podman that mount each whole volume of
 // vols in a task below scope, for each part the host's directory of it and the
 // rest of its mount, as partsScript takes them, and the host's directory of
-// each volume by its path in the task.
+// each volume by its path in the task. vols have passed checkVolumes. It checks
+// workdir, the task's own working directory, with checkWorkdir.
+//
+// The asks for the directories need the list of the volumes, and no answer of
+// one another, so they are made at the same time. Their answers are read in one
+// order, which decides the error of a start that two of them refuse: the
+// directories of the volumes, then each part, then the working directory.
 //
 // Each mount of a whole volume is nocopy. Without it, podman copies the image's files at the
 // path into an empty volume at its first mount, also at a read-only one, and
@@ -516,17 +546,9 @@ func (r *Runner) removeVolume(ctx context.Context, name string) error {
 // has a link on its path: podman's own error at the mount would name the
 // directory, and podman would follow the link. One ask covers each such volume
 // of the task.
-func (r *Runner) volumeArgs(ctx context.Context, scope service.RealmPath, vols []Volume) (args, parts []string, dirs map[string]string, err error) {
+func (r *Runner) volumeArgs(ctx context.Context, scope service.RealmPath, vols []Volume, workdir string) (args, parts []string, dirs map[string]string, err error) {
 	if len(vols) == 0 {
 		return nil, nil, nil, nil
-	}
-	for _, v := range vols {
-		if name, ok := strings.CutPrefix(v.Path, VolumeDir+"/"); !ok || !ValidNamePart(name) || v.Name == "" || v.Realm != "" && !service.ValidServiceName(v.Name) || v.Realm != "" && !slices.Contains(scope.Parts(), v.Realm) || v.Mode != "" && v.Mode != "ro" && v.Mode != "rw" || v.Part != "" && !ValidPart(v.Part) {
-			return nil, nil, nil, service.Errorf(service.InvalidArgument, "the volume at %q is not at /vol/NAME, names no source of the task's, has a mode other than ro and rw, or has a part that is no path below the volume", v.Path)
-		}
-	}
-	if countParts(vols) > MaxParts {
-		return nil, nil, nil, service.Errorf(service.InvalidArgument, "a task has at most %d parts of volumes", MaxParts)
 	}
 	offered, owned, hostDirs, err := r.volumes(ctx)
 	if err != nil {
@@ -552,18 +574,14 @@ func (r *Runner) volumeArgs(ctx context.Context, scope service.RealmPath, vols [
 			gave = append(gave, d.path)
 		}
 	}
+	var asks sync.WaitGroup
+	var types map[string]string
+	var typesErr error
 	if len(gave) > 0 {
-		types, err := r.typesOf(ctx, gave)
-		if err != nil {
-			return nil, nil, nil, service.Errorf(service.Internal, "podman did not answer whether the directories of the task's volumes are there")
-		}
-		for i, v := range vols {
-			if d := hostDirs[podmanNames[i]]; d.given && notDirectory(types, d.path) != "" {
-				return nil, nil, nil, service.Errorf(service.Unavailable, "the host's directory of the volume at %s is not there, has a link on its path, or is out of reach of the user of the Runner", v.Path)
-			}
-		}
+		asks.Go(func() { types, typesErr = r.typesOf(ctx, gave) })
 	}
 	dirs = map[string]string{}
+	found, partErrs := make([]bool, len(vols)), make([]error, len(vols))
 	for i, v := range vols {
 		name := podmanNames[i]
 		dir := hostDirs[name].path
@@ -573,19 +591,41 @@ func (r *Runner) volumeArgs(ctx context.Context, scope service.RealmPath, vols [
 			continue
 		}
 		if !filepath.IsAbs(dir) {
-			return nil, nil, nil, service.Errorf(service.Internal, "podman did not say where the files of the volume at %s are", v.Path)
+			partErrs[i] = service.Errorf(service.Internal, "podman did not say where the files of the volume at %s are", v.Path)
+			continue
 		}
-		if ok, err := r.areDirectories(ctx, v.Path, dir, v.Part); err != nil {
-			return nil, nil, nil, err
-		} else if !ok {
-			return nil, nil, nil, service.Errorf(service.InvalidArgument, "the part of the volume at %s is no directory in it", v.Path)
-		}
+		asks.Go(func() {
+			found[i], partErrs[i] = r.areDirectories(ctx, v.Path, dir, v.Part)
+		})
 		rest := "dst=" + v.Path + ",nosuid,nodev"
 		if v.Mode == "ro" {
 			rest += ",ro"
 		}
 		parts = append(parts, dir+"/"+v.Part, rest)
 		dirs[v.Path] = dir + "/" + v.Part
+	}
+	var workdirErr error
+	asks.Go(func() { workdirErr = r.checkWorkdir(ctx, workdir, dirs) })
+	asks.Wait()
+
+	if typesErr != nil {
+		return nil, nil, nil, service.Errorf(service.Internal, "podman did not answer whether the directories of the task's volumes are there")
+	}
+	for i, v := range vols {
+		if d := hostDirs[podmanNames[i]]; d.given && notDirectory(types, d.path) != "" {
+			return nil, nil, nil, service.Errorf(service.Unavailable, "the host's directory of the volume at %s is not there, has a link on its path, or is out of reach of the user of the Runner", v.Path)
+		}
+	}
+	for i, v := range vols {
+		switch {
+		case partErrs[i] != nil:
+			return nil, nil, nil, partErrs[i]
+		case v.Part != "" && !found[i]:
+			return nil, nil, nil, service.Errorf(service.InvalidArgument, "the part of the volume at %s is no directory in it", v.Path)
+		}
+	}
+	if workdirErr != nil {
+		return nil, nil, nil, workdirErr
 	}
 	return args, parts, dirs, nil
 }

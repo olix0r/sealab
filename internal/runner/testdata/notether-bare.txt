@@ -20,6 +20,6 @@ StartTransientUnit sealab-realm-ab12.service fail
   TimeoutStopUSec t 15000000
   Environment as ["SEALAB_TETHER_STDOUT=$OUTPUT/ab12","SEALAB_TETHER_STDOUT_KEEP=1048576","SEALAB_TETHER_STDERR=$OUTPUT/ab12.log","SEALAB_TETHER_STDERR_KEEP=16777216"]
   StandardErrorFileDescriptor h $OUTPUT/ab12.log
-  ExecStopEx a(sasas) [["/usr/bin/systemd-cat",["/usr/bin/systemd-cat","--identifier=sealab-stop","--","/usr/bin/podman","rm","--force","--ignore","--volumes","--time=10","--","sealab-task-ab12"],["no-env-expand"]]]
+  ExecStopEx a(sasas) [["/bin/sh",["/bin/sh","-c","[ \"$EXIT_CODE\" = exited ] || exec \"$@\"","sh","/usr/bin/systemd-cat","--identifier=sealab-stop","--","/usr/bin/podman","rm","--force","--ignore","--volumes","--time=10","--","sealab-task-ab12"],["no-env-expand"]]]
   ExecStopPostEx a(sasas) [["/usr/bin/systemd-cat",["/usr/bin/systemd-cat","--identifier=sealab-stop","--","/usr/bin/podman","rm","--force","--ignore","--volumes","--time=10","--","sealab-task-ab12"],["no-env-expand","ignore-failure"]]]
   auxiliary units: 0

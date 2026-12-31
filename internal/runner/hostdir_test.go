@@ -52,7 +52,7 @@ func TestMakeVolumeOfADirectoryMakesAVolumeOfItsFiles(t *testing.T) {
 		{"/usr/bin/podman", "unshare", "stat", "--format=%F %n", "--", "/", "/srv", "/srv/a.b_c-D9"},
 		{"/usr/bin/podman", "volume", "create", "--label=sealab.volume=team.keys", "--uid=0", "--gid=0", "--opt=type=none", "--opt=o=bind", "--opt=device=/srv/a.b_c-D9", "sealab-vol-team-keys"},
 	}
-	if !reflect.DeepEqual(f.asks, want) {
+	if !reflect.DeepEqual(listsInOrder(f.asks), want) {
 		t.Fatalf("the Runner asked\n %q\nwant %q", f.asks, want)
 	}
 }
@@ -254,8 +254,9 @@ func TestAPartAndAWorkingDirectoryAreBelowTheDirectoryOfTheVolume(t *testing.T) 
 	if argv := f.started["sealab-realm-ef56.service"].Argv; len(argv) < 15 || !slices.Equal(argv[12:15], want) {
 		t.Fatalf("command %q, want the part %q", argv, want)
 	}
-	if last := f.asks[len(f.asks)-1]; !slices.Equal(last[5:], []string{"/srv/keys/a", "/srv/keys/a/w"}) {
-		t.Fatalf("the Runner asked %q for the working directory", last)
+	workdir := []string{"/srv/keys/a", "/srv/keys/a/w"}
+	if !slices.ContainsFunc(f.asks, func(argv []string) bool { return len(argv) > 5 && slices.Equal(argv[5:], workdir) }) {
+		t.Fatalf("the Runner asked %q, none of them for the working directory", f.asks)
 	}
 
 	h, f2, _ := newRunner(t, "ef56")

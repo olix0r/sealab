@@ -46,6 +46,8 @@ The work of `sealab-tether` counts toward the task's realm limits.
 The empty file `<id>.run` indicates that a signal ending the unit's main process is a `sealab-tether` failure, even to a Runner that starts later.
 Before starting a task, the Runner asks the host whether `sealab-tether` is a regular file that the Runner can run, and refuses to start the task if it is not.
 podman silently falls back to `conmon` for a missing path.
+The Runner makes its asks of the host for a start at the same time where one does not need the answer of another, such as the two lists of volumes, the read of the image and the ask for `sealab-tether`.
+When two of them fail, the start gets the error of the one that comes first in a fixed order: the volumes and their directories, the certificates, the image, `sealab-tether`, then `runsc`.
 The unit's standard error appends to `<id>.log`.
 As a result, the log also contains podman's errors when a task cannot start (such as for a missing image), output from `sealab-tether`, and sealab's messages about a volume part and about `/dev/kvm`.
 When `sealab-tether` fails or is killed, the task is `failed` with the reason `tether` and has no exit status.
@@ -154,6 +156,9 @@ When a task is removed, its filenames (including its logs and `<id>.pid`) are un
 After starting, the Runner removes each file whose task is gone once it obtains a task listing that did not overlap a systemd reload.
 During a systemd reload, a running task is temporarily missing from the listing.
 If a file cannot be removed, the Runner retries deleting it during each later removal and the next time the Runner starts; until the file is gone, `Start` refuses its ID.
+The unit of a task removes its container with `podman rm` in `ExecStopPost`, which systemd runs after every end of the unit, also of a unit that never became active.
+A stop of a running task also removes it in `ExecStop`, so that the task gets `SIGTERM` and then time to end.
+`ExecStop` runs no `podman` when the task's main process has exited, so a task that ends by itself has one `podman rm`.
 A task's stop commands (`podman rm`) run under `systemd-cat`, so any warning and the container name go to the journal as `sealab-stop` instead of into the task's output.
 Use `sealab runner --systemd-cat PATH` to set the path to `systemd-cat` (default: `/usr/bin/systemd-cat`).
 

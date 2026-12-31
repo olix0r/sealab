@@ -37,6 +37,15 @@ const listed = `[
   {"Name": "plain", "Labels": {}}
 ]`
 
+// listsInOrder puts the two lists of volumes that start asks in the order of
+// their labels: the Runner asks them at the same time.
+func listsInOrder(asks [][]string) [][]string {
+	if len(asks) > 1 && asks[0][len(asks[0])-1] == "--filter=label="+RealmLabel {
+		asks[0], asks[1] = asks[1], asks[0]
+	}
+	return asks
+}
+
 // The Runner asks podman for its volumes, and offers each that the label
 // marks under the name of the label. A name that two volumes give is
 // neither's, and a volume that a realm owns is not offered. A volume that has both
@@ -53,7 +62,7 @@ func TestVolumesGivesEachNameThatOneMarkedVolumeGives(t *testing.T) {
 		{"/usr/bin/podman", "volume", "ls", "--format=json", "--filter=label=sealab.volume"},
 		{"/usr/bin/podman", "volume", "ls", "--format=json", "--filter=label=sealab.realm"},
 	}
-	if !reflect.DeepEqual(f.asks, want) {
+	if !reflect.DeepEqual(listsInOrder(f.asks), want) {
 		t.Fatalf("the Runner asked %q, want %q", f.asks, want)
 	}
 }
@@ -517,7 +526,7 @@ func TestMakeVolumeMakesAVolumeThatTheHostOffers(t *testing.T) {
 		{"/usr/bin/podman", "volume", "ls", "--format=json", "--filter=label=sealab.realm"},
 		{"/usr/bin/podman", "volume", "create", "--label=sealab.volume=main.src", "sealab-vol-main-src"},
 	}
-	if !reflect.DeepEqual(f.asks, want) {
+	if !reflect.DeepEqual(listsInOrder(f.asks), want) {
 		t.Fatalf("the Runner asked\n %q\nwant %q", f.asks, want)
 	}
 	f.asks = nil
@@ -591,7 +600,7 @@ func TestMakeVolumeInARealmMakesAVolumeThatTheRealmOwns(t *testing.T) {
 		{"/usr/bin/podman", "volume", "ls", "--format=json", "--filter=label=sealab.realm"},
 		{"/usr/bin/podman", "volume", "create", "--label=sealab.realm=/ab12", "sealab-rvol-ab12-main-src"},
 	}
-	if !reflect.DeepEqual(f.asks, want) {
+	if !reflect.DeepEqual(listsInOrder(f.asks), want) {
 		t.Fatalf("the Runner asked\n %q\nwant %q", f.asks, want)
 	}
 	f.asks = nil
@@ -822,6 +831,8 @@ func TestStartChecksAWorkingDirectoryFromTheDirectoryOfItsPart(t *testing.T) {
 		{"/usr/bin/podman", "unshare", "stat", "--format=%F", "--", src, src + "/a", src + "/a/b"},
 		{"/usr/bin/podman", "unshare", "stat", "--format=%F", "--", src + "/a/b", src + "/a/b/w"},
 	}
+	// The two are asked at the same time.
+	slices.SortFunc(stats, slices.Compare)
 	if !reflect.DeepEqual(stats, want) {
 		t.Fatalf("the Runner asked %q, want %q", stats, want)
 	}

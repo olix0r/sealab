@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -25,6 +26,8 @@ import (
 // fakeManager stands in for systemd. It knows that a slice holds the units
 // whose names start with its stem.
 type fakeManager struct {
+	// mu makes one ask at a time: a start makes its asks at the same time.
+	mu sync.Mutex
 	// noSeat makes Ask answer that the host cannot run the program of the
 	// seat.
 	noSeat bool
@@ -151,6 +154,8 @@ func (f *fakeManager) Start(_ context.Context, unit, slice, description string, 
 // volumes and directories. With no imageAnswer, the answer to an ask of an image
 // is that of one with a layer, no WORKDIR and no link.
 func (f *fakeManager) Ask(_ context.Context, _ string, argv []string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	// The ask whether the host can run the program of the seat is not in asks:
 	// every start of a detached task makes it.
 	if isSeatAsk(argv) {
@@ -220,6 +225,8 @@ func (f *fakeManager) Ask(_ context.Context, _ string, argv []string) ([]byte, e
 
 // askImage answers an ask of an image.
 func (f *fakeManager) askImage(ctx context.Context, argv []string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.imageAsks = append(f.imageAsks, argv)
 	if f.imageContext != nil {
 		f.imageContext(ctx)

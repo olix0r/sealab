@@ -162,10 +162,10 @@ type Command struct {
 	// unit reports with sd_notify that the service is ready. Argv may put
 	// processes in sub-cgroups of the unit's cgroup.
 	Argv []string
-	// Stop ends what Argv started. systemd runs it when the unit stops, and
-	// once more after the unit's processes end in any way. It must succeed
-	// when nothing is left to end. When it is empty, signals alone end the
-	// unit.
+	// Stop ends what Argv started. systemd runs it after the unit's processes
+	// end in any way, and before that when the unit stops while the main
+	// process has not exited. It must succeed when nothing is left to end.
+	// When it is empty, signals alone end the unit.
 	Stop []string
 	// After runs once after the unit's processes end in any way, after Stop.
 	// A failure of it does not make the unit fail.
@@ -1139,36 +1139,52 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 		}
 		return startOutput{}, service.Errorf(service.Internal, "the task does not start: the Runner cannot write its seccomp profile")
 	}
-	// podman is asked before the lock, because an ask starts a unit.
-	mounts, parts, dirs, err := r.volumeArgs(ctx, scope, in.Volumes)
-	if err != nil {
+	if err := checkVolumes(scope, in.Volumes); err != nil {
 		return startOutput{}, err
 	}
-	if err := r.checkWorkdir(ctx, in.Workdir, dirs); err != nil {
-		return startOutput{}, err
-	}
-	certs := false
+	// podman is asked before the lock, because an ask starts a unit. The asks
+	// that need no answer of one another are made at the same time. Their
+	// answers are read in the order below, which decides the error of a start
+	// that two of them refuse. The check of the image follows, because it needs
+	// the image, the certificates and the volumes' directories.
+	var (
+		asks                           sync.WaitGroup
+		mounts, parts                  []string
+		dirs                           map[string]string
+		certs                          bool
+		image                          *taskImage
+		runsc                          = true
+		volumesErr, certsErr, imageErr error
+		seatErr, runscErr              error
+	)
+	asks.Go(func() { mounts, parts, dirs, volumesErr = r.volumeArgs(ctx, scope, in.Volumes, in.Workdir) })
 	if r.CAFile != "" && (in.Network != "" || len(in.Tethers) > 0) {
-		if certs, err = r.hasCAFile(ctx); err != nil {
-			r.log().Error("the host did not say whether it has the bundle of certificate authorities", slog.String("path", r.CAFile), slog.Any("error", err))
-			return startOutput{}, service.Errorf(service.Internal, "the host did not say whether it has its bundle of certificate authorities")
-		}
+		asks.Go(func() { certs, certsErr = r.hasCAFile(ctx) })
+	}
+	asks.Go(func() { image, imageErr = r.readImage(ctx, in.Image) })
+	asks.Go(func() { seatErr = r.checkSeat(ctx) })
+	if in.Sandbox {
+		asks.Go(func() { runsc, runscErr = r.checkRunsc(ctx) })
+	}
+	asks.Wait()
+	if volumesErr != nil {
+		return startOutput{}, volumesErr
+	}
+	if certsErr != nil {
+		r.log().Error("the host did not say whether it has the bundle of certificate authorities", slog.String("path", r.CAFile), slog.Any("error", certsErr))
+		return startOutput{}, service.Errorf(service.Internal, "the host did not say whether it has its bundle of certificate authorities")
 	}
 	if certs {
 		mounts = append(mounts, "--volume="+r.CAFile+":"+CAPath+":ro")
 	}
-	image, err := r.checkImage(ctx, in, dirs, certs)
-	if err != nil {
+	if imageErr != nil {
+		return startOutput{}, imageErr
+	}
+	if err := r.checkImage(ctx, in, image, dirs, certs); err != nil {
 		return startOutput{}, err
 	}
-	if err := r.checkSeat(ctx); err != nil {
+	if err := cmp.Or(seatErr, runscErr); err != nil {
 		return startOutput{}, err
-	}
-	runsc := true
-	if in.Sandbox {
-		if runsc, err = r.checkRunsc(ctx); err != nil {
-			return startOutput{}, err
-		}
 	}
 	if r.SealabImage != "" {
 		if argv, err = r.withSealab(in, image); err != nil {
