@@ -48,6 +48,7 @@ let
           curl
           gitMinimal
           go
+          gvisor
           iproute2
           jq
           jujutsu

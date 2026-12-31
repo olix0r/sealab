@@ -260,6 +260,7 @@ A run is not affected if the list does not respond.
 ### The machine
 
 The machine is one virtual machine of NixOS with KVM (`nix/gate-machine.nix`).
+It holds podman, systemd, gVisor's `runsc`, and the other programs that the tests call.
 The third task of a run boots it with the NixOS test driver and the script of the gate (`ci/gate/machine.py`).
 It runs each test that the suite skipped, whatever its reason, so a new test that needs podman or systemd needs no change of the gate.
 A test that skips there too is in `not_run`, and `Log` gives the reason of the machine.
@@ -306,7 +307,7 @@ These tests run in neither place:
 
 The operator builds the machine on the host, in a checkout, and seldom: after a change of `nix/gate-machine.nix` or of `flake.lock`.
 Build it and `dev-image` from one `flake.lock`, so that the machine has the C library that the test binaries, `sealab-tether` and `sealab-bridge` name.
-What the machine needs takes 2.7 GiB: `nix path-info -S -h .#gate-machine` prints the size.
+To see the size of what the machine needs, run `nix path-info -S -h .#gate-machine`.
 
 The image of the machine's task changes only with `nix/gate-machine.nix`:
 

@@ -10,6 +10,17 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-31: the machine of the gate holds gVisor's `runsc`
+
+### New
+
+The machine of the gate holds `runsc`, so a run of `ci/gate` runs in it the tests of a task under `sandbox`, which skipped before.
+
+### Do
+
+With no run under way, build the machine and fill the volume `machine` again, as `docs/reference/building.md`, "The gate", says.
+Until then those tests skip.
+
 ## 2026-12-30: the gate runs the podman and systemd tests in a virtual machine
 
 ### New
