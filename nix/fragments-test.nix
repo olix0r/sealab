@@ -36,6 +36,30 @@ let
     # `svc` has the bind of each fragment, and the module binds it once.
     lib.mapAttrs (_: realm: realm.bind) svc.realms // { svc = lib.unique svc.bind; };
 
+  # The volumes of the service and of the renewal of `agy`, and the variables of
+  # the renewal. With `access`, the service has no volume of the login.
+  agy =
+    args:
+    let
+      machine = lib.nixosSystem {
+        modules = [
+          self.nixosModules.default
+          (self.lib.fragments.antigravity ({ secret = "/var/lib/antigravity"; } // args))
+          {
+            nixpkgs.hostPlatform = "x86_64-linux";
+            system.stateVersion = lib.trivial.release;
+            services.sealab.enable = true;
+          }
+        ];
+      };
+      realms = machine.config.services.sealab.realms.svc.realms;
+    in
+    {
+      service = realms.antigravity.volumes;
+      renewal = realms.antigravity-login.volumes;
+      variables = lib.attrNames realms.antigravity-login.daemons.renew.env;
+    };
+
   write = [ "/telemetry/write" ];
   with_ = binds true;
   without = binds false;
@@ -54,4 +78,24 @@ assert lib.assertMsg (
 assert lib.assertMsg (lib.all (bind: bind == [ ]) (
   lib.attrValues without
 )) "with no telemetry service, the binds are ${builtins.toJSON without}";
+assert lib.assertMsg (
+  agy { } == {
+    service = [ "antigravity.key:key:ro" ];
+    renewal = [ "antigravity.key:key" ];
+    variables = [ "SEALAB_AGY_LOGIN_DIR" ];
+  }
+) "with one directory, agy has ${builtins.toJSON (agy { })}";
+assert lib.assertMsg (
+  agy { access = "/var/lib/antigravity-access"; } == {
+    service = [ "antigravity.access:key:ro" ];
+    renewal = [
+      "antigravity.key:key"
+      "antigravity.access:access"
+    ];
+    variables = [
+      "SEALAB_AGY_ACCESS_DIR"
+      "SEALAB_AGY_LOGIN_DIR"
+    ];
+  }
+) "with an access directory, agy has ${builtins.toJSON (agy { access = "/var/lib/antigravity-access"; })}";
 pkgs.runCommand "sealab-fragments-test" { } "touch $out"
