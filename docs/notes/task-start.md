@@ -38,7 +38,7 @@ Each row is a realm that differs from the others in one property, in ms.
 |---|---|---|---|---|---|
 | no volume | 118 | 86 | 42 | 130 | 388 |
 | one volume | 215 | 89 | 43 | 134 | 489 |
-| two volumes | 258 | 109 | 42 | 129 | 547 |
+| one volume and a part of a second | 258 | 109 | 42 | 129 | 547 |
 | one volume, a working directory in it | 262 | 84 | 41 | 132 | 527 |
 | a part of a volume | 258 | 104 | 43 | 129 | 541 |
 | no volume, a tether | 125 | 85 | 99 | 135 | 454 |
@@ -52,13 +52,16 @@ These are the asks, and what the rows give for them.
 - **A directory in a volume**: `podman unshare stat`, for a working directory or a part (`volume.go`, `areDirectories()`).
   Each adds 43 to 47 ms.
   The second volume of the two adds 43 ms.
-  The likely cause is that its files are in a directory of the host, which `typesOf()` asks for.
-- **A shell alone**: the certificates of a task with a tether, and `runsc` of a task under sandbox.
-  Each adds 5 to 6 ms of `checks`.
+  The realm of the benchmark holds `trace` as a part of a volume, so a realm below it has a part too, and `areDirectories()` asks for it.
+  A part also adds 15 to 20 ms to `create`: the unit then runs `podman run` in a script below `podman unshare` (`volume.go`, `partsScript`).
+- **A shell alone**: the look for `sealab-tether` at each start (`seat.go`, `checkSeat()`), the certificates of a task with a tether, and `runsc` of a task under sandbox.
+  Each of the last two adds 5 to 7 ms of `checks`.
+  The first is in each row, so it has no figure of its own, and it probably costs the same.
 - **The image**: `podman image inspect` in `podman unshare` (`image.go`, `readImage()`), at each start.
   The check for links is kept after the first start of a shape (`checkLinks()`).
   No row removes the inspection, so it has no figure of its own.
-  It is most of the 118 ms of a realm with no volume, by subtraction.
+  It is probably most of the 118 ms of a realm with no volume: it starts two `podman` processes, one in the other, and each costs about 45 to 50 ms in the other asks.
+  This is an inference, and not a measure.
 
 A tether adds 56 ms to `run`: `sealab-tether` starts the network before it calls the runtime.
 
@@ -85,17 +88,17 @@ Each saving is an estimate from the figures above, and not a measure.
 ### Checks
 
 1. **Ask at the same time.** Run the two `volume ls` and the image inspection together, and the directory asks after the list.
-   The checks of a realm with one volume go from 215 ms toward 110 ms.
+   The checks of a realm with one volume go from 215 ms toward 118 ms at best, which is the figure of a realm with no volume: the start still waits for the image inspection.
    Cost: three `podman` processes at once for each start, which compete for processors and for `podman`'s locks, and more code to order the errors.
 2. **Ask before the start.** Keep the volume list and the image inspection, and refresh them on `podman`'s events.
-   This saves about 190 ms of a start with one volume.
+   This saves the 97 ms of the volume lists, which is measured, and the image inspection, which is not: about 190 ms together, if each of the inspection's two `podman` processes costs 45 to 50 ms.
    Cost: the Runner keeps no list of volumes now, on purpose.
    A stale volume list lets `podman` make an empty volume in silence.
    A stale image answer runs the old image after a build or a pull.
 3. **Ask a service of `podman`.** A long-lived `podman system service` answers without the start of a process.
    This saves part of each 45 ms, and the figure is not known.
    Cost: one more daemon, and a socket that gives all of the account's `podman`.
-4. **Ask the host for `sealab-tether` once.** This saves 6 ms.
+4. **Ask the host for `sealab-tether` once.** This saves about 6 ms, by the figures of the two other asks of a shell alone.
    Cost: a host that loses the program is found at the task's start, and not at the call.
 
 ### Settle
@@ -158,6 +161,7 @@ done
 
 The rounds take the realms in turn, so a change of the load falls on each of them.
 `DIR` was two levels below the volume in the measure.
+The realm of the benchmark held `trace` as a part of a volume.
 
 ## The conditions
 
