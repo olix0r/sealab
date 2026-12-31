@@ -10,6 +10,14 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-31: a write to a telemetry store at its bound no longer reads every export
+
+### New
+
+A write that removes the oldest exports to keep the store at `--max-bytes` no longer reads the index entry of every export in the store.
+Before this change, the time of each such write grew with the count of exports, and with millions of exports `sealab-svc-telemetry` could hold a full processor core.
+`--max-bytes` and `--max-rows-bytes` keep their meaning.
+
 ## 2026-12-31: a task under `sandbox` with no tether and no network has a loopback
 
 ### New

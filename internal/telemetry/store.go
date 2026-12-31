@@ -232,6 +232,14 @@ WHERE span.open = 1`
 const openSpanInsert = `INSERT OR IGNORE INTO span(seq, path, speaker, trace_id, span_id, parent, name, start, duration, failed, trace_by, links, facts, open)
 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
+// goneInsert notes, for each path of an export up to a sequence number, the
+// last of them in gone, before the exports go. The plus is load-bearing: with
+// GROUP BY path, SQLite scans the index of the path of every export, so the
+// cost of a removal grows with the count of exports. With +path, it reads the
+// range of seq and sorts the exports that go.
+const goneInsert = `INSERT INTO gone(path, upto) SELECT path, max(seq) FROM export WHERE seq <= ? GROUP BY +path
+ON CONFLICT(path) DO UPDATE SET upto = excluded.upto`
+
 // maxConnections is the most records of connections that the store holds. A
 // record of the greatest bounds, two names and a server path of maxSpanName
 // bytes and a caller path of 145, takes about 1270 bytes of the file, so the
@@ -725,8 +733,7 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 		if upto == 0 {
 			break
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO gone(path, upto) SELECT path, max(seq) FROM export WHERE seq <= ? GROUP BY path
-			ON CONFLICT(path) DO UPDATE SET upto = excluded.upto`, upto); err != nil {
+		if _, err := tx.ExecContext(ctx, goneInsert, upto); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM export WHERE seq <= ?", upto); err != nil {
