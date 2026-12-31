@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -155,6 +156,24 @@ func TestTheBaseKeepsTheEntryPointOfACommand(t *testing.T) {
 	}
 	if !strings.Contains(string(base), `ENTRYPOINT ["/usr/local/bin/sealab-proxy", "--"]`) {
 		t.Errorf("images/base/Containerfile has not the entry point of a command")
+	}
+}
+
+// Each image of the agents keeps the skill in the managed place of Claude Code,
+// which it reads whatever HOME and CLAUDE_CONFIG_DIR are. Both write it with
+// "skill setup", whose CLAUDE_CONFIG_DIR names that place, and nowhere else.
+func TestEachImageKeepsItsSkillInTheManagedPlaceOfClaudeCode(t *testing.T) {
+	for file, want := range map[string]string{
+		"Containerfile": "USER 0:0\nRUN CLAUDE_CONFIG_DIR=/etc/claude-code/.claude /usr/local/bin/sealab skill setup\nUSER 1000:1000\n",
+		filepath.Join("..", "..", "nix", "packages.nix"): "CLAUDE_CONFIG_DIR=$PWD/etc/claude-code/.claude ${sealab}/bin/sealab skill setup\n",
+	} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), want) || len(regexp.MustCompile(`(?m)^[^#\n]*sealab(\})?(/bin/sealab)? skill setup$`).FindAllString(string(data), -1)) != 1 {
+			t.Errorf("%s lacks: %s", file, want)
+		}
 	}
 }
 

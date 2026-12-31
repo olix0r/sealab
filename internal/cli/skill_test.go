@@ -581,32 +581,32 @@ func TestAFileThatSetupDidNotWriteAtTheClaudeHomeStopsBothVerbsThere(t *testing.
 }
 
 // The two realms that the team topic makes exist as the topic says: each has
-// the working directory, the part of the volume traces and the process limit
-// that its command gives.
+// the working directory and the home that its command gives, and the worker's
+// alone reaches /sys/task.
 func TestTheRealmsThatTheTeamTopicMakesHoldWhatTheTopicGives(t *testing.T) {
 	_, team, _ := run("skill", "team")
 	h := newTestHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	h.runner.volumes = []string{"team.src", "team.traces"}
+	h.runner.volumes = []string{"team.src", "team.homes"}
 	h.must(t, "realm", "bind", "--image", "agent=localhost/agent:dev", "--image", "base=localhost/base:dev")
 	h.must(t, "realm", "new", "dev", "--bind", "/s/messages=/team.anthropic", "--bind", "/sys/service", "--bind", "/sealab.task", "--bind", "/sealab.realm",
-		"--volume", "team.src:src", "--volume", "team.traces:traces", "--workdir", "/vol/src",
+		"--volume", "team.src:src", "--volume", "team.homes:homes", "--workdir", "/vol/src",
 		"--image", "agent", "--image", "base", "--image", "runs")
 	maker := h.task(t, "dev")
-	for _, name := range []string{"work", "review"} {
+	for name, tasks := range map[string]bool{"work": true, "review": false} {
 		m := regexp.MustCompile("`(sealab realm new " + name + " [^`]*)`").FindStringSubmatch(team)
 		if m == nil {
 			t.Fatalf("the team topic gives no realm new of %s:\n%s", name, team)
 		}
-		for _, want := range []string{"--workdir /vol/src/DIR", "--volume traces/" + name + ":traces", "--processes 256"} {
+		for _, want := range []string{"--bind MODEL ", "--workdir /vol/src/DIR", "--volume homes/" + name + ":home", "--env HOME=/vol/home"} {
 			if !strings.Contains(m[1], want) {
 				t.Errorf("the command that makes %s lacks %q: %s", name, want, m[1])
 			}
 		}
-		if !strings.Contains(team, "`mkdir /vol/traces/"+name+"`") {
-			t.Errorf("the team topic does not make the directory /vol/traces/%s first", name)
+		if !strings.Contains(team, "`mkdir /vol/homes/"+name+"`") {
+			t.Errorf("the team topic does not make the directory /vol/homes/%s first", name)
 		}
-		line := strings.ReplaceAll(m[1], "/vol/src/DIR", "/vol/src/dir")
+		line := strings.NewReplacer("/vol/src/DIR", "/vol/src/dir", " MODEL ", " /s/messages ").Replace(m[1])
 		code, out, errb := h.in(maker, shellWords(t, strings.TrimPrefix(line, "sealab "))...)
 		if code != 0 {
 			t.Errorf("%s in a task of dev: exit %d, stdout %q, stderr %q", line, code, out, errb)
@@ -616,10 +616,47 @@ func TestTheRealmsThatTheTeamTopicMakesHoldWhatTheTopicGives(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("realm show %s: exit %d, stderr %q", name, code, errb)
 		}
-		for _, want := range []string{"workdir /vol/src/dir", "processes 256", "traces"} {
+		for _, want := range []string{"workdir /vol/src/dir", "/vol/home", "/s/messages", "/sys/service"} {
 			if !strings.Contains(show, want) {
 				t.Errorf("realm show %s lacks %q:\n%s", name, want, show)
 			}
+		}
+		if got := strings.Contains(show, "/sys/task"); got != tasks {
+			t.Errorf("realm show %s names /sys/task: %v, want %v:\n%s", name, got, tasks, show)
+		}
+		start := regexp.MustCompile("`(sealab task run --realm " + name + " [^`]*)`").FindStringSubmatch(team)
+		if start == nil || !strings.Contains(start[1], " agent -- HARNESS ") {
+			t.Errorf("the team topic does not start the agent of %s as HARNESS: %q", name, start)
+		}
+	}
+}
+
+// The team topic is for any project: it names no path, variable, number or
+// rule of one deployment or of one project's teams.
+func TestTheTeamTopicHoldsNothingOfOneDeployment(t *testing.T) {
+	_, team, _ := run("skill", "team")
+	flat := strings.ToLower(strings.Join(strings.Fields(team), " "))
+	for _, word := range []string{"traces", "CLAUDE_CONFIG_DIR", "ANTHROPIC_MODEL", "CODEX_MODEL", "--processes 256", "another model", "PASS or REPAIR", "Review a repair again"} {
+		if strings.Contains(flat, strings.ToLower(word)) {
+			t.Errorf("the team topic says %q", word)
+		}
+	}
+}
+
+// The team topic says how to bound a realm below, that such a realm gets no
+// variable of its maker, and where the harnesses of the image find a model: no
+// command of the topic shows the three.
+func TestTheTeamTopicSaysWhatARealmBelowIsGiven(t *testing.T) {
+	_, team, _ := run("skill", "team")
+	flat := strings.Join(strings.Fields(team), " ")
+	for _, want := range []string{
+		"A realm below gets none of your environment: give it --env.",
+		"Bound it with --processes, --cpus and --live.",
+		"`/s/messages` and `/s/responses` are where",
+		"A project's own files set its team's rules.",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the team topic does not say %q", want)
 		}
 	}
 }

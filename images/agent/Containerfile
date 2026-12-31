@@ -140,8 +140,13 @@ RUN ln -s sealab /usr/local/bin/claude \
  && ln -s sealab /usr/local/bin/sealab-claude-inbox
 USER 1000:1000
 COPY --from=sealab /usr/local/bin/sealab /usr/local/bin/sealab
-# The skill sealab of Claude Code, which the image's user owns, at
-# ~/.claude/skills/sealab/SKILL.md. Its body says to run "sealab skill", so
-# the guide that an agent reads is that of the binary in the image.
-RUN /usr/local/bin/sealab skill setup
+# The skill sealab of Claude Code, at
+# /etc/claude-code/.claude/skills/sealab/SKILL.md, the managed place, which
+# Claude Code reads whatever HOME and CLAUDE_CONFIG_DIR are: a maker points
+# either at a volume, and a skill below the image's home is then not found.
+# Its body says to run "sealab skill", so the guide that an agent reads is that
+# of the binary in the image.
+USER 0:0
+RUN CLAUDE_CONFIG_DIR=/etc/claude-code/.claude /usr/local/bin/sealab skill setup
+USER 1000:1000
 ENTRYPOINT ["/usr/local/bin/sealab-proxy", "--"]

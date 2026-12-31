@@ -141,7 +141,7 @@ func TestTheBinaryIsAboveThePackagesAndToolsOfEachTaskImage(t *testing.T) {
 			continue
 		}
 		for _, in := range top[at+1:] {
-			if noLayer[strings.Fields(in)[0]] || in == "RUN /usr/local/bin/sealab skill setup" {
+			if noLayer[strings.Fields(in)[0]] || in == "RUN CLAUDE_CONFIG_DIR=/etc/claude-code/.claude /usr/local/bin/sealab skill setup" {
 				continue
 			}
 			t.Errorf("%s: %q is above the binary", name, in)

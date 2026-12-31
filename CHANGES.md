@@ -10,6 +10,22 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-31: `sealab skill team` holds nothing of one deployment
+
+### New
+
+`sealab skill team` says the realm shapes of a team and how to run them, and nothing of one deployment or of one project's rules.
+In its examples, each agent has one directory of a volume as its home, with `HOME`, so Claude Code keeps its own state there.
+A session record, and the state of Codex or agy, still need the variable that `sealab skill agent` names.
+The rules of a review are in a project's own files.
+The images of the agents keep the skill `sealab` in the managed place of Claude Code, `/etc/claude-code/.claude/skills`.
+Claude Code 2.1.354 reads it there whatever `HOME` and `CLAUDE_CONFIG_DIR` are, and in place of a user's skill of the same name.
+
+### Do
+
+If your team relied on the guide for its rules of review, write them in your project's files.
+Build the images of the agents again.
+
 ## 2026-12-31: the Runner asks podman's own service
 
 ### New

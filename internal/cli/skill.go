@@ -201,24 +201,27 @@ A realm is at most %[1]d levels below the host.
 		return `# A team of realms
 
 Your realm holds /sys/realm, /sys/service, /sys/task and the service of each model that the team uses, and each image and each volume that you give below. ` + "`sealab realm show`" + ` says what it holds.
+A project's own files set its team's rules.
 
-A worker runs in a realm of its own below yours. That realm reaches the model's service and /sys/task, so the worker can run its own tasks.
-It has your images under the same words. It has each of your volumes under the same name, and so at the same path.
-Bind the model's path that your realm holds.
+Each agent runs in a realm of its own below yours.
+A worker's realm reaches a model and /sys/task, so the worker can run its own tasks.
+A reviewer's realm reaches a model and ` + "`/sys/service`" + ` alone, so it runs no task.
+A realm below has your images under the same words, and your volumes at the same paths.
 A realm below gets none of your environment: give it --env. Bound it with --processes, --cpus and --live.
-` + "`--volume traces/work:traces`" + ` lends the directory work of your volume traces alone, for what the worker alone writes; make it first.
 
-- Make the directory: ` + "`mkdir /vol/traces/work`" + `
-- Make the realm of a worker: ` + "`sealab realm new work --bind /s/messages --bind /sys/task --bind /sys/service --volume src:src --volume traces/work:traces --image agent --image base --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --workdir /vol/src/DIR --processes 256`" + `
-- Start the worker: ` + "`sealab task run --realm work --detach --label worker agent -- claude 'the task of the worker'`" + `
+MODEL is the path of a model's service that your realm holds. HARNESS is the program of the agent, such as claude.
+` + "`/s/messages`" + ` and ` + "`/s/responses`" + ` are where the ` + "`agent`" + ` image's Claude Code and Codex find their model, by convention.
+
+Each agent writes in its home: ` + "`--volume homes/work:home`" + ` lends the directory work of your volume homes alone, and ` + "`--env HOME=/vol/home`" + ` names it.
+Claude Code keeps its own state there. A session record, and the state of Codex or agy, need the variable that ` + "`sealab skill agent`" + ` names.
+
+- Make the directory: ` + "`mkdir /vol/homes/work`" + `
+- Make the realm of a worker: ` + "`sealab realm new work --bind MODEL --bind /sys/task --bind /sys/service --volume src:src --volume homes/work:home --image agent --image base --env HOME=/vol/home --workdir /vol/src/DIR`" + `
+- Start the worker: ` + "`sealab task run --realm work --detach --label worker agent -- HARNESS 'the task of the worker'`" + `
 - Wait for it, and read its report: ` + "`sealab task wait --output --realm work --for 5m worker`" + `
-
-A reviewer is Claude Code of another model than the worker's. Its realm reaches the model's service and ` + "`/sys/service`" + ` alone, so it runs no task.
-A Codex reviewer runs codex with CODEX_MODEL, and its realm binds /s/responses.
-
-- Make the directory: ` + "`mkdir /vol/traces/review`" + `
-- Make the realm of a reviewer: ` + "`sealab realm new review --bind /s/messages --bind /sys/service --volume src:src --volume traces/review:traces --image agent --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env ANTHROPIC_MODEL=MODEL --workdir /vol/src/DIR --processes 256`" + `
-- Start the reviewer: ` + "`sealab task run --realm review --detach --label reviewer agent -- claude 'the task of the reviewer'`" + `
+- Make the directory: ` + "`mkdir /vol/homes/review`" + `
+- Make the realm of a reviewer: ` + "`sealab realm new review --bind MODEL --bind /sys/service --volume src:src --volume homes/review:home --image agent --env HOME=/vol/home --workdir /vol/src/DIR`" + `
+- Start the reviewer: ` + "`sealab task run --realm review --detach --label reviewer agent -- HARNESS 'the task of the reviewer'`" + `
 
 A daemon runs a task again when the last has ended. ` + "`sealab daemon new DAEMON --realm REALM IMAGE -- ARG...`" + ` makes one below yours.
 
@@ -229,8 +232,6 @@ A daemon runs a task again when the last has ended. ` + "`sealab daemon new DAEM
 - ` + "`sealab realm show REALM`" + ` prints its protocol as it prints any other name's, and its source ` + "`daemon DAEMON`" + ` or ` + "`task ID`" + `; in a task, ` + "`sealab service list --realm REALM`" + ` prints ` + "`not read`" + ` in place of its protocol, with its source. ` + "`service call --realm`" + ` refuses SERVED, and so does ` + "`service describe --realm`" + ` in a task: run them in a task of REALM.
 
 A label stays taken after its task ends, and ` + "`sealab task remove --realm work worker`" + ` frees it.
-
-A review begins with PASS or REPAIR. Review a repair again. The project's rule sets how many rounds there are.
 
 ` + "`sealab task list --follow`" + ` shows the team. A task's result is its report: ` + "`sealab task output --realm work worker 2>/dev/null`" + `
 `, true

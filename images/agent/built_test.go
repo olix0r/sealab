@@ -156,6 +156,16 @@ func TestTheBuiltImageRunsACommandAndEachAgent(t *testing.T) {
 	// codex-code-mode-host, which codex finds beside itself.
 	must("sh", "-c", `test -x "$(dirname "$(readlink -f /usr/local/libexec/sealab/codex)")/codex-code-mode-host"`)
 
+	// Claude Code lists the skill of the image when HOME and CLAUDE_CONFIG_DIR
+	// name other directories.
+	{
+		dir, calls := standInRealm(t)
+		_, both, err := run([]string{"--security-opt", "label=disable", "-v", dir + ":/run/sealab",
+			"-e", "CLAUDE_CODE_MAX_RETRIES=0", "-e", "HOME=/tmp/home", "-e", "CLAUDE_CONFIG_DIR=/tmp/config"}, "claude", "Say a word.")
+		if !strings.Contains(calls()["/s/messages/Messages"], "learn what the realm holds") {
+			t.Errorf("claude lists no skill sealab; the task ended with %v:\n%s", err, both)
+		}
+	}
 	// Each agent starts with the task, and its harness calls its model.
 	const task = "Say the word sealabtask."
 	for name, served := range map[string]string{"claude": "messages", "codex": "responses", "agy": "antigravity"} {

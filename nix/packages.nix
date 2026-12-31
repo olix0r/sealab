@@ -442,10 +442,12 @@ let
     taskImage {
       inherit name;
       contents = [ fronts ] ++ contents;
-      # The skill is the one that this binary writes.
+      # The skill is the one that this binary writes. It is in the managed
+      # place of Claude Code, which Claude Code reads whatever HOME and
+      # CLAUDE_CONFIG_DIR are.
       commands = ''
         ${lib.concatMapStrings (part: part.commands) parts}
-        HOME=$PWD/home/sealab ${sealab}/bin/sealab skill setup
+        CLAUDE_CONFIG_DIR=$PWD/etc/claude-code/.claude ${sealab}/bin/sealab skill setup
         printf '[user]\n\tname = sealab work\n\temail = work@sealab.invalid\n' > etc/gitconfig
       '';
       # A task has no identity of a person and a home that it cannot write.

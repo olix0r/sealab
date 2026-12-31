@@ -14,7 +14,8 @@ This file says what must be so, and not which command of sealab makes it so.
 It names a command of jj where a step needs one, since the guide holds none.
 The guide and the help of sealab say how to make a realm, run a task in it, wait for it and read what it printed.
 Read there what you need.
-The guide's examples have names and numbers of their own, such as a volume `traces` and a bound of 256 processes.
+The guide's examples have names of their own, such as a volume `homes`.
+The realms of this team lend no home: each agent writes its records to its directory of `trace`, so set no `HOME`.
 Where this file gives a name, a path or a number, this file holds.
 
 ## What must be so, in this order
@@ -73,6 +74,7 @@ Where this file gives a name, a path or a number, this file holds.
    Give up after three workers.
 
 3. **The worker's commit is reviewed,** COMMIT.
+   A reviewer is another model than the worker's.
    You choose how many reviewers review it, from the change: `jj diff --stat --from BASE --to COMMIT`, run in the repository, shows what it touches.
    For a small change, start one reviewer.
    For a change that is large or touches more than one kind of risk, start two or three reviewers at once, each with one lens.

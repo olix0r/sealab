@@ -47,7 +47,7 @@ The image does not contain credentials or host settings.
 Its entry point is `["/usr/local/bin/sealab-proxy", "--"]`, so everything after `--` in `sealab task run IMAGE -- ...` is always treated as a command.
 
 `images/agent/Containerfile` builds `localhost/sealab-agent:dev` from `ARG BASE=localhost/sealab-base-lower:dev` using the binary from `ARG SEALAB=localhost/sealab-base:dev` (see "The agent image").
-The image includes three harnesses (Claude Code, the Codex CLI, and the Antigravity CLI `agy`), links to `sealab` under their names, and the `sealab` skill at `/home/sealab/.claude/skills/sealab/SKILL.md`, which `sealab skill setup` writes during the build as the image's user (see "The guide and the skill").
+The image includes three harnesses (Claude Code, the Codex CLI, and the Antigravity CLI `agy`), links to `sealab` under their names, and the `sealab` skill at `/etc/claude-code/.claude/skills/sealab/SKILL.md`, the managed place of Claude Code, which `sealab skill setup` writes during the build (see "The guide and the skill").
 
 `images/work/Containerfile` builds `localhost/sealab-work:dev`, the image for tasks that work on sealab's code in a realm, from `ARG BASE=localhost/sealab-base-lower:dev` using the binary from `ARG SEALAB=localhost/sealab-base:dev`, without any harness (see "The image for the work").
 Its `lower` stage, which omits the binary, is `localhost/sealab-work-lower:dev`.
@@ -429,10 +429,10 @@ The harness refuses a Bash command that starts with a long `sleep` (such as `sle
 A maker keeps Claude Code session records in a volume by setting `--env CLAUDE_CONFIG_DIR=DIR` on `sealab realm new` or `sealab task run`, where `DIR` is a directory in that volume that the agent can write to.
 When the variable is set and nonempty, the front creates the directory and its parents and gives the harness every flag except `--no-session-persistence`.
 If it cannot create the directory, it prints why to standard error and exits with status 1.
-With a nonempty `CLAUDE_CONFIG_DIR`, Claude Code looks for the user skill `sealab` at `$CLAUDE_CONFIG_DIR/skills/sealab/SKILL.md`.
 The front writes nothing inside the config directory.
-The maker runs `sealab skill setup` as a task in the realm with `CLAUDE_CONFIG_DIR` set to the same `DIR` as the agent's task (see "The guide and the skill").
-If the maker sets the variable only on the agent task, the setup task needs its own `--env CLAUDE_CONFIG_DIR=DIR`.
+The agent images keep the `sealab` skill in the managed place of Claude Code, so an agent with a config directory or a home of its own needs no `sealab skill setup` (see "The guide and the skill").
+A maker gives an agent a writable home with `--env HOME=DIR`, and Claude Code then keeps its own state below `DIR`.
+A session record still needs `CLAUDE_CONFIG_DIR`.
 For a session in `/work`, Claude Code 2.1.330 writes `projects/-work/<session id>.jsonl` under its config directory.
 A record contains the prompt, the entire system prompt, and each tool result, including any file content the tool returns.
 Because the inference service supplies its credential, the harness never receives it.
@@ -906,14 +906,15 @@ Because agents of all three harnesses read the guide, every sentence that applie
 By default, Claude Code looks for a user's skill at `~/.claude/skills/NAME/SKILL.md`, as its documentation states (`https://code.claude.com/docs/en/skills`).
 With a nonempty `CLAUDE_CONFIG_DIR`, it looks under `skills` in that directory.
 It lists each skill to the model by the `name` and `description` in the file's front matter, and reads the body only when the model uses the skill.
+It also looks in its managed place, `/etc/claude-code/.claude/skills/NAME/SKILL.md`, whatever `HOME` and `CLAUDE_CONFIG_DIR` are.
+Claude Code 2.1.354 lists a skill there in place of a user's skill of the same name.
+The builds of the agent images write the skill there, by `sealab skill setup` with `CLAUDE_CONFIG_DIR=/etc/claude-code/.claude`.
 `sealab skill setup` writes `skills/sealab/SKILL.md` under `$CLAUDE_CONFIG_DIR` and under `$CODEX_HOME` (each when set and nonempty), or under `$HOME/.claude` otherwise.
 Each nonempty harness variable must contain an absolute path, and setup and remove read `HOME` only when both harness variables are unset or empty.
 The file's body says to run `sealab skill` and follow what it prints, and to read `sealab skill upgrade` from the new binary before upgrading.
 `sealab skill remove` deletes each such file, and then deletes its directory if empty.
 At each path, `setup` leaves a matching file in place, `remove` deletes a matching file, and both refuse a file with different content.
 On a host, you run the same command for your own harness, setting `CODEX_HOME` first for Codex.
-The maker of `REALM` runs `sealab task run --realm REALM --env CLAUDE_CONFIG_DIR=DIR base -- sealab skill setup`, where `DIR` is the agent's config directory in a writable volume.
-Without that variable, setup fails in a task because the home directory is read-only.
 No check has yet shown whether Codex 0.172.0 reads a skill at `$CODEX_HOME/skills/sealab/SKILL.md`, where setup writes one.
 
 ## A stand-in for the provider
