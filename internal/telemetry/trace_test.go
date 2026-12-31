@@ -321,9 +321,10 @@ func TestACutKeepsWholeCharacters(t *testing.T) {
 	}
 }
 
-// planOf returns the plan of a query on a store that holds rows, after
-// ANALYZE: the planner then has the counts that a store in use gives it.
-func planOf(t *testing.T, f *fixture, query string, args ...any) string {
+// planOf returns the plans of a query on a store that holds rows: without the
+// counts of ANALYZE, as the service runs, and with them. The service runs no
+// ANALYZE, and the plan of a query can differ with the counts.
+func planOf(t *testing.T, f *fixture, query string, args ...any) []string {
 	t.Helper()
 	for i := range 40 {
 		var spans []string
@@ -334,24 +335,12 @@ func planOf(t *testing.T, f *fixture, query string, args ...any) string {
 		sendSpans(t, f.h, path, spans...)
 		send(t, f.h, path, call{fmt.Sprintf("m%d", i), noon, 1, 1, 1, 1})
 	}
+	plan := func() string { return strings.Join(planLines(t, f.s.store.w, query, args...), "; ") }
+	without := plan()
 	if _, err := f.s.store.w.Exec("ANALYZE"); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := f.s.store.r.Query("EXPLAIN QUERY PLAN "+query, args...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var plan []string
-	for rows.Next() {
-		var id, parent, unused int
-		var detail string
-		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
-			t.Fatal(err)
-		}
-		plan = append(plan, detail)
-	}
-	return strings.Join(plan, "; ")
+	return []string{without, plan()}
 }
 
 // One part of a trace reads the spans of that part, in their order, from an
@@ -360,9 +349,10 @@ func planOf(t *testing.T, f *fixture, query string, args ...any) string {
 // of a store with 2000 spans in one trace, of 8 paths.
 func TestAPartOfATraceIsReadFromAnIndexInItsOrder(t *testing.T) {
 	f := newFixture(t, nil)
-	plan := planOf(t, f, traceQuery, traceA, "/ab/t3/", "/ab/t30", 0, 0, 10)
-	if !strings.Contains(plan, "span_order") || strings.Contains(plan, "TEMP B-TREE") {
-		t.Fatalf("the plan of a part of a trace is %q, want the index span_order and no sort", plan)
+	for _, plan := range planOf(t, f, traceQuery, traceA, "/ab/t3/", "/ab/t30", 0, 0, 10) {
+		if !strings.Contains(plan, "span_order") || strings.Contains(plan, "TEMP B-TREE") {
+			t.Fatalf("the plan of a part of a trace is %q, want the index span_order and no sort", plan)
+		}
 	}
 }
 
@@ -370,8 +360,9 @@ func TestAPartOfATraceIsReadFromAnIndexInItsOrder(t *testing.T) {
 // the sequence number of the cursor too, and reads no row of the table.
 func TestUsageReadsItsSumsFromAnIndexAlone(t *testing.T) {
 	f := newFixture(t, nil)
-	plan := planOf(t, f, usageQuery, "/ab/", "/ab0", 0, noon.Add(time.Hour).UnixNano(), 1000, "", "", 10)
-	if !strings.Contains(plan, "COVERING INDEX model_call_sum") || strings.Contains(plan, "TEMP B-TREE") {
-		t.Fatalf("the plan of Usage is %q, want the covering index model_call_sum and no sort", plan)
+	for _, plan := range planOf(t, f, usageQuery, "/ab/", "/ab0", 0, noon.Add(time.Hour).UnixNano(), 1000, "", "", 10) {
+		if !strings.Contains(plan, "COVERING INDEX model_call_sum") || strings.Contains(plan, "TEMP B-TREE") {
+			t.Fatalf("the plan of Usage is %q, want the covering index model_call_sum and no sort", plan)
+		}
 	}
 }

@@ -31,8 +31,9 @@ const storeFile = "telemetry.db"
 // storeDriver is SQLite with the one setting that a connection string cannot
 // carry: SQLite keeps what a sort needs in memory, and writes no temporary
 // file. The unit of the service has a read-only root, and a directory for a
-// temporary file may not be there.
-const storeDriver = "sqlite3_sealab_telemetry"
+// temporary file may not be there. It is a variable so that a test can record
+// the statements that the store runs.
+var storeDriver = "sqlite3_sealab_telemetry"
 
 func init() {
 	sql.Register(storeDriver, &sqlite3.SQLiteDriver{
@@ -733,10 +734,7 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 		if upto == 0 {
 			break
 		}
-		if _, err := tx.ExecContext(ctx, goneInsert, upto); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM export WHERE seq <= ?", upto); err != nil {
+		if err := removeExports(ctx, tx, upto); err != nil {
 			return err
 		}
 		total -= freed
@@ -751,6 +749,16 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 	s.changed = make(chan struct{})
 	s.mu.Unlock()
 	return nil
+}
+
+// removeExports removes the exports up to the sequence number upto, and notes
+// them in gone.
+func removeExports(ctx context.Context, tx *sql.Tx, upto int64) error {
+	if _, err := tx.ExecContext(ctx, goneInsert, upto); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "DELETE FROM export WHERE seq <= ?", upto)
+	return err
 }
 
 // oldest returns the sequence number up to which the oldest exports before
