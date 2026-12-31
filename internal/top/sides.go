@@ -91,13 +91,13 @@ type sides struct {
 // running tasks and the descriptions of its served names. It asks Explain of
 // each name that a Show gives, and then of the paths below the sets that can
 // lead to the servers of those names and to the servers that want returns,
-// when want is not nil. It asks at most maxAsks paths, in that order.
+// when want is not nil. It asks at most c.asks paths, in that order.
 func (c *client) readSides(ctx context.Context, of string, want func(*sides) []string) (*sides, error) {
 	snap, err := c.lists(ctx, time.Now())
 	if err != nil {
 		return nil, err
 	}
-	s := &sides{snap: snap, shows: map[string]*realmShow{}, ids: map[string]string{}, reached: map[ask]reach{}, bound: maxAsks, described: map[string]described{}, removed: map[string]bool{}}
+	s := &sides{snap: snap, shows: map[string]*realmShow{}, ids: map[string]string{}, reached: map[ask]reach{}, bound: c.asks, described: map[string]described{}, removed: map[string]bool{}}
 	var mu sync.Mutex
 	failed := map[string]bool{}
 	var wg sync.WaitGroup

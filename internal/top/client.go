@@ -35,9 +35,13 @@ type client struct {
 	socket string
 	// cache is the decisions of serves, when the context carries none.
 	cache find.Cache
+	// asks is the most paths that one read of the sides asks Explain of. The
+	// client reads maxAsks once, when it is made, because a test sets maxAsks
+	// and a read can outlive the view.
+	asks int
 }
 
-func newClient(socket string) *client { return &client{socket: socket} }
+func newClient(socket string) *client { return &client{socket: socket, asks: maxAsks} }
 
 // send sends one request and returns the answer of a 200, or an error that
 // says the code and the message of any other. timeout, when above 0, bounds

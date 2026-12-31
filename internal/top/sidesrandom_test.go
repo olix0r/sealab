@@ -304,10 +304,10 @@ func (o *oracle) compareBounded(t *testing.T, tree, server string, whole *sides)
 	t.Helper()
 	all := len(whole.asked)
 	for _, bound := range []int{all / 2, all} {
-		old := maxAsks
-		maxAsks = bound
+		old := o.c.asks
+		o.c.asks = bound
 		s, err := o.c.readSides(context.Background(), "", func(*sides) []string { return []string{server} })
-		maxAsks = old
+		o.c.asks = old
 		if err != nil {
 			t.Fatal(err)
 		}

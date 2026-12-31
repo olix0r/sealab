@@ -15,7 +15,7 @@ import (
 )
 
 // asksAtMost sets the bound of one read of the holders for the test. Call it
-// before a view starts: the view ends before the bound goes back.
+// before the test makes a client or a view: each takes the bound when it is made.
 func asksAtMost(t *testing.T, n int) {
 	t.Helper()
 	old := maxAsks
