@@ -4,7 +4,9 @@
 // inference holds the rest of the service, and the command
 // sealab-svc-antigravity serves it.
 //
-// The key file of a service holds the login that agy writes. The service
+// The key file of a service holds the login that agy writes, or the access
+// file of it that sealab-agy-login writes, which holds the three members that
+// the service reads and no other. The service
 // sends its access token as Authorization: Bearer. It reads the login and
 // never takes part in it: it never renews a token and never writes. It reads
 // three members, auth_method, token.access_token and token.expiry, at each

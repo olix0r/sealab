@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes and renews the login that sealab-svc-antigravity reads, the file
+# Makes and renews the login of sealab-svc-antigravity, the file
 # antigravity-oauth-token in the directory of the login. The directory is
 # /run/sealab/secret, or the one that SEALAB_AGY_LOGIN_DIR names, as the daemon
 # of the renewal does (docs/reference/inference.md, "The renewal").
@@ -8,14 +8,25 @@
 # antigravity-oauth-token-unified-session is beside it. The directory holds
 # either kind at the one name antigravity-oauth-token.
 #
+# When SEALAB_AGY_ACCESS_DIR names a second directory, each run keeps the access
+# file there, at the same name: the members auth_method, token.access_token and
+# token.expiry of the login, which are all that the service reads. So the
+# service needs no view of the token that renews the login. The login comes
+# first and the access file second. A renewal writes the access file from the
+# login also before it looks at the age of the login, so it repairs what a run
+# that ended between the two left. A file that is equal is not written. The
+# directory of the login is refused as the second one: the access file would
+# take the place of the login.
+#
 #   sealab-agy-login           agy login --no-browser, on the caller's terminal
 #   sealab-agy-login --renew   renew a login that ends within 230 seconds
 #
 # agy writes below $HOME/.gemini and takes no other place, so the program runs
 # it with a private home, a new directory of mode 0700 that it removes at its
 # end, also after a signal. The directory of the login holds the login and nothing
-# else: the program writes a login there only as a new file of mode 0600 in the
-# same directory and a rename, so that the service never reads a part.
+# else: the program writes a file there, or in the second directory, only as a
+# new file of mode 0600 in the same directory and a rename, so that the service
+# never reads a part.
 #
 # "agy models" renews a login whose token ends within 4 minutes, and makes no
 # model call. The margin of 230 seconds is a little less than that, so that a
@@ -30,6 +41,7 @@
 secret=${SEALAB_AGY_LOGIN_DIR:-/run/sealab/secret}
 name=antigravity-oauth-token
 login=$secret/$name
+access=${SEALAB_AGY_ACCESS_DIR:-}
 unified=$name-unified
 dir=.gemini/antigravity-cli
 case "$#:${1-}" in
@@ -40,6 +52,10 @@ case "$#:${1-}" in
 	exit 2
 	;;
 esac
+if [ -n "$access" ] && [ "$access" -ef "$secret" ]; then
+	echo "sealab-agy-login: SEALAB_AGY_ACCESS_DIR names the directory of the login: give the access file a directory of its own" >&2
+	exit 2
+fi
 # The image's agy. The name agy on the path is the front of sealab, to which
 # "login" would be a task.
 agy=/usr/local/libexec/sealab/agy
@@ -52,6 +68,24 @@ export AGY_CLI_DISABLE_AUTO_UPDATE=true
 # The epoch second of token.expiry in the file, or 0 for a file that has none.
 epoch() {
 	e=$(jq -er '.token.expiry' "$1" 2>/dev/null) && date -d "$e" +%s 2>/dev/null || echo 0
+}
+# Writes the access file from the login, when it differs. A member that is no
+# string can hold any part of the login, so then jq gives no object and the
+# file stays. The errors of jq can quote the login.
+share() {
+	[ -n "$access" ] || return 0
+	text=$(jq -c '{auth_method: (.auth_method | strings), token: {access_token: (.token.access_token | strings), expiry: (.token.expiry | strings)}}' "$login" 2>/dev/null) && [ -n "$text" ] || return 1
+	printf '%s\n' "$text" | cmp -s - "$access/$name" && return 0
+	tmp=$(mktemp "$access/.$name.XXXXXX" 2>/dev/null) || return 1
+	printf '%s\n' "$text" >"$tmp" && mv -f -- "$tmp" "$access/$name" || {
+		rm -f -- "$tmp"
+		tmp=
+		return 1
+	}
+	tmp=
+}
+unshared() {
+	echo "sealab-agy-login: cannot write the access file: check the login and the directory that SEALAB_AGY_ACCESS_DIR names" >&2
 }
 if [ -n "$renew" ]; then
 	if [ ! -f "$login" ]; then
@@ -66,8 +100,13 @@ if [ -n "$renew" ]; then
 		rel=$dir/$name
 	fi
 	if [ $((old - $(date +%s))) -gt 230 ]; then
-		exit 0
+		share && exit 0
+		unshared
+		exit 1
 	fi
+	# Before agy runs, so that a run that fails here has repaired the file too.
+	# The end of a renewal says when it cannot be written.
+	share
 fi
 home=$(mktemp -d /var/tmp/sealab-agy-login.XXXXXX) || exit 1
 tmp=
@@ -123,6 +162,7 @@ if [ -z "$renew" ]; then
 		finish 1
 	fi
 	put "$home/$rel" || finish 1
+	share || { unshared; finish 1; }
 	finish 0
 fi
 cp -- "$login" "$home/$rel" && cp -- "$login" "$home/before" || finish 1
@@ -137,6 +177,7 @@ if [ "$(epoch "$home/$rel")" -gt "$old" ]; then
 	if cmp -s "$login" "$home/before"; then
 		put "$home/$rel" || finish 1
 	fi
+	share || { unshared; finish 1; }
 	finish 0
 fi
 echo "sealab-agy-login: the login did not renew; the next run tries again, and a login that keeps failing needs a new one: run sealab-agy-login with no argument" >&2
