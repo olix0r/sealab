@@ -44,21 +44,33 @@ func stall(t *testing.T, f *fixture, c *http.Client, n int) {
 	// The first call makes the connection, which the others share.
 	post(t, c)
 	want := held() + n
-	for range n {
-		r, w := io.Pipe()
-		t.Cleanup(func() { w.Close() })
-		go func() {
-			resp, err := c.Post("http://sealab/Traces", "application/json", r)
-			if err == nil {
-				resp.Body.Close()
-			}
-		}()
-	}
+	stalled(t, c, n)
 	for end := time.Now().Add(2 * time.Second); held() != want; time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("the service holds %d exports, want %d", held(), want)
 		}
 	}
+}
+
+// stalled begins n exports that never end their bodies, and returns the status of
+// each answer, or 0 for none.
+func stalled(t *testing.T, c *http.Client, n int) <-chan int {
+	t.Helper()
+	got := make(chan int, n)
+	for range n {
+		r, w := io.Pipe()
+		t.Cleanup(func() { w.Close() })
+		go func() {
+			resp, err := c.Post("http://sealab/Traces", "application/json", r)
+			if err != nil {
+				got <- 0
+				return
+			}
+			resp.Body.Close()
+			got <- resp.StatusCode
+		}()
+	}
+	return got
 }
 
 // post sends one whole export and returns the status.
@@ -115,13 +127,23 @@ func TestTheExportsOfAllPathsHaveABound(t *testing.T) {
 	}
 }
 
-// A body that does not come in time gives its place back.
+// A body that does not come in time gives its place back. The test does not wait
+// to see every place taken: at this bound the first export can end before the last
+// one starts.
 func TestABodyThatStallsHasABoundOfTime(t *testing.T) {
 	f := newFixture(t, nil)
 	f.s.bodyTimeout = 200 * time.Millisecond
 	client := serveIntake(t, f)
 	c := client("/ab/t1", false)
-	stall(t, f, c, maxPathExports)
+	c.Timeout = 20 * time.Second
+	// The first call makes the connection, which the others share.
+	post(t, c)
+	got := stalled(t, c, maxPathExports)
+	for range maxPathExports {
+		if status := <-got; status != http.StatusBadRequest {
+			t.Fatalf("an export whose body stalls gets %d, want 400", status)
+		}
+	}
 	for end := time.Now().Add(2 * time.Second); post(t, c) != http.StatusOK; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("the exports that stall keep their places")
