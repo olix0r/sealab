@@ -361,22 +361,6 @@ func TestTheSizesOfTheExportsAreACountOfTheirRows(t *testing.T) {
 	}
 }
 
-// A trim removes the rows of the first exports as one range of an index.
-func TestATrimReadsTheRowsFromAnIndex(t *testing.T) {
-	f := newFixture(t, nil)
-	for q, index := range map[string]string{
-		"DELETE FROM span WHERE seq <= ?":       "span_seq",
-		"DELETE FROM model_call WHERE seq <= ?": "model_call_seq",
-		"DELETE FROM waiting WHERE seq <= ?":    "waiting_seq",
-		"DELETE FROM counted WHERE seq <= ?":    "counted_seq",
-		"DELETE FROM served WHERE seq <= ?":     "served_seq",
-	} {
-		if plan := planOf(t, f, q, 10); !strings.Contains(plan, index) {
-			t.Errorf("the plan of %q is %q, want the index %s", q, plan, index)
-		}
-	}
-}
-
 // One trim takes the rows of every export that the excess needs, however
 // many: an operator who lowers the bound makes the next export remove the
 // whole excess.

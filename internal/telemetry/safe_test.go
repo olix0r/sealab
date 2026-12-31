@@ -450,10 +450,17 @@ func TestTheStampWritesTheKnownMembersAlone(t *testing.T) {
 // removeUpTo removes the exports up to seq, as put removes the oldest.
 func removeUpTo(t *testing.T, f *fixture, seq int) {
 	t.Helper()
-	if _, err := f.s.store.w.Exec("INSERT INTO gone(path, upto) SELECT path, max(seq) FROM export WHERE seq <= ? GROUP BY path ON CONFLICT(path) DO UPDATE SET upto = excluded.upto", seq); err != nil {
+	tx, err := f.s.store.w.Begin()
+	if err != nil {
 		t.Error(err)
+		return
 	}
-	if _, err := f.s.store.w.Exec("DELETE FROM export WHERE seq <= ?", seq); err != nil {
+	defer tx.Rollback()
+	if err := removeExports(t.Context(), tx, int64(seq)); err != nil {
+		t.Error(err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
 		t.Error(err)
 	}
 }
