@@ -36,7 +36,8 @@ The socket gives all of the account's podman, so only the Runner mounts its dire
 The path of the socket is at most 107 bytes, or the Runner does not start.
 The unit ends when the Runner ends, however it ends, because the Runner holds the other end of the unit's standard input.
 systemd starts the service again, after 1 second, each time it fails.
-While the service does not answer, a call that needs such a query gets `unavailable`: each start of a task, the list of volumes, the making and removal of a volume, and the removal of a realm with no task.
+While the service does not answer, each start of a task, the list of the host's volumes, and the making and removal of a volume get `unavailable`.
+The removal of a realm answers with `done` false: the removal goes on, and the Linker tries it again until the service answers.
 A query that gets no answer in one minute counts as no answer.
 The Runner does not ask by another way.
 The Runner's log names the unit once each time that the service is lost.
