@@ -10,6 +10,20 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-31: the git service can refuse a rewind of the refs that `--forward-only` names
+
+### New
+
+`sealab-svc-git` takes `--forward-only PATTERN`, which may repeat and takes the patterns that `--allow` takes.
+A push of a ref that such a pattern matches lands only when it is a fast-forward from a commit to a commit, or when the ref does not exist at the remote.
+The service refuses any other push of the ref, also a forced one, and the remote does not change.
+The option lets no caller push a ref: `--allow` does that.
+Without the option, the service pushes as before.
+
+### Do
+
+To keep `main` from a rewind, give the service that may push it `--forward-only refs/heads/main`.
+
 ## 2026-12-31: the tests leave no podman volume behind
 
 ### New

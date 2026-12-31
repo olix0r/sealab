@@ -199,3 +199,79 @@ func TestTheServiceTakesItsAddress(t *testing.T) {
 		t.Errorf("a remote at a path: exit %d, stderr %q", code, stderr.String())
 	}
 }
+
+// TestTheServiceKeepsItsForwardOnlyRefs serves as serve does, and sends a push
+// that rewinds main.
+func TestTheServiceKeepsItsForwardOnlyRefs(t *testing.T) {
+	var stdout, stderr strings.Builder
+	if run([]string{"--help"}, &stdout, io.Discard); !strings.Contains(stdout.String(), "[--forward-only PATTERN]...") {
+		t.Errorf("help: %q", stdout.String())
+	}
+	if code := run([]string{"--forward-only", "heads/main"}, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), "refs/") {
+		t.Errorf("a pattern that is no ref: exit %d, stderr %q", code, stderr.String())
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is missing")
+	}
+	dir := t.TempDir()
+	remote := filepath.Join(dir, "remote.git")
+	git := func(stdin string, args ...string) string {
+		cmd := exec.Command("git", append([]string{"--git-dir", remote, "-c", "user.name=t", "-c", "user.email=t@t.invalid"}, args...)...)
+		cmd.Stdin = strings.NewReader(stdin)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return string(out)
+	}
+	git("", "init", "--quiet", "--bare")
+	tree := strings.TrimSpace(git("", "mktree"))
+	one := strings.TrimSpace(git("", "commit-tree", tree, "-m", "one"))
+	two := strings.TrimSpace(git("", "commit-tree", tree, "-p", one, "-m", "two"))
+	git("", "update-ref", "refs/heads/main", two)
+
+	sock, err := os.MkdirTemp("", "gs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(sock)
+	socket := filepath.Join(sock, "s.sock")
+	defer func(old func(context.Context, string, *http.Server) error) { serveNamed = old }(serveNamed)
+	serveNamed = func(ctx context.Context, name string, srv *http.Server) error {
+		return service.ServeAt(ctx, socket, srv, name)
+	}
+	pr, pw := io.Pipe()
+	done := make(chan int, 1)
+	go func() {
+		done <- run([]string{"--name", "git.sealab", "--state", filepath.Join(dir, "state"), "--remote", remote,
+			"--allow", "refs/heads/main", "--forward-only", "refs/heads/main"}, io.Discard, pw)
+		pw.Close()
+	}()
+	line, err := bufio.NewReader(pr).ReadString('\n')
+	if err != nil || !strings.Contains(line, " forward_only=refs/heads/main ") {
+		t.Errorf("the first line: %q, %v", line, err)
+	}
+	go io.Copy(io.Discard, pr)
+	c := servicetest.Client(t, socket, servicetest.Delivery{Caller: "/r", Name: "git.sealab"})
+	post := func(endpoint, body string) string {
+		resp, err := c.Post("http://sealab/"+endpoint, "application/octet-stream", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		out, _ := io.ReadAll(resp.Body)
+		return string(out)
+	}
+	post("Refs", "{}")
+	// A rewind sends a bundle whose pack holds no object.
+	said := post("Push", two+" "+one+" refs/heads/main\n\n# v2 git bundle\n"+one+" refs/heads/main\n\n"+git("", "pack-objects", "--stdout", "-q"))
+	if at := strings.TrimSpace(git("", "rev-parse", "refs/heads/main")); at != two || !strings.Contains(said, "no fast-forward") {
+		t.Errorf("main is at %s, want %s: %s", at, two, said)
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if code := <-done; code != 0 {
+		t.Errorf("exit %d", code)
+	}
+}

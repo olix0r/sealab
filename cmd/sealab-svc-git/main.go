@@ -50,7 +50,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-// patterns is the flag --allow, which may repeat.
+// patterns is the value of --allow and of --forward-only, which may repeat.
 type patterns []string
 
 func (p *patterns) String() string { return strings.Join(*p, " ") }
@@ -86,10 +86,12 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	timeout := fs.Duration("timeout", gitservice.DefaultTimeout, "the time after which a call ends, also one whose body still moves")
 	var allow patterns
 	fs.Var(&allow, "allow", "a pattern of the refs that a caller may push: a ref's full name, or a name with one *, which matches any run of characters, as in a refspec; it may repeat; without it, the service pushes no ref")
+	var forwardOnly patterns
+	fs.Var(&forwardOnly, "forward-only", "a pattern, as those of --allow, of the refs that a push may only fast-forward or make, also a forced push; it allows no push, and may repeat")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)
-			fmt.Fprintf(stdout, "usage: %s --name SERVICE --state DIR --remote URL [--allow PATTERN]... [--key FILE] [--address ADDRESS] [--max-push BYTES] [--max-calls N] [--timeout DURATION]\n\nOptions:\n", name)
+			fmt.Fprintf(stdout, "usage: %s --name SERVICE --state DIR --remote URL [--allow PATTERN]... [--forward-only PATTERN]... [--key FILE] [--address ADDRESS] [--max-push BYTES] [--max-calls N] [--timeout DURATION]\n\nOptions:\n", name)
 			fs.PrintDefaults()
 		}
 		return err
@@ -107,17 +109,18 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	s, err := gitservice.New(gitservice.Config{
-		Name:     *svc,
-		Remote:   *remote,
-		Copy:     filepath.Join(*state, copyDir),
-		Allow:    allow,
-		Key:      *key,
-		Address:  *address,
-		Log:      log,
-		Env:      []string{"PATH=" + os.Getenv("PATH")},
-		MaxPush:  *maxPush,
-		MaxCalls: *maxCalls,
-		Timeout:  *timeout,
+		Name:        *svc,
+		Remote:      *remote,
+		Copy:        filepath.Join(*state, copyDir),
+		Allow:       allow,
+		ForwardOnly: forwardOnly,
+		Key:         *key,
+		Address:     *address,
+		Log:         log,
+		Env:         []string{"PATH=" + os.Getenv("PATH")},
+		MaxPush:     *maxPush,
+		MaxCalls:    *maxCalls,
+		Timeout:     *timeout,
 	})
 	if err != nil {
 		return err
@@ -130,7 +133,7 @@ func serve(args []string, stdout, stderr io.Writer) error {
 		serves = append(serves, slog.String("address", *address))
 	}
 	log.Info("the git service serves", append(serves,
-		slog.String("allow", allow.String()), slog.Bool("key", *key != ""),
+		slog.String("allow", allow.String()), slog.String("forward_only", forwardOnly.String()), slog.Bool("key", *key != ""),
 		slog.Int64("max_push", *maxPush), slog.Int("max_calls", *maxCalls), slog.Duration("timeout", *timeout))...)
 	return serveNamed(ctx, *svc, srv)
 }

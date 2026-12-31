@@ -517,7 +517,7 @@ func (q *queue) join(ctx context.Context, e *entry, main string) (*Answer, error
 // result. A commit that passed has no answer yet.
 func (q *queue) ask(ctx context.Context, e *entry) (*Answer, error) {
 	q.step(e, stepGate)
-	if err := q.git.push(ctx, e.Joined, q.cfg.Try, ""); err != nil {
+	if err := q.git.push(ctx, e.Joined, q.cfg.Try, true); err != nil {
 		return nil, err
 	}
 	q.set(e, func() { e.Asked = true })
@@ -541,11 +541,18 @@ func (q *queue) ask(ctx context.Context, e *entry) (*Answer, error) {
 }
 
 // move pushes the commit that the gate passed to main. main only goes forward:
-// the commit holds the tip that it was joined with, and the push lands only
-// while the remote still holds that tip.
+// the push has no force, so it lands only while the commit holds the tip that
+// the remote has. A main that somebody rewound holds less than the commit, and
+// the push would put back what the rewind took out, so the queue looks at main
+// again first.
 func (q *queue) move(ctx context.Context, e *entry) (*Answer, error) {
 	if ok, err := q.git.holds(ctx, e.Joined, e.Base); err != nil || !ok {
 		return nil, fault{cmp.Or(err, fmt.Errorf("%s does not hold %s", e.Joined, e.Base))}
+	}
+	if main, err := q.tip(ctx); err != nil {
+		return nil, err
+	} else if main != e.Base {
+		return nil, errMoved
 	}
 	q.step(e, stepPush)
 	q.mu.Lock()
@@ -559,15 +566,14 @@ func (q *queue) move(ctx context.Context, e *entry) (*Answer, error) {
 	if err != nil {
 		return nil, err
 	}
-	perr := q.git.push(ctx, e.Joined, q.cfg.Main, e.Base)
+	perr := q.git.push(ctx, e.Joined, q.cfg.Main, false)
 	if perr == nil {
 		return q.landed(e, e.Joined), nil
 	}
-	// The push can have landed although git says that it failed.
-	if err := q.git.fetch(ctx); err != nil {
-		return nil, err
-	}
-	main, err := q.git.resolve(ctx, "refs/heads/"+q.cfg.Main)
+	// The push can have landed although git says that it failed. A remote
+	// that does not answer fails the fetch too, and the queue waits for it.
+	// One that answers says by its tip whether main moved.
+	main, err := q.tip(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -581,6 +587,14 @@ func (q *queue) move(ctx context.Context, e *entry) (*Answer, error) {
 		return nil, errMoved
 	}
 	return nil, perr
+}
+
+// tip fetches the remote, and gives the tip of main.
+func (q *queue) tip(ctx context.Context) (string, error) {
+	if err := q.git.fetch(ctx); err != nil {
+		return "", err
+	}
+	return q.git.resolve(ctx, "refs/heads/"+q.cfg.Main)
 }
 
 // keep adds a to the answers. The caller holds q.mu.

@@ -368,8 +368,8 @@ func TestAMainThatMovesDuringTheRunStartsTheTryAgain(t *testing.T) {
 	}
 }
 
-// The push of main names the tip that the queue joined with: a main that
-// somebody rewound meanwhile does not take the old joined commit.
+// A push of the old joined commit fast-forwards a main that somebody rewound,
+// and puts back what the rewind took out: the queue joins the new tip.
 func TestAMainThatIsRewoundDuringTheRunIsJoinedAnew(t *testing.T) {
 	h := newHarness(t)
 	first := h.tip("main")
@@ -878,5 +878,53 @@ func TestASecondCallerChecksTheHostForABranchThatWaits(t *testing.T) {
 		if r := <-c; r.err != nil || r.a.Result != merged {
 			t.Errorf("%+v", r)
 		}
+	}
+}
+
+// git itself refuses to rewind main: the queue's own look at main is not the
+// only thing that keeps it.
+func TestAPushOfMainDoesNotRewindIt(t *testing.T) {
+	h := newHarness(t)
+	h.stop()
+	old := h.tip("main")
+	tip := h.commit("main", map[string]string{"y.go": "package a\n"})
+	if err := h.q.git.fetch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.q.git.push(t.Context(), old, "main", false); err == nil || h.tip("main") != tip {
+		t.Errorf("main is at %s, want %s: %v", h.tip("main"), tip, err)
+	}
+}
+
+// main moves after the queue's last look at it, and before its push reads the
+// remote: a git on PATH moves it there, once. A push with force would take the
+// move back.
+func TestAMainThatMovesBeforeThePushIsJoinedAnew(t *testing.T) {
+	h := newHarness(t)
+	id, _ := h.diverged()
+	other := h.commit("dev/other", map[string]string{"other.go": "package a\n"})
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, once := t.TempDir(), filepath.Join(h.marks, "move")
+	h.mark("move")
+	script := fmt.Sprintf(`#!/bin/sh
+case "$*" in *" push "*:refs/heads/main)
+  [ -e %[1]s ] && rm %[1]s && %[2]s -C %[3]s update-ref refs/heads/main %[4]s ;;
+esac
+exec %[2]s "$@"
+`, once, git, h.remote, other)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	a := h.merge(mergeInput{Commit: id, Message: "x"})
+	calls := h.gate.calls()
+	if h.marked("move") || a.Result != merged || len(calls) != 2 || h.tip("main") != calls[1] {
+		t.Fatalf("%+v, ran %v, main %s", a, calls, h.tip("main"))
+	}
+	if parents := h.in(h.remote, "log", "-1", "--format=%P", "main"); parents != other+" "+id {
+		t.Errorf("the parents: %s", parents)
 	}
 }

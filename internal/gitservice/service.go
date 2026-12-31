@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -35,6 +36,9 @@ type Config struct {
 	// Allow are the patterns of the refs that a caller may push; see
 	// Allowed. With none, the service pushes no ref.
 	Allow []string
+	// ForwardOnly are the patterns, as those of Allow, of the refs that a
+	// push may only fast-forward or make. They allow no push.
+	ForwardOnly []string
 	// Key is the file of the private key of SSH, or empty. The file
 	// known_hosts in its directory holds the remote's host key.
 	Key string
@@ -102,7 +106,7 @@ func New(c Config) (*Service, error) {
 	c.MaxPush = cmp.Or(c.MaxPush, DefaultMaxPush)
 	c.MaxCalls = cmp.Or(c.MaxCalls, DefaultMaxCalls)
 	c.Timeout = cmp.Or(c.Timeout, DefaultTimeout)
-	for _, p := range c.Allow {
+	for _, p := range slices.Concat(c.Allow, c.ForwardOnly) {
 		if !ValidPattern(p) {
 			return nil, fmt.Errorf("the pattern %q is not the name of a ref that starts with refs/ and has at most one *", p)
 		}
@@ -221,6 +225,15 @@ func (s *Service) Handler() http.Handler {
 	return service.Handler(s.Services()...)
 }
 
+// forwardOnly is what the description of Push says of the patterns of
+// ForwardOnly.
+func (s *Service) forwardOnly() string {
+	if len(s.c.ForwardOnly) == 0 {
+		return ""
+	}
+	return "Except a ref that matches " + strings.Join(s.c.ForwardOnly, " ") + ": it moves by a fast-forward alone, from a commit to a commit that holds it, and the service refuses the whole push, invalid_argument, when its move from OLD to NEW is another. "
+}
+
 // admit is the Admit of the endpoint. It takes a place among the calls that
 // run at once, and returns the function that gives it back. With no place free,
 // it writes the call's line of record, and answers unavailable. The place is
@@ -326,7 +339,7 @@ func (s *Service) Services() []service.Service {
 				Description: "Pushes refs to the remote. " +
 					fmt.Sprintf("The body is text, of at most %d bytes: a line \"OLD NEW REF\" for each ref, where OLD is the id that the caller expects at the remote, 40 zeros for a ref that must not exist, and NEW the id that it asks for; then a blank line; then a git bundle of version 2, as gitformat-bundle(5) defines it, that holds what the remote lacks of the NEW ids. ", s.c.MaxPush) +
 					"The service refuses the whole push, invalid_argument, when a ref is outside its configuration, when NEW is 40 zeros, which would delete the ref, when the body passes its bound, when a NEW is no head of the bundle, when the service's copy lacks a prerequisite of the bundle, or when git index-pack --strict refuses the bundle's pack or bytes follow it. " +
-					"Otherwise it pushes each ref with a lease on OLD: a ref lands only when the remote holds OLD, and then it may move in any way. " +
+					"Otherwise it pushes each ref with a lease on OLD: a ref lands only when the remote holds OLD, and then it may move in any way. " + s.forwardOnly() +
 					"What the push brings stays apart from the service's copy, and goes when the push ends; the next Refs fetches what landed. " +
 					"The answer is JSON: {\"refs\":[{\"ref\":REF,\"landed\":true}]}, or for a ref that did not land, \"landed\":false and \"reason\". Errors are JSON in the shape of the realm contract. " +
 					"A client uses the endpoint through git's helper, git-remote-sealab.",
@@ -662,6 +675,12 @@ func (s *Service) push(w http.ResponseWriter, r *http.Request) {
 		refuse(err)
 		return
 	}
+	for _, u := range ups {
+		if err := s.checkForward(ctx, env, u); err != nil {
+			refuse(err)
+			return
+		}
+	}
 	results, detail := s.pushRemote(ctx, env, ups)
 	rec(results, detail)
 	b, _ := json.Marshal(pushOutput{Refs: results})
@@ -699,6 +718,45 @@ func (s *Service) check(ctx context.Context, ups []update) error {
 	return nil
 }
 
+// checkForward refuses u when a pattern of ForwardOnly matches its ref, and
+// NEW does not fast-forward OLD. It reads no ref of the remote: the lease on
+// OLD makes the remote move the ref only while the ref holds OLD, which the
+// remote compares and replaces in one step, so what holds for OLD here holds
+// for what the push replaces. An OLD of zeroID is a ref that the lease lets
+// the push make alone.
+func (s *Service) checkForward(ctx context.Context, env []string, u update) error {
+	if u.Old == zeroID || !Allowed(s.c.ForwardOnly, u.Ref) {
+		return nil
+	}
+	refused := func(why string, args ...any) error {
+		return service.Errorf(service.InvalidArgument, "the service takes a fast-forward alone of %s, by --forward-only, and %s", u.Ref, fmt.Sprintf(why, args...))
+	}
+	types, err := objectTypes(ctx, env, s.c.Copy, []string{u.Old, u.New})
+	if err != nil {
+		return err
+	}
+	switch {
+	case types[u.Old] == "missing":
+		return refused("its copy has no commit %s, the OLD of the body; Refs fetches what the remote holds", u.Old)
+	// git peels a tag to its commit, and a move of the tag loses the tag
+	// object.
+	case types[u.Old] != "commit" || types[u.New] != "commit":
+		return refused("%s or %s is no commit", u.Old, u.New)
+	}
+	err = gitTo(ctx, env, s.c.Copy, nil, io.Discard, "merge-base", "--is-ancestor", u.Old, u.New)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return refused("%s does not hold %s, so the push is no fast-forward", u.New, u.Old)
+	}
+	return err
+}
+
+// readings are the other names for which git push takes name when the remote
+// has no ref of that name, by gitrevisions(7), "<refname>".
+func readings(name string) []string {
+	return []string{"refs/" + name, "refs/tags/" + name, "refs/heads/" + name, "refs/remotes/" + name, "refs/remotes/" + name + "/HEAD"}
+}
+
 // pushRemote pushes each update to the remote by its URL, with a lease on its
 // old value, and git's environment env, and returns the result of each, in
 // the order of ups. The error, for the record alone, is what git wrote when
@@ -711,6 +769,17 @@ func (s *Service) pushRemote(ctx context.Context, env []string, ups []update) ([
 		old := u.Old
 		if old == zeroID {
 			old = ""
+		}
+		// With patterns of ForwardOnly, the push moves no ref but those
+		// that it names. git push takes a name that the remote lacks for
+		// a ref of the remote whose name ends in it, and gives a ref the
+		// first lease whose name ends the ref's name, which can be that
+		// of another ref of the push. A lease of no value on each such
+		// reading, before the ref's own, refuses a ref that exists.
+		if len(s.c.ForwardOnly) > 0 {
+			for _, other := range readings(u.Ref) {
+				args = append(args, "--force-with-lease="+other+":")
+			}
 		}
 		args = append(args, "--force-with-lease="+u.Ref+":"+old)
 	}

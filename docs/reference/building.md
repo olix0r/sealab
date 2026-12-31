@@ -620,8 +620,13 @@ Each other conflict goes back to the caller.
 The queue joins commits in a bare copy of the remote, so it runs no code of a branch.
 
 The queue pushes the joined commit to the working branch, `dev/merge`, and calls `Check` of the gate with its ID.
-When the gate passes, it pushes that commit to `main` with a lease on the tip that it joined with.
-`main` only goes forward. When `main` moved in the meantime, the try starts again from the new `main`, and the branch keeps its place.
+When the gate passes, it fetches again, and pushes that commit to `main` with no force and no lease.
+`main` only goes forward: git refuses a push that is no fast-forward. When `main` moved in the meantime, the try starts again from the new `main`, and the branch keeps its place.
+A push that fails tells nothing by itself, so the queue fetches. When the fetch fails, the remote does not answer, and the queue waits. When the tip of `main` is not the one that the queue joined with, `main` moved.
+The queue does not see a move of `main` to a commit that the joined commit holds, when it comes after that last fetch and before git reads the remote for the push.
+The push then lands, and takes no commit out of `main`.
+When that move was a rewind, the push puts back what the rewind took out.
+When `main` moves after git reads the remote for the push, git refuses the push.
 
 While the gate or the remote is away, the try waits, and `trouble` of `List` says why.
 The queue also waits while the git service refuses a push. `Drop` ends such a wait.
@@ -635,6 +640,7 @@ The line holds at most 64 branches, and the queue keeps the last 200 answers.
 
 The queue runs in the realm `sealab/ci/merge`, with `/ci/gate` and a git service.
 The git service must allow the branch that `--main` names and the working branch, as with `--allow refs/heads/main --allow 'refs/heads/dev/*'` (`docs/reference/git.md`).
+Give it `--forward-only refs/heads/main` too, so that no push through it rewinds `main`.
 
 **A realm that holds the queue's name can move `main`, so lend the name with care.**
 The commands below give it to `sealab` as `/merge`, outside `/ci`, so a realm that holds `/ci` does not get it.
