@@ -251,8 +251,11 @@ func TestNoStatementOfAWriteScansWhatGrowsWithTheStore(t *testing.T) {
 			}
 			for _, line := range plan {
 				scan := strings.HasPrefix(line, "SCAN ") && line != "SCAN CONSTANT ROW"
-				// An automatic index and a skip-scan read every row too.
+				// An automatic index and a skip-scan read every row too. So can a
+				// SEARCH with no constraint, which is how SQLite shows a lone
+				// max() or min().
 				scan = scan || strings.Contains(line, "AUTOMATIC") || strings.Contains(line, "(ANY(")
+				scan = scan || strings.HasPrefix(line, "SEARCH ") && !strings.Contains(line, "(")
 				switch {
 				case line == bounded && strings.HasPrefix(query, "DELETE FROM connection "):
 					excepted = true
