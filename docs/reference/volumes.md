@@ -318,7 +318,8 @@ Each volume shows its owner relative to the caller's realm, with no owner name f
 
 A secret, such as a key or a login, reaches a daemon as a file in a volume.
 The realm directly above the daemon owns the volume, and the daemon runs alone in a realm that has only its part of it.
-In this example, the daemon `api` uses a token, and the daemon `renew` keeps it fresh with a login that `api` never sees:
+In this example, the daemon `api` uses a token, and the daemon `renew` keeps the token fresh with a login that `api` never sees.
+The realm `svc` exists already and has the image word `mail`:
 
 ```
 install -d -m 0700 ~/mail-secrets ~/mail-secrets/token ~/mail-secrets/login
@@ -329,31 +330,41 @@ bin/sealab realm new svc/mail/api --image mail --volume mail/token:token:ro
 bin/sealab realm new svc/mail/renew --image mail --volume mail/token:token --volume mail/login:login
 ```
 
-`api` reads `/vol/token/key` and has no other file of the volume.
-`renew` reads and writes `/vol/token/key` and `/vol/login/key`.
-A task in `svc/mail` has neither, because a realm that owns a volume does not have it.
+These commands create the realms; start the daemon in each one with `sealab daemon new` (`docs/reference/tasks.md`, "A daemon").
+`api` reads `/vol/token/key` and has no other part of the volume.
+`renew` reads and writes both `/vol/token/key` and `/vol/login/key`.
+A task in `svc/mail` has neither file, because tasks do not receive a volume that their realm owns.
 Only the host can pass `--dir`, so the operator creates the volume.
 
-- **Run nothing else in the daemon's realm.** Every task in a realm can read all of the realm's volumes.
-- **Run the daemon as root in its image.** A file of mode 0600 that belongs to the host user is readable only by a task that runs as root; a task that runs as another user gets "Permission denied".
-- **Do not run a task that holds `/sys/realm` in a realm above.** Such a task can create a realm of its own below the owner's and lend it the volume. If it also holds `/sys/task`, it can run a task there that reads the secret.
-  This applies to the owner and to every realm above it, so keep secrets in a tree where no agent runs, such as `svc`.
-- **Replace the file, not the directory.** Write a new file in the same directory and rename it over the old one: a running task then reads the new value the next time it opens the file, also under `--sandbox`.
-  A task keeps the directory that it started with, so it does not see a directory that replaces it.
-  A program that reads its secret only at startup needs a restart.
-- **Give a program that renews a secret its own parts, not the whole volume.** Whoever can write to the directory above a part decides what the part resolves to at the next start.
+Follow these rules:
+
+- **Run nothing else in the daemon's realm.**
+  Every task in a realm can read all of the realm's volumes.
+- **Run the daemon as root in its image.**
+  Only a task that runs as root can read a file of mode 0600 that belongs to the host user; a task that runs as another user gets "Permission denied".
+- **Do not run a task that has `/sys/realm` in the owner or in any realm above it.**
+  Such a task can create another realm below the owner and lend it the volume.
+  If the task also has `/sys/task`, it can run a task there that reads the secret.
+  Keep secrets in a tree where no agent runs, such as `svc`.
+- **Replace the file, not the directory.**
+  Write a new file in the same directory and rename it over the old one.
+  A running task reads the new value the next time it opens the file, but a program that reads its secret only at startup needs a restart.
+  A task keeps the directory that it started with, so a running task does not see a directory that replaces it.
+- **Give a program that renews a secret its own parts, not the whole volume.**
+  Whoever can write to the directory above a part decides what the part resolves to at the next start.
 
 A realm directly below the root has no realm above it to own the volume.
-There, the host offers the volume, as `docs/reference/services.md`, "A service from start to end", does.
-Below another realm, prefer an owned volume: the realms above the owner do not have it, and it goes with its owner.
+There, the host offers the volume, as in `docs/reference/services.md`, "A service from start to end".
+Below another realm, prefer an owned volume: the realms above the owner do not have it, and removing the owner removes it.
 
 This arrangement has limits:
 
-- Changing which volumes a realm has requires that no task runs in the realm or below it.
+- You cannot change which volumes a realm has while a task runs in the realm or below it.
 - Read-write access includes read access.
+- `api` and `renew` share the token's directory, so "What a volume shares" applies to them.
 - sealab does not record when a task reads the file.
 - The secret is a plain file on the host's disk, and every program that runs as the host user can read it.
-- Removing the owner realm removes the volume but leaves the directory and the secret on the host.
+- Removing the owner removes the volume but leaves the directory and the secret on the host.
 
 ## A volume that is gone
 
