@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -301,14 +302,12 @@ func TestTheFrontsOfCodexAndAgyServeNoInbox(t *testing.T) {
 // after the harness waits for the end of the inbox.
 func TestASignalAtAnyTimeRemovesTheSocketsOfTheInboxOfTheClaudeFront(t *testing.T) {
 	for word, sig := range signals {
-		for step, c := range map[string]struct {
-			script string
-			status int
-		}{
-			"served": {"exec sleep 5", 128 + int(sig)},
-			"ending": {"exit 3", 3},
-		} {
-			f := standIn(t, c.script)
+		for step, status := range map[string]int{"served": 128 + int(sig), "ending": 3} {
+			f := standIn(t, "exit 3")
+			// The signal of "served" reaches the harness as it starts.
+			if step == "served" {
+				sleeper(t, filepath.Join(f.libexec, "claude"))
+			}
 			if err := os.Mkdir(f.serve, 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -316,8 +315,8 @@ func TestASignalAtAnyTimeRemovesTheSocketsOfTheInboxOfTheClaudeFront(t *testing.
 			stop := defaultSignals()
 			r := finish(t, cmd)
 			stop()
-			if r.status != c.status {
-				t.Errorf("%s, %s: status %d, want %d", word, step, r.status, c.status)
+			if r.status != status {
+				t.Errorf("%s, %s: status %d, want %d", word, step, r.status, status)
 			}
 			for _, sock := range []string{filepath.Join(f.serve, "inbox.sock"), filepath.Join(f.dir, "inbox.sock")} {
 				if _, err := os.Lstat(sock); err == nil {
@@ -325,5 +324,18 @@ func TestASignalAtAnyTimeRemovesTheSocketsOfTheInboxOfTheClaudeFront(t *testing.
 				}
 			}
 		}
+	}
+}
+
+// sleeper builds at path a harness that sleeps for 5 seconds and keeps each
+// signal at its default for its whole life. A script of /bin/sh cannot take its
+// place: bash ignores SIGQUIT for a moment between its start and its exec, and
+// loses a signal that comes then.
+func sleeper(t *testing.T, path string) {
+	t.Helper()
+	cc := exec.Command("cc", "-x", "c", "-o", path, "-")
+	cc.Stdin = strings.NewReader("#include <unistd.h>\nint main(void) { sleep(5); return 0; }\n")
+	if out, err := cc.CombinedOutput(); err != nil {
+		t.Fatalf("cc: %v: %s", err, out)
 	}
 }
