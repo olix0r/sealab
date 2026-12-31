@@ -1,7 +1,7 @@
 //! The opener, the mover and the resolver as `sealab-tether up` starts them: three
 //! processes, each confined, with this test in the place of the gate.
 //!
-//! The gate needs the island, which only the host test makes. Each test here
+//! The gate needs the two namespaces, which only the host test makes. Each test here
 //! needs a kernel with seccomp and Landlock ABI 6, and a process that may use both.
 
 use std::fs::File;
@@ -242,7 +242,7 @@ impl Run {
         self.pass_with(&[&[3u8][..], &id.to_be_bytes()].concat(), socket);
     }
 
-    /// Sends a record with one socket of the island.
+    /// Sends a record with one socket of the tether's namespace.
     fn pass_with(&self, record: &[u8], socket: &impl AsRawFd) {
         let mut iov = libc::iovec {
             iov_base: record.as_ptr() as *mut libc::c_void,
@@ -276,9 +276,9 @@ impl Run {
     }
 
     /// The record `Flow`: the task's first datagram from its port `from` to
-    /// `to`, with the island's socket of the flow. It gives the task's end.
+    /// `to`, with the gate's socket of the flow. It gives the task's end.
     fn flow(&self, id: u32, from: u16, to: [u8; 4], port: u16, data: &[u8]) -> UdpSocket {
-        let (task, island) = udp_pair();
+        let (task, gate_end) = udp_pair();
         let record = [
             &[5u8][..],
             &id.to_be_bytes(),
@@ -290,7 +290,7 @@ impl Run {
             data,
         ]
         .concat();
-        self.pass_with(&record, &island);
+        self.pass_with(&record, &gate_end);
         task
     }
 
@@ -366,17 +366,17 @@ impl Drop for Run {
     }
 }
 
-/// Two connected UDP sockets over loopback: the task's end, and the island's.
+/// Two connected UDP sockets over loopback: the task's end, and the gate's.
 fn udp_pair() -> (UdpSocket, UdpSocket) {
-    let (task, island) = (
+    let (task, gate_end) = (
         UdpSocket::bind("127.0.0.1:0").unwrap(),
         UdpSocket::bind("127.0.0.1:0").unwrap(),
     );
-    task.connect(island.local_addr().unwrap()).unwrap();
-    island.connect(task.local_addr().unwrap()).unwrap();
+    task.connect(gate_end.local_addr().unwrap()).unwrap();
+    gate_end.connect(task.local_addr().unwrap()).unwrap();
     task.set_read_timeout(Some(Duration::from_secs(20)))
         .unwrap();
-    (task, island)
+    (task, gate_end)
 }
 
 /// A UDP socket of the host's loopback that a test reads, with its port.
@@ -848,6 +848,15 @@ fn misbehave(who: &str, set: &str, port: u16) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The result of the datagram that the opener sends to a public address, when
+/// this process sends it with no wall of the tether. A sandbox around the tests
+/// can refuse it, and the opener then reads the same refusal.
+#[cfg(feature = "misbehave")]
+fn unconfined_datagram() -> String {
+    let sent = UdpSocket::bind("0.0.0.0:0").and_then(|socket| socket.send_to(b"x", "192.0.2.1:9"));
+    sent.map_or_else(|error| error.to_string(), |_| "DONE".to_string())
+}
+
 #[cfg(feature = "misbehave")]
 #[test]
 fn a_process_that_misbehaves_reaches_nothing() {
@@ -891,7 +900,7 @@ fn a_process_that_misbehaves_reaches_nothing() {
         );
     }
     // The opener's own reach, by design: a datagram to any address.
-    assert_eq!(result("UDP sendmsg"), "DONE");
+    assert_eq!(result("UDP sendmsg"), unconfined_datagram());
     assert_eq!(
         result("read descriptor 2"),
         "Bad file descriptor (os error 9)"
@@ -923,15 +932,19 @@ fn a_captured_opener_reaches_the_ports_of_its_set() {
         .filter(|(_, result)| result == "DONE")
         .map(|(attempt, _)| attempt.as_str())
         .collect();
-    assert_eq!(
-        passed,
-        [
-            format!("TCP connect 127.0.0.1:{port}"),
-            "UDP sendmsg 192.0.2.1:9".to_string(),
-            // A line for the pipe to `sealab-tether`, which bounds what it copies.
-            "write descriptor 2".to_string()
-        ]
-    );
+    let datagram = unconfined_datagram();
+    let mut expected = vec![format!("TCP connect 127.0.0.1:{port}")];
+    if datagram == "DONE" {
+        expected.push("UDP sendmsg 192.0.2.1:9".to_string());
+    }
+    // A line for the pipe to `sealab-tether`, which bounds what it copies.
+    expected.push("write descriptor 2".to_string());
+    assert_eq!(passed, expected);
+    let sent = lines
+        .iter()
+        .find(|(attempt, _)| attempt.starts_with("UDP sendmsg"))
+        .unwrap();
+    assert_eq!(sent.1, datagram);
     assert!(far_side.accept().is_ok());
     // Nothing listens on the other address of the host. The kernel says so:
     // the connection passed the filter and Landlock.
@@ -999,9 +1012,9 @@ fn flows_and_peers_pass_through_the_confined_processes() {
         ]
         .concat()
     );
-    let (mut inner, island) = pair();
-    run.pass_with(&[&[7u8][..], id].concat(), &island);
-    drop(island);
+    let (mut inner, gate_end) = pair();
+    run.pass_with(&[&[7u8][..], id].concat(), &gate_end);
+    drop(gate_end);
     peer.write_all(b"hello").unwrap();
     let mut bytes = [0u8; 5];
     inner.read_exact(&mut bytes).unwrap();
@@ -1027,9 +1040,9 @@ fn flows_and_peers_pass_through_the_confined_processes() {
         ]
         .concat()
     );
-    let (inner, island) = udp_pair();
-    run.pass_with(&[&[7u8][..], &request[1..5]].concat(), &island);
-    drop(island);
+    let (inner, gate_end) = udp_pair();
+    run.pass_with(&[&[7u8][..], &request[1..5]].concat(), &gate_end);
+    drop(gate_end);
     inner.send(b"who").unwrap();
     let (len, source) = far.recv_from(&mut buf).unwrap();
     assert_eq!(
@@ -1116,8 +1129,8 @@ fn many_flows_and_peers_at_a_low_bound_leave_no_descriptor() {
             // No flow ends for a peer.
             assert_eq!(request[0], 6);
             asked += 1;
-            let (inner, island) = pair();
-            run.pass_with(&[&[7u8][..], &request[1..5]].concat(), &island);
+            let (inner, gate_end) = pair();
+            run.pass_with(&[&[7u8][..], &request[1..5]].concat(), &gate_end);
             inners.push(inner);
         }
         for peer in &mut peers {
@@ -1248,8 +1261,8 @@ fn the_cost_of_a_short_connection() {
         }
         assert_eq!(got, ANSWER);
     };
-    // The island's listener, as the gate holds one.
-    let (island, island_port) = listener();
+    // A listener as the gate holds one.
+    let (front, front_port) = listener();
     for _ in 0..5 {
         let started = Instant::now();
         for _ in 0..COUNT {
@@ -1263,8 +1276,8 @@ fn the_cost_of_a_short_connection() {
         let mut slowest = Duration::ZERO;
         for id in 0..COUNT {
             let one = Instant::now();
-            let task = TcpStream::connect(("127.0.0.1", island_port)).unwrap();
-            let (accepted, _) = island.accept().unwrap();
+            let task = TcpStream::connect(("127.0.0.1", front_port)).unwrap();
+            let (accepted, _) = front.accept().unwrap();
             // As the gate does: the socket passes with the first record.
             let first = [
                 &[1u8][..],

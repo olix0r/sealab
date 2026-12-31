@@ -634,6 +634,25 @@ pub fn unshare_net() -> io::Result<()> {
     Ok(())
 }
 
+/// Makes a new network namespace, and gives it as an open file. No thread
+/// stays in it: the file alone holds it. It belongs to the user namespace of
+/// this process, as the namespace of `unshare_net` does.
+pub fn new_net() -> io::Result<OwnedFd> {
+    std::thread::spawn(|| {
+        unshare_net()?;
+        std::fs::File::open("/proc/thread-self/ns/net").map(OwnedFd::from)
+    })
+    .join()
+    .unwrap_or_else(|_| Err(io::Error::other("the thread of the new namespace fails")))
+}
+
+/// Moves this thread into the network namespace of the open file `net`.
+pub fn enter_net(net: BorrowedFd<'_>) -> io::Result<()> {
+    // SAFETY: the call takes integers alone, and the descriptor is open.
+    check(unsafe { libc::setns(net.as_raw_fd(), libc::CLONE_NEWNET) })?;
+    Ok(())
+}
+
 fn c_path(path: &Path) -> io::Result<CString> {
     CString::new(path.as_os_str().as_bytes())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a path holds a zero byte"))

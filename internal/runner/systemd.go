@@ -245,6 +245,16 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 	s.mu.Lock()
 	delete(s.ends, unit)
 	s.mu.Unlock()
+	props := serviceProps(slice, description, cmd)
+	err := s.call(ctx, "StartTransientUnit", unit, "fail", props, []auxUnit{}).Err
+	if isDBusError(err, errUnitExists) {
+		return ErrExists
+	}
+	return err
+}
+
+// serviceProps are the properties of the transient service that Start makes.
+func serviceProps(slice, description string, cmd Command) []property {
 	props := []property{
 		{"Description", dbus.MakeVariant(description)},
 		{"Slice", dbus.MakeVariant(slice)},
@@ -277,22 +287,22 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 	if cmd.Stdin != nil {
 		props = append(props, property{"StandardInputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(cmd.Stdin.Fd()))})
 	}
+	// systemd runs ExecStop only for a unit that became active, and
+	// ExecStopPost after every end of the unit, also a kill and a failed
+	// start. A failure in ExecStopPost must not turn a service that exited
+	// with status 0 into a failed unit.
+	var post []execCommand
 	if len(cmd.Stop) > 0 {
-		props = append(props,
-			// systemd runs ExecStop only for a unit that became active,
-			// and ExecStopPost after every end of the unit, also a kill
-			// and a failed start.
-			property{"ExecStopEx", dbus.MakeVariant(newExecCommand(cmd.Stop, false))},
-			// A failure here must not turn a service that exited with
-			// status 0 into a failed unit.
-			property{"ExecStopPostEx", dbus.MakeVariant(newExecCommand(cmd.Stop, true))},
-		)
+		props = append(props, property{"ExecStopEx", dbus.MakeVariant(newExecCommand(cmd.Stop, false))})
+		post = newExecCommand(cmd.Stop, true)
 	}
-	err := s.call(ctx, "StartTransientUnit", unit, "fail", props, []auxUnit{}).Err
-	if isDBusError(err, errUnitExists) {
-		return ErrExists
+	if len(cmd.After) > 0 {
+		post = append(post, newExecCommand(cmd.After, true)...)
 	}
-	return err
+	if len(post) > 0 {
+		props = append(props, property{"ExecStopPostEx", dbus.MakeVariant(post)})
+	}
+	return props
 }
 
 // openFiles bounds the open descriptors of each process of a unit at n.

@@ -2,7 +2,7 @@
 
 sealab-tether gives a container a network that reaches only what you name.
 
-The network starts empty, with no routes, no DNS, and no way to reach your machine.
+The network starts empty, with no route to the outside, no DNS, and no way to reach your machine.
 Each allowance adds one permission, such as "TLS to `example.com` on port 443".
 sealab-tether records the connections it opens and refuses.
 See "The facts" in `docs/reference.md` for which connections do not produce a fact.
@@ -12,7 +12,7 @@ A program in the container does not need changes or proxy settings.
 In addition, sealab-tether replaces podman's monitor, `conmon`: it keeps both streams of a container in files of bounded size.
 For networking, sealab-tether does not start containers: you, or a supervisor, create the network with `sealab-tether up` and give it to a rootless container.
 sealab-tether lives in `tether/` in the [sealab](https://tangled.org/olix0r.net/sealab) repository.
-sealab calls an allowance a rule, calls a named set of rules a tether, and calls an island a task's network.
+sealab calls an allowance a rule, and calls a named set of rules a tether.
 
 ## Experimental
 
@@ -65,11 +65,11 @@ See "Tests" and "The walk" in `docs/reference.md`.
 `sealab-tether up` creates the network and keeps it open, and `podman run` joins it.
 The following command, for bash and from `tether/`, sets the podman options for joining that network.
 `examples/podman/README.md` explains each option except `--add-host`, which gives the container a name for the host.
-Set `ISLAND` in the second terminal below, where you run `podman run`.
+Set `TASK` in the second terminal below, where you run `podman run`.
 Stay in `tether/` in that terminal because the path to the seccomp profile is relative.
 
 ```
-ISLAND="--network=ns:$XDG_RUNTIME_DIR/island --dns=10.255.255.1 --dns-search=. --hosts-file=none --add-host=host.sealab.internal:10.255.255.1
+TASK="--network=ns:$XDG_RUNTIME_DIR/task --dns=10.255.255.1 --dns-search=. --hosts-file=none --add-host=host.sealab.internal:10.255.255.1
   --userns=host --pid=private --ipc=private --cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN --security-opt=no-new-privileges
   --security-opt=seccomp=examples/podman/seccomp.json --ulimit=nofile=$(($(ulimit -Hn) / 4))"
 ```
@@ -78,20 +78,20 @@ In one terminal, start sealab-tether with one allowance.
 It runs until you stop it with Ctrl-C:
 
 ```
-$ podman unshare sealab-tether up --allow "out tls to example.com:443" --facts facts.jsonl --at $XDG_RUNTIME_DIR/island
+$ podman unshare sealab-tether up --allow "out tls to example.com:443" --facts facts.jsonl --at $XDG_RUNTIME_DIR/task
 ready
 ```
 
 In the second terminal, run the allowed request and two requests that the allowance does not cover: a different name and plain HTTP.
 
 ```
-$ podman run --rm $ISLAND docker.io/curlimages/curl -sS -o /dev/null -w '%{http_code}\n' https://example.com/
+$ podman run --rm $TASK docker.io/curlimages/curl -sS -o /dev/null -w '%{http_code}\n' https://example.com/
 200
 
-$ podman run --rm $ISLAND docker.io/curlimages/curl -sS https://example.org/
+$ podman run --rm $TASK docker.io/curlimages/curl -sS https://example.org/
 curl: (6) Could not resolve host: example.org
 
-$ podman run --rm $ISLAND docker.io/curlimages/curl -sS http://example.com/
+$ podman run --rm $TASK docker.io/curlimages/curl -sS http://example.com/
 curl: (7) Failed to connect to example.com:80 after 0 ms: Could not connect to server
 ```
 
@@ -173,12 +173,12 @@ sealab-tether: allowance 1: "out https to example.com": no protocol "https". Wri
 sealab-tether does not see your container, so it cannot refuse a container that has a way around it.
 The wall holds only when the container has the options that `examples/podman/README.md` lists; that file explains the reason for each option.
 In short: no second network, no network capabilities, its own namespaces except for podman's user namespace, the seccomp profile, and a limit on open files.
-"What the container must be" in `rfcs/0002-the-island.md` states these requirements for any runtime.
+"What the container must be" in `rfcs/0002-the-two-namespaces.md` states these requirements for any runtime.
 
 ## What it does not do
 
 - sealab-tether carries only TCP and UDP over IPv4 and IPv6.
-  `ping` and every other protocol fail.
+  It drops `ping` and every other protocol, so no answer comes.
 - It does not support DNS over TCP.
   A DNS response that does not fit in one datagram fails.
 - It does not look inside TLS.
@@ -190,7 +190,7 @@ In short: no second network, no network capabilities, its own namespaces except 
   A `udp` allowance for a name checks only the address.
 - One sealab-tether process, the opener, decides and opens each connection on your machine's network.
   If an attacker took over that process, it could send UDP anywhere and send TCP to any address on the ports in your allowances.
-  "The wall behind" in `rfcs/0002-the-island.md` explains what still holds then and what does not.
+  "The wall behind" in `rfcs/0002-the-two-namespaces.md` explains what still holds then and what does not.
 - It does not stop two containers from cooperating.
   sealab-tether controls the network, and its seccomp profile blocks other socket families and the kernel keyring.
   Two containers on one kernel can still pass bytes to each other in other ways, such as through locks on a device file that both can access.
@@ -203,7 +203,7 @@ In short: no second network, no network capabilities, its own namespaces except 
 
 - `docs/reference.md`: what `sealab-tether up` does, what the tether does as podman's monitor, what the container must be, the container's seccomp profile, UDP, inbound connections, the facts, the processes and their confinement, and the tests.
 - `rfcs/0001-a-default-deny-network.md`: the problem, the prior art, and what a solution must satisfy.
-- `rfcs/0002-the-island.md`: the mechanism.
+- `rfcs/0002-the-two-namespaces.md`: the mechanism.
 - `rfcs/0003-allowances.md`: the allowance language.
 
 ## Authorship and license

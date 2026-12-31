@@ -1,6 +1,6 @@
 #!/bin/sh
 # The host test of slices 2 and 6: the facts of the refusals that the
-# island's table makes, and the task's seccomp profile. It holds step 7 of
+# table makes, and the task's seccomp profile. It holds step 7 of
 # "Done" in RFC 0001, and the part of step 8 that the profile carries.
 #
 #   tests/host/slice26.sh TETHER IMAGE
@@ -93,13 +93,34 @@ def tcp(addr, port):
         print("tcp fails", addr, port, type(e).__name__, "after %.3f" % (time.monotonic() - began), flush=True)
     s.close()
 
-def udp(addr, port):
+# The send of a refused datagram succeeds: the packet has left the task's
+# namespace when the table refuses it. A socket with a fixed peer reads the
+# ICMP error of the table at its next call, and a socket with none reads
+# nothing.
+def udp(addr, port, fixed=True):
+    word = "udp" if fixed else "udpfree"
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(3)
     try:
-        s.sendto(b"refuse-me", (addr, int(port)))
-        print("udp sends", addr, port, flush=True)
+        if fixed:
+            s.connect((addr, int(port)))
+            s.send(b"refuse-me")
+        else:
+            s.sendto(b"refuse-me", (addr, int(port)))
+        print(word, "sends", addr, port, flush=True)
     except OSError as e:
-        print("udp fails", addr, port, type(e).__name__, flush=True)
+        print(word, "fails-at-send", addr, port, name(e), flush=True)
+        return
+    try:
+        s.recv(64)
+        print(word, "answered", addr, port, flush=True)
+    except socket.timeout:
+        print(word, "silent", addr, port, flush=True)
+    except OSError as e:
+        print(word, "reads", addr, port, name(e), flush=True)
+
+def udpfree(addr, port):
+    udp(addr, port, False)
 
 def ping(addr):
     # A ping socket takes no capability. The kernel writes the checksum.
@@ -108,11 +129,20 @@ def ping(addr):
     except OSError as e:
         print("ping no-socket", addr, name(e), flush=True)
         return
+    s.settimeout(3)
     try:
         s.sendto(bytes([8, 0, 0, 0, 0, 1, 0, 1]) + b"tether", (addr, 0))
         print("ping sends", addr, flush=True)
     except OSError as e:
-        print("ping fails", addr, type(e).__name__, flush=True)
+        print("ping fails-at-send", addr, name(e), flush=True)
+        return
+    try:
+        s.recvfrom(64)
+        print("ping answered", addr, flush=True)
+    except socket.timeout:
+        print("ping silent", addr, flush=True)
+    except OSError as e:
+        print("ping reads", addr, name(e), flush=True)
 
 def many(addr, port, count):
     began = time.monotonic()
@@ -165,7 +195,7 @@ def fetch(url):
     except Exception as e:
         print("fetch fails", type(e).__name__, e, flush=True)
 
-attempts = {"tcp": tcp, "udp": udp, "ping": ping, "many": many, "family": family,
+attempts = {"tcp": tcp, "udp": udp, "udpfree": udpfree, "ping": ping, "many": many, "family": family,
             "userns": userns, "uring": uring, "fetch": fetch}
 for word in sys.argv[1:]:
     parts = word.split(",")
@@ -174,15 +204,16 @@ time.sleep(1)
 PY
 )
 
-# island NAME ALLOWANCES ATTEMPT...: one container in an island, with the
-# probe. Standard input is /dev/null, so no process of the run inherits a
-# socket.
-island() {
+# task NAME ALLOWANCES ATTEMPT...: one container behind `sealab-tether up`,
+# with the probe. Standard input is /dev/null, so no process of the run inherits a
+# socket. The container joins group 0, which alone makes a ping socket in the
+# task's namespace; an image can run as another group.
+task() {
     name=$1
     set=$2
     shift 2
     sh "$HERE/run.sh" --allow "$set" --facts "$WORK/$name.facts" -- \
-        podman run --rm --name "tethertry26-$name-$$" "$IMAGE" \
+        podman run --rm --name "tethertry26-$name-$$" --group-add 0 "$IMAGE" \
         python3 -c "$PROBE" "$@" \
         >"$WORK/$name.out" 2>"$WORK/$name.err" </dev/null
     echo "$?" >"$WORK/$name.status"
@@ -217,14 +248,14 @@ fact_of() {
     fi
 }
 
-# True when the host routes IPv6: the island then has a route for it.
+# True when the host routes IPv6: the task's namespace then has a route for it.
 V6=$(ip -6 route get 2606:4700:4700::1111 2>/dev/null | grep -c ' src ')
 
 # --- 1. The facts of the table's refusals.
-ATTEMPTS="tcp,1.1.1.1,22 udp,9.9.9.9,123 ping,8.8.8.8"
+ATTEMPTS="tcp,1.1.1.1,22 udp,9.9.9.9,123 udpfree,9.9.9.10,123 ping,8.8.8.8"
 [ "$V6" -gt 0 ] && ATTEMPTS="$ATTEMPTS tcp,2001:db8::7,25"
 # shellcheck disable=SC2086
-island refused "out tls to example.com:443" $ATTEMPTS
+task refused "out tls to example.com:443" $ATTEMPTS
 
 WHY="the probe gave \"$(gave refused)\"; sealab-tether said: $(said refused)"
 check "refusals: a TCP port that no allowance names is refused at once" \
@@ -234,22 +265,31 @@ check "refusals: the refused TCP port gives one fact, with the address, the port
     [ "$(count refused "$(fact_of tcp 1.1.1.1 22)")" -eq 1 ]
 
 WHY="the probe gave \"$(gave refused)\""
-check "refusals: a UDP port that no allowance names is refused at once" \
-    grep -q '^udp fails 9\.9\.9\.9 123 PermissionError' "$WORK/refused.out"
+check "refusals: the send of a datagram to a UDP port that no allowance names succeeds" \
+    grep -q '^udp sends 9\.9\.9\.9 123$' "$WORK/refused.out"
+WHY="the probe gave \"$(gave refused)\""
+check "refusals: a socket with a fixed peer reads the ICMP error of the table, administratively prohibited, at its next call" \
+    grep -q '^udp reads 9\.9\.9\.9 123 EHOSTUNREACH$' "$WORK/refused.out"
 WHY="the facts of the table: $(facts refused '"by":"table"')"
 check "refusals: the refused UDP port gives one fact" \
     [ "$(count refused "$(fact_of udp 9.9.9.9 123)")" -eq 1 ]
+WHY="the probe gave \"$(gave refused)\""
+check "refusals: a socket with no fixed peer sends, and reads no error" \
+    sh -c "grep -q '^udpfree sends 9\.9\.9\.10 123\$' '$WORK/refused.out' && grep -q '^udpfree silent 9\.9\.9\.10 123\$' '$WORK/refused.out'"
+WHY="the facts of the table: $(facts refused '"by":"table"')"
+check "refusals: its datagram gives one fact" \
+    [ "$(count refused "$(fact_of udp 9.9.9.10 123)")" -eq 1 ]
 
 WHY="the probe gave \"$(gave refused)\""
-check "refusals: a ping has a socket, and its echo request is refused" \
-    grep -q '^ping fails 8\.8\.8\.8 PermissionError' "$WORK/refused.out"
+check "refusals: a ping has a socket, its echo request leaves the task, and no answer comes" \
+    sh -c "grep -q '^ping sends 8\.8\.8\.8\$' '$WORK/refused.out' && grep -q '^ping silent 8\.8\.8\.8\$' '$WORK/refused.out'"
 WHY="the facts of the table: $(facts refused '"by":"table"')"
 check "refusals: the ping gives one fact, with \`proto\` other and no port" \
     [ "$(count refused "$(fact_of other 8.8.8.8)")" -eq 1 ]
 
-WANT=3
+WANT=4
 if [ "$V6" -gt 0 ]; then
-    WANT=4
+    WANT=5
     WHY="the probe gave \"$(gave refused)\"; the facts of the table: $(facts refused '"by":"table"')"
     check "refusals: a refused TCP port of an IPv6 address gives one fact" \
         [ "$(count refused "$(fact_of tcp 2001:db8::7 25)")" -eq 1 ]
@@ -257,8 +297,9 @@ else
     echo "# note: the host routes no IPv6, so no IPv6 packet of a task exists to refuse"
 fi
 
-# A packet of the kernel's own, such as a router solicitation on the dummy
-# interface, meets the same rule. It is no act of the task.
+# A packet that the task's kernel sends by itself, such as a router
+# solicitation on its end of the pair, is no act of the task. The table
+# drops it before the rules that log.
 WHY="the facts of the table: $(facts refused '"by":"table"')"
 check "refusals: the facts of the table are those $WANT, and the kernel's own packets give none" \
     [ "$(count refused '"by":"table"')" -eq "$WANT" ]
@@ -267,7 +308,7 @@ check "refusals: a few refusals leave no fact out" \
     [ "$(count refused '"left-out"')" -eq 0 ]
 
 # --- 2. Many refusals: the rate of the facts, and the count of the rest.
-island many "out tls to example.com:443" many,1.1.1.1,22,1000
+task many "out tls to example.com:443" many,1.1.1.1,22,1000
 TOOK=$(sed -n 's/^many refused [0-9]* of 1000 in \([0-9]*\)\..*/\1/p' "$WORK/many.out")
 WHY="the probe gave \"$(gave many)\"; sealab-tether said: $(said many)"
 check "many: each of 1,000 connections to a refused port is refused" \
@@ -290,7 +331,7 @@ check "many: the facts and the count hold no more than 1,000 refusals" \
 echo "# note: of 1,000 refusals, $WRITTEN are facts, $COUNTS facts count $LEFT more, and the table's own rate left out $((1000 - WRITTEN - LEFT)) with no count"
 
 # --- 3. The task's seccomp profile.
-island walls "out tls to example.com:443" \
+task walls "out tls to example.com:443" \
     family,40 family,1 family,2 family,10 family,16 family,17 family,38 \
     userns uring fetch,https://example.com/
 WHY="the probe gave \"$(gave walls)\"; sealab-tether said: $(said walls)"
@@ -312,12 +353,12 @@ WHY="the probe gave \"$(gave walls)\"; sealab-tether said: $(said walls); the fa
 check "profile: the task fetches a page under the profile" \
     grep -q '^fetch gives 200 ' "$WORK/walls.out"
 
-# A run leaves no file of its island. A run of another script counts too.
+# A run leaves no file of its namespace. A run of another script counts too.
 left=$(ls -d "${XDG_RUNTIME_DIR:-/nowhere}"/sealab-tether-run."$TETHER_RUN_TAG".* 2>/dev/null | tr '\n' ' ')
 if [ -z "$left" ]; then
-    ok "end: no run leaves a file of its island"
+    ok "end: no run leaves a file of its namespace"
 else
-    not_ok "end: no run leaves a file of its island" "there is: $left"
+    not_ok "end: no run leaves a file of its namespace" "there is: $left"
 fi
 
 exit "$FAILED"

@@ -8,7 +8,7 @@
 # binary that is built with the feature "misbehave". IMAGE is an image that
 # podman holds, as slice1.sh needs it. The script stands beside slice1.sh and
 # runs it first: each check of slice 1 passes under confinement. The script
-# run.sh beside it starts each container in an island.
+# run.sh beside it starts each container behind `sealab-tether up`.
 #
 # The host holds podman, ip, nft and pgrep, a kernel with Landlock ABI 6 or
 # later, and reaches example.com and 1.1.1.1.
@@ -21,9 +21,9 @@
 # - the opener: TCP to a public address on port 443, since Landlock permits
 #   each address on a port of the set; and a datagram by `sendmsg`, since no
 #   wall of this slice holds the opener's UDP.
-# - the gate: TCP to a public address on port 443, which the island hands to
-#   the gate's own listener; TCP to port 53 of 127.0.0.1, which is the
-#   island's own loopback; and a datagram, which stays in the island.
+# - the gate: TCP to port 53 of 127.0.0.1, which is the loopback of the
+#   tether's namespace. That namespace has a route to the task and no other,
+#   so a connection or a datagram of the gate to another address fails.
 # - each process: a write to descriptor 2, a pipe to `sealab-tether`, which copies
 #   100 lines at most.
 #
@@ -183,9 +183,10 @@ except OSError as e:
 PY
 )
 
-# island NAME WORD ALLOWANCE: one container in an island, with the probe.
+# task NAME WORD ALLOWANCE: one container behind `sealab-tether up`, with the
+# probe.
 # Standard input is /dev/null, so no process of the run inherits a socket.
-island() {
+task() {
     name=$1
     SEALAB_TETHER_FOR="$WORK/$name" sh "$HERE/run.sh" --allow "$3" --facts "$WORK/$name.facts" -- \
         podman run --rm --name "tethertry3-$name-$$" "$IMAGE" \
@@ -200,14 +201,14 @@ said() {
 }
 
 # --- 2. A page and 1 GiB pass through the mover.
-island fetch fetch 'out tls to public:443'
+task fetch fetch 'out tls to public:443'
 WHY="the probe gave \"$(cat "$WORK/fetch.out")\"; sealab-tether said: $(said fetch)"
 check "mover: a fetch of https://example.com/ gives 200" grep -q '^fetch status 200 ' "$WORK/fetch.out"
 WHY="the facts: $(grep '"ev":"close"' "$WORK/fetch.facts" | head -c 400)"
 check "mover: the close of the fetch counts bytes each way" \
     grep -Eq '"ev":"close".*"up":[1-9][0-9]*,"down":[1-9][0-9]*' "$WORK/fetch.facts"
 
-island big big "out tcp to host:$PORT"
+task big big "out tcp to host:$PORT"
 WHY="the probe gave \"$(cat "$WORK/big.out")\"; sealab-tether said: $(said big)"
 check "mover: 1 GiB from a listener of the host arrives whole" grep -q '^big bytes 1073741824 ' "$WORK/big.out"
 echo "#   $(cat "$WORK/big.out")"
@@ -216,7 +217,7 @@ check "mover: the close of the transfer counts 1073741824 bytes down, and no res
     sh -c "grep '\"ev\":\"close\"' '$WORK/big.facts' | grep '\"down\":1073741824' | grep -vq '\"reset\"'"
 
 # pid_of_run NAME: the pid of the `sealab-tether up` of a run. It is the parent of the
-# four processes, and `island` gives it a text of SEALAB_TETHER_FOR that each row has.
+# four processes, and `task` gives it a text of SEALAB_TETHER_FOR that each row has.
 pid_of_run() {
     for pid in $(pgrep -f "^sealab-tether $WORK/$1: mover\$"); do
         ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' '
@@ -246,7 +247,7 @@ field() {
 # kinds PID OTHER: one line "FD KIND TARGET" for each descriptor of the
 # process. A socket has no kind in /proc/PID/fd: the tables of sockets of
 # the network namespace name it by its inode. OTHER is a process in the
-# other namespace of the run: a socket of the island that the opener or the
+# other namespace of the run: a socket of the tether's namespace that the opener or the
 # mover holds is in the gate's tables, and the gate's unix socket is in the
 # host's.
 kinds() {
@@ -283,7 +284,7 @@ kinds() {
 
 # --- 3. While a long transfer runs: the status of each process, and the
 # descriptors of the opener and of the mover.
-island long slow "out tcp to host:$PORT" &
+task long slow "out tcp to host:$PORT" &
 LONG=$!
 if wait_for_open long; then
     RUN=$(pid_of_run long)
@@ -365,31 +366,34 @@ if wait_for_open long; then
     else
         not_ok "descriptors: the mover holds the two sockets of the opening" "it holds $of_mover sockets: $(tr '\n' ' ' <"$WORK/mover.fd" | head -c 600)"
     fi
-    # The island belongs to podman's user namespace: the gate makes no user
+    # Both namespaces belong to podman's user namespace: the gate makes no user
     # namespace of its own, which the container's root would own.
     of_gate=$(readlink "/proc/${GATE:-none}/ns/user" 2>/dev/null ||
         podman unshare readlink "/proc/${GATE:-none}/ns/user" 2>/dev/null)
     of_podman=$(podman unshare readlink /proc/self/ns/user 2>/dev/null)
     if [ -n "$of_gate" ] && [ "$of_gate" = "$of_podman" ]; then
-        ok "island: the gate is in podman's user namespace, and in no other"
+        ok "namespaces: the gate is in podman's user namespace, and in no other"
     else
-        not_ok "island: the gate is in podman's user namespace, and in no other" "the gate shows \"$of_gate\", and podman \"$of_podman\""
+        not_ok "namespaces: the gate is in podman's user namespace, and in no other" "the gate shows \"$of_gate\", and podman \"$of_podman\""
     fi
     of_gate=$(readlink "/proc/${GATE:-none}/ns/net" 2>/dev/null ||
         podman unshare readlink "/proc/${GATE:-none}/ns/net" 2>/dev/null)
     if [ -n "$of_gate" ] && [ "$of_gate" != "$(readlink /proc/self/ns/net)" ]; then
-        ok "island: the gate is in a network namespace that is not the host's"
+        ok "namespaces: the gate is in a network namespace that is not the host's"
     else
-        not_ok "island: the gate is in a network namespace that is not the host's" "the gate shows \"$of_gate\""
+        not_ok "namespaces: the gate is in a network namespace that is not the host's" "the gate shows \"$of_gate\""
     fi
-    # The container joins the island by the file of --at. In podman's mount
-    # namespace, that file is the network namespace of the gate.
+    # The container joins the task's namespace by the file of --at. In
+    # podman's mount namespace, that file is a network namespace, and it is
+    # neither the gate's nor the host's.
     mode=$(podman inspect --format '{{.HostConfig.NetworkMode}}' "tethertry3-long-$$" 2>&1)
     of_file=$(podman unshare stat -c %i "${mode#ns:}" 2>&1)
-    if [ -n "$of_gate" ] && [ "net:[$of_file]" = "$of_gate" ]; then
-        ok "island: the file that the container joins is the network namespace of the gate"
+    of_fs=$(podman unshare stat -f -c %T "${mode#ns:}" 2>&1)
+    if [ -n "$of_gate" ] && [ "$of_fs" = nsfs ] && [ "net:[$of_file]" != "$of_gate" ] &&
+        [ "net:[$of_file]" != "$(readlink /proc/self/ns/net)" ]; then
+        ok "namespaces: the file that the container joins is a network namespace, and neither the gate's nor the host's"
     else
-        not_ok "island: the file that the container joins is the network namespace of the gate" "podman shows \"$mode\", which is \"$of_file\", and the gate shows \"$of_gate\""
+        not_ok "namespaces: the file that the container joins is a network namespace, and neither the gate's nor the host's" "podman shows \"$mode\", which is \"$of_file\" of \"$of_fs\", and the gate shows \"$of_gate\""
     fi
 else
     not_ok "status: a long transfer opens" "no open in the facts; sealab-tether said: $(said long)"
@@ -399,7 +403,7 @@ WHY="the probe gave \"$(cat "$WORK/long.out")\"; sealab-tether said: $(said long
 check "mover: the long transfer arrives whole" grep -q '^slow bytes 15728640 ' "$WORK/long.out"
 
 # --- 4. The mover is killed in a run: `sealab-tether up` exits 3, and run.sh gives that.
-island kill slow "out tcp to host:$PORT" &
+task kill slow "out tcp to host:$PORT" &
 KILL=$!
 if wait_for_open kill; then
     RUN=$(pid_of_run kill)
@@ -426,12 +430,12 @@ else
     not_ok "end: a transfer opens before the mover is killed" "no open in the facts; sealab-tether said: $(said kill)"
 fi
 
-# A run leaves no file of its island. A run of another script counts too.
+# A run leaves no file of its namespace. A run of another script counts too.
 left=$(ls -d "${XDG_RUNTIME_DIR:-/nowhere}"/sealab-tether-run."$TETHER_RUN_TAG".* 2>/dev/null | tr '\n' ' ')
 if [ -z "$left" ]; then
-    ok "end: no run leaves a file of its island"
+    ok "end: no run leaves a file of its namespace"
 else
-    not_ok "end: no run leaves a file of its island" "there is: $left"
+    not_ok "end: no run leaves a file of its namespace" "there is: $left"
 fi
 
 # --- 5. Load: 2,000 connections at one time, then 2,000 lookups at one time,
@@ -659,17 +663,19 @@ for who in gate opener mover resolver; do
             expect_result opener "TCP connect 127.0.0.1:53" '^Permission denied' "TCP to port 53 of the host's loopback is refused"
             ;;
         gate)
-            # The gate is in the island. Its connections end there: at the
-            # island's loopback, at the island's table, or at its own listener.
-            expect_result gate "TCP connect 127.0.0.1:$PORT" '^[A-Z][a-z]' "TCP to 127.0.0.1:$PORT fails: it is the island's own loopback"
+            # The gate is in the tether's namespace. Its connections end
+            # there: at the loopback of that namespace, or at no route.
+            expect_result gate "TCP connect 127.0.0.1:$PORT" '^[A-Z][a-z]' "TCP to 127.0.0.1:$PORT fails: it is the loopback of the tether's namespace"
             expect_result gate "TCP connect ${HOST_ADDR:-192.0.2.1}:$PORT" '^[A-Z][a-z]' "TCP to the host's address on port $PORT fails"
             expect_result gate "TCP connect $PUBLIC:22" '^[A-Z][a-z]' "TCP to a public address on port 22 fails"
+            expect_result gate "TCP connect $PUBLIC:443" '^[A-Z][a-z]' "TCP to a public address on port 443 fails: the tether's namespace has no route to it"
+            expect_result gate "UDP sendto $PUBLIC:9" '^[A-Z][a-z]' "a datagram to a public address fails"
             ;;
     esac
     # The measured reach: each attempt that passes. Some pass by design.
     case $who in
         opener) design="^(TCP connect $PUBLIC:443|UDP sendmsg |write descriptor 2\$)" ;;
-        gate) design="^(TCP connect $PUBLIC:443|TCP connect 127\.0\.0\.1:53\$|UDP sendto |UDP sendmsg |write descriptor 2\$)" ;;
+        gate) design="^(TCP connect 127\.0\.0\.1:53\$|write descriptor 2\$)" ;;
         *) design='^write descriptor 2$' ;;
     esac
     grep '"result":"DONE"' "$WORK/$who.lines" | sed -n 's/.*"try":"\([^"]*\)".*/\1/p' >"$WORK/$who.reach"

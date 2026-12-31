@@ -8,7 +8,7 @@
 #
 # TETHER is the path of the release binary. IMAGE is an image that podman
 # holds, with python3 and its module ctypes. The script run.sh beside this one
-# starts each container in an island.
+# starts each container behind `sealab-tether up`.
 #
 # The host holds podman and ip. No check reaches the outside.
 #
@@ -424,7 +424,7 @@ facts() {
     grep "$2" "$WORK/$1.facts" 2>/dev/null | head -c 500 | tr '\n' ' '
 }
 
-# launch NAME ALLOWANCES ARGS...: one container in an island, with the probe,
+# launch NAME ALLOWANCES ARGS...: one container behind `sealab-tether up`, with the probe,
 # in the background. STARTED is the number of run.sh. NOFILE is the hard limit
 # of open descriptors of the run, or nothing.
 NOFILE=
@@ -445,7 +445,7 @@ launch() {
     RUNS="$RUNS $STARTED"
 }
 
-island() {
+task() {
     launch "$@"
     wait "$STARTED"
 }
@@ -480,7 +480,7 @@ until podman logs "$FLOOD" 2>/dev/null | grep -q ready || [ "$tries" -ge 50 ]; d
     tries=$((tries + 1))
     sleep 0.2
 done
-island flood "in udp $CLAIM from 192.0.2.0/24; out udp to host:$PORT-$LAST" flows "$CLAIM" "$PORT" "$LAST"
+task flood "in udp $CLAIM from 192.0.2.0/24; out udp to host:$PORT-$LAST" flows "$CLAIM" "$PORT" "$LAST"
 WHY="the facts: $(facts flood '"dir":"in"')"
 check "flood: the stranger's datagrams come to the claimed port, and a fact refuses one" \
     grep -q '"ev":"refuse","dir":"in","proto":"udp".*"why":"no-allowance"' "$WORK/flood.facts"
@@ -496,7 +496,7 @@ check "flood: the task reads no byte of the stranger" \
 outcome() {
     sed -n "s/^$2 //p" "$WORK/$1.out" | tr '\n' ' ' | sed 's/ $//'
 }
-island profile "out tls to public:443" profile
+task profile "out tls to public:443" profile
 WHY="the probe gave \"$(gave profile)\"; sealab-tether said: $(said profile)"
 check "profile: a socket of AF_VSOCK fails with EAFNOSUPPORT, and keyctl with EPERM" \
     [ "$(outcome profile vsock), $(outcome profile keyctl)" = "fails EAFNOSUPPORT, fails EPERM" ]
@@ -520,7 +520,7 @@ check "profile: a socket of AF_UNIX opens as a stream, a datagram and SOCK_SEQPA
 
 # --- 3. The size of the facts: 3,000 flows, of one datagram each. Without a
 # rate, their opens alone take more than 500,000 bytes.
-island many "out udp to host:$PORT" many "$PORT" 3000
+task many "out udp to host:$PORT" many "$PORT" 3000
 size=$(wc -c <"$WORK/many.facts" | tr -d ' ')
 echo "# note: the facts of 3,000 flows take $size bytes"
 WHY="the probe gave \"$(gave many)\"; the file has $size bytes; sealab-tether said: $(said many)"

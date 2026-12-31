@@ -5,7 +5,7 @@
 
 use crate::allow::Set;
 use crate::claim::Claims;
-use crate::island::Families;
+use crate::namespaces::Families;
 use crate::resolver;
 use crate::seat::var;
 use crate::sys::{self, Pass};
@@ -57,7 +57,7 @@ pub fn say_last(reason: &str) {
     write_last(format!("sealab-tether: {reason}\n"), io::stderr());
 }
 
-/// What the caller asks of an island.
+/// What the caller asks of one `sealab-tether up`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Plan {
     pub set: Set,
@@ -118,7 +118,8 @@ pub enum Event {
     Gone(usize),
     /// A signal asks `sealab-tether` to end.
     Signal,
-    /// The caller has the word that the island stands, or an error says why not.
+    /// The caller has the word that the task's namespace stands, or an error
+    /// says why not.
     Told(Result<(), String>),
 }
 
@@ -163,6 +164,7 @@ impl Running {
     }
 
     /// The number of a process that runs.
+    #[cfg(test)]
     pub fn pid(&self, who: usize) -> u32 {
         self.children[who].as_ref().map_or(0, Child::id)
     }
@@ -495,7 +497,9 @@ impl From<String> for Stop {
 
 /// Starts the four processes of sealab-tether, and waits until each has confined
 /// itself. After an error, some of them may run: `end_processes` ends them.
-pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<(), Stop> {
+/// It gives the task's namespace, which it makes for the gate: the gate joins
+/// it to its own, and the caller binds it to a file.
+pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<OwnedFd, Stop> {
     let text = std::fs::read_to_string("/etc/resolv.conf")
         .map_err(|e| format!("/etc/resolv.conf: {e}"))?;
     let nameservers = resolver::nameservers(&text);
@@ -544,7 +548,7 @@ pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<(), 
 
     // This thread starts each process, and lives as long as each: a process
     // asks the kernel to kill it when the thread that made it ends.
-    let started = (|| -> io::Result<()> {
+    let started = (|| -> io::Result<OwnedFd> {
         running.watch(
             RESOLVER,
             process("resolver", &[], &[&resolver_end, &ready_writers[RESOLVER]])?,
@@ -561,15 +565,19 @@ pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<(), 
                 &opener_fds,
             )?,
         );
+        // No thread of this process stays in the task's namespace: the
+        // descriptor alone holds it.
+        let task = sys::new_net()
+            .map_err(|e| io::Error::new(e.kind(), format!("the task's network namespace: {e}")))?;
         running.watch(
             GATE,
             process(
                 "gate",
                 &[set.clone(), Families::of_host().text()],
-                &[&gate_end, &ready_writers[GATE]],
+                &[&gate_end, &ready_writers[GATE], &task],
             )?,
         );
-        Ok(())
+        Ok(task)
     })();
     // The processes hold their ends now. This process keeps none, so the end
     // of a process is the end of its sockets.
@@ -584,7 +592,7 @@ pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<(), 
         facts,
         claimed,
     ));
-    started.map_err(|error| format!("a process does not start: {error}"))?;
+    let task = started.map_err(|error| format!("a process does not start: {error}"))?;
     for (who, mut reader) in ready_readers.into_iter().enumerate() {
         let events = running.events.clone();
         thread::spawn(move || {
@@ -619,7 +627,7 @@ pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<(), 
             }
         }
     }
-    Ok(())
+    Ok(task)
 }
 
 #[cfg(test)]
@@ -856,8 +864,8 @@ pub mod tests {
             String::from_utf8(out).unwrap()
         };
         assert_eq!(
-            copied(b"the island: no nft\nsealab-tether gate: second\n\nno end"),
-            "sealab-tether gate: the island: no nft\nsealab-tether gate: second\nsealab-tether gate: no end\n"
+            copied(b"the namespaces: no nft\nsealab-tether gate: second\n\nno end"),
+            "sealab-tether gate: the namespaces: no nft\nsealab-tether gate: second\nsealab-tether gate: no end\n"
         );
         assert_eq!(copied(b""), "");
         // No line starts as a fact does, and a terminal gets no byte to act

@@ -22,7 +22,7 @@ pub const BIG: usize = 64 + MAX_DATAGRAM;
 /// The most addresses in one answer between two processes.
 pub const MAX_ADDRS: usize = 32;
 
-/// What the gate keeps of a packet that the island's table refused, beside
+/// What the gate keeps of a packet that the table refused, beside
 /// its destination address: the protocol, and the destination port when the
 /// protocol has one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,8 +44,9 @@ pub enum Up {
     Sock { id: u32 },
     /// A question for the addresses of a name.
     Ask { id: u32, qtype: u16, name: Name },
-    /// The task sends its first datagram from `from` to `to`. The island's
-    /// socket of the flow comes with this record, and `data` is the datagram.
+    /// The task sends its first datagram from `from` to `to`. The socket of
+    /// the flow in the tether's namespace comes with this record, and `data`
+    /// is the datagram.
     Flow {
         id: u32,
         from: SocketAddr,
@@ -55,12 +56,13 @@ pub enum Up {
     /// One more datagram of flow `id`, which reached the gate and not the
     /// socket of the flow.
     Datagram { id: u32, data: Vec<u8> },
-    /// The island's socket for the opener's request `id` comes with this record.
+    /// The socket of the tether's namespace for the opener's request `id`
+    /// comes with this record.
     InSock { id: u32 },
     /// The gate has no socket for the opener's request `id`: the task does
-    /// not listen, or the island binds no such peer.
+    /// not listen, or the gate cannot bind such a peer.
     InNone { id: u32 },
-    /// The island's table refused a packet of the task to `addr`. The record
+    /// The table refused a packet of the task to `addr`. The record
     /// belongs to no request, and the place of its number holds 0.
     Refused { addr: IpAddr, packet: Packet },
 }
@@ -98,7 +100,7 @@ pub enum Down {
         port: u16,
     },
     /// A peer sent `data` to the claimed UDP port `port`. The gate makes the
-    /// island's socket of the flow, sends the datagram from it, and passes it.
+    /// socket of the flow, sends the datagram from it, and passes it.
     InUdp {
         id: u32,
         peer: SocketAddr,
@@ -115,7 +117,7 @@ pub enum Down {
 }
 
 /// A record from the opener to the mover. The two sockets of opening `id`
-/// come with it: the island's first, the host's second.
+/// come with it: the one of the tether's namespace first, the host's second.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Move {
     pub id: u64,
@@ -127,7 +129,8 @@ pub enum ToMover {
     /// The two TCP sockets of an opening.
     Pair(Move),
     /// The two connected UDP sockets of flow `id` come with this record: the
-    /// island's first, the host's second. The first datagram of the flow
+    /// one of the tether's namespace first, the host's second.
+    /// The first datagram of the flow
     /// moved before this record: the task sent it, or else a peer.
     Flow { id: u64, by_task: bool },
     /// The task is at its bound of openings: end the flow that has moved no

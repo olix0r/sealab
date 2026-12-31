@@ -393,6 +393,9 @@ func partVolume(t *testing.T, e *podmanEnv) (label, dir string) {
 func (e *podmanEnv) runForOutput(t *testing.T, in StartInput) (Event, string) {
 	t.Helper()
 	in.ProcessesMax = MinProcesses
+	if in.Sandbox {
+		in.ProcessesMax = MinSandboxProcesses
+	}
 	cursor := e.cursor(t)
 	in.ID = e.newRun(t)
 	e.start(t, in)

@@ -101,7 +101,7 @@ If a unit fails to start, check `journalctl --user -u sealab-linker`, `-u sealab
 
 A task gets a network from its realm's *tethers*: the network reaches only the destinations those tethers allow (`docs/reference/realms.md`, "A realm's tethers").
 `sealab-tether` creates that network.
-`sealab-tether` calls a tether rule an allowance and the network it creates an island.
+`sealab-tether` calls a tether rule an allowance.
 A task uses its realm's tethers when the realm has tethers and the task does not name a network when it starts.
 A host without `nft` or `ip` still gets task logs, but it cannot create tethers, so a task with tethers does not start there.
 That host can still run each task of a realm without tethers.
@@ -127,6 +127,24 @@ bin/sealab realm unbind --tether /web
 For HTTPS, the tether rule is `out tls to example.com:443`, and the task needs an image that includes certificate authorities, as the base image built from `images/base/Containerfile` does.
 
 On a host that cannot create tethers (such as one without `nft`), see `docs/reference/realms.md`, "Networks of the host", for the network that a task can name.
+
+### The sandbox
+
+A realm or a task with `--sandbox` runs under `runsc`, the runtime of gVisor (`docs/reference/realms.md`, "A realm under sandbox").
+The host needs `runsc` for it, and no other program of gVisor.
+Install `runsc` as the gVisor project says (`https://gvisor.dev/docs/user_guide/install/`), at a path of letters, digits and `.`, `_`, `+`, `-` on the `PATH` of your user, such as `/usr/local/bin/runsc`.
+sealab runs `runsc` as your user, without root, and it sets each flag of `runsc` itself: you configure nothing for it in podman.
+sealab ran with `runsc` release-20261226.0 on x86-64; other versions and aarch64 are not tested.
+
+Then run `sealab host install` again.
+It writes `--sealab-runsc PATH` into the Runner's unit when the `PATH` holds `runsc`, and says whether it did.
+With the unit files of `units/`, add `--sealab-runsc PATH` to the line `Exec=` of `sealab-runner.container`, and start the Runner again.
+The module of Nix (`services.sealab`) does not give the Runner this option, so a host with the module refuses `--sandbox`.
+
+On a host whose Runner has no such option, `realm new`, `realm bind` and `task run` refuse `--sandbox` with `unavailable`, and the message names this section.
+A realm under `sandbox` stays when `runsc` goes from the host.
+While the Runner's unit still names `runsc`, each start in such a realm fails as a task, with status 5 and one line in its log that names the path.
+When `sealab host install` has written the unit without the option, each start in it is refused with `unavailable`, until `runsc` is back and `sealab host install` has run again.
 
 ### An agent with a model
 

@@ -54,6 +54,9 @@ type Host struct {
 	// Store is the store of Nix, or empty for none. It is /nix/store but in a
 	// test.
 	Store string
+	// Runsc is the absolute path of gVisor's runsc on the PATH of the user, or
+	// empty for a host with none.
+	Runsc string
 	// ConfigHome, StateHome and RuntimeDir are those of the user.
 	ConfigHome, StateHome, RuntimeDir string
 	UID                               int
@@ -378,6 +381,30 @@ func (h *Host) tether() string {
 	return there
 }
 
+// runscOption is the option of the Runner's unit that names runsc, or nothing
+// for a host with no runsc that the Runner takes. The Runner then refuses each
+// task under sandbox.
+func (h *Host) runscOption() string {
+	if !runner.ValidRunsc(h.Runsc) {
+		return ""
+	}
+	return " --sealab-runsc " + h.Runsc
+}
+
+// sayRunsc says whether the Runner's unit names runsc. Its words hold for a
+// unit that this run writes and for one that it leaves as it is.
+func (h *Host) sayRunsc() {
+	const see = `docs/reference/install.md, "The sandbox"`
+	switch {
+	case h.Runsc == "":
+		h.Step("with no --sealab-runsc in the Runner's unit, sealab refuses --sandbox: the PATH holds no runsc (" + see + ")")
+	case h.runscOption() == "":
+		h.Step("with no --sealab-runsc in the Runner's unit, sealab refuses --sandbox: the path " + h.Runsc + " of runsc is no clean absolute path of letters, digits and . _ + - (" + see + ")")
+	default:
+		h.Step("with --sealab-runsc " + h.Runsc + " in the Runner's unit, a task under --sandbox runs under that runsc")
+	}
+}
+
 // checkTether checks that the program at tether is a sealab-tether that the
 // Runner can use as podman's monitor, and that takes a caller's connection at the
 // task's socket. A conmon, and an older sealab-tether, say a version of conmon too,
@@ -493,7 +520,7 @@ func (h *Host) unitText(unit, ref, tether string, noTelemetry bool) (string, err
 		}
 		text = h.RunnerUnit
 		parts = []string{"Image=" + sealabImage + ":dev\n", "Image=" + ref + "\n",
-			" --sealab-tether %h/.cargo/bin/sealab-tether\n", " --sealab-tether " + tether + " --sealab-image " + ref + "\n"}
+			" --sealab-tether %h/.cargo/bin/sealab-tether\n", " --sealab-tether " + tether + " --sealab-image " + ref + h.runscOption() + "\n"}
 		// The Runner's own defaults are the programs of host.UsrBin.
 		if programs != host.UsrBin {
 			parts = append(parts, "Exec=runner ", "Exec=runner --podman "+programs+"/podman --systemd-cat "+programs+"/systemd-cat ")
@@ -555,6 +582,12 @@ func (h *Host) apply(ctx context.Context, p *plan, dry bool) error {
 		if _, err := h.Run(ctx, "podman", "image", "exists", image.ref); err != nil && !dry {
 			return fmt.Errorf("podman loaded %s and does not hold %s: %w", image.file, image.ref, err)
 		}
+	}
+
+	// Also with no change of the unit: an operator runs the install again
+	// after an install of runsc, and reads here why --sandbox is still refused.
+	if p.want[runnerUnit] != "" {
+		h.sayRunsc()
 	}
 
 	ref := p.images[0].ref

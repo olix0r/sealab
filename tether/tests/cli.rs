@@ -370,8 +370,8 @@ fn own_status(key: &str) -> String {
 #[test]
 fn up_refuses_a_command_with_the_status_of_a_wrong_usage() {
     for (args, why) in [
-        (&["up"][..], "sealab-tether: \"--at PATH\" names the file of the island: sealab-tether up [--allow A]... [--facts FILE] --at PATH"),
-        (&["up", "--at", "island"], "sealab-tether: \"--at island\": the path is not absolute"),
+        (&["up"][..], "sealab-tether: \"--at PATH\" names the file of the task's network namespace: sealab-tether up [--allow A]... [--facts FILE] --at PATH"),
+        (&["up", "--at", "net"], "sealab-tether: \"--at net\": the path is not absolute"),
         (
             &["up", "--at", "/x", "--allow", "out https to example.com"],
             "sealab-tether: allowance 1: \"out https to example.com\": no protocol \"https\". Write: out tls to example.com:443",
@@ -384,7 +384,7 @@ fn up_refuses_a_command_with_the_status_of_a_wrong_usage() {
     }
 }
 
-/// `sealab-tether up` at a new directory, with the island's path in it.
+/// `sealab-tether up` at a new directory, with `PATH` in it.
 fn up_in(tag: &str, args: &[&str], prepare: impl FnOnce(&Path)) -> (Output, PathBuf) {
     let dir = std::env::temp_dir().join(format!(
         "sealab-tether-test-{}-cli-{tag}",
@@ -392,7 +392,7 @@ fn up_in(tag: &str, args: &[&str], prepare: impl FnOnce(&Path)) -> (Output, Path
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("island");
+    let path = dir.join("net");
     prepare(&path);
     let out = Command::new(env!("CARGO_BIN_EXE_sealab-tether"))
         .args(["up", "--at", path.to_str().unwrap()])
@@ -466,16 +466,16 @@ fn a_start_that_fails_leaves_no_path_no_port_and_no_process() {
     });
     assert_eq!(out.status.code(), Some(3));
     assert!(stderr(&out).contains(&format!("port {port} of the host (tcp) is in use")));
-    // The claim comes before the island, so the file at the path stays.
+    // The claim comes before the namespaces, so the file at the path stays.
     assert!(path.exists() && out.stdout.is_empty());
     assert!(!lock_of(&path).exists());
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
     if own_status("CapEff") != "0000000000000000" {
-        eprintln!("skip: this test may make an island");
+        eprintln!("skip: this test may make a namespace");
         return;
     }
-    // Without a capability, the gate makes no island, after the claim and
-    // after the start of the four. The port is not one that this test held:
+    // Without a capability, `up` makes no namespace for the task, after the
+    // claim and after the start of three of the four. The port is not one that this test held:
     // a child that another test forks holds a closed listener for a moment.
     let first = 20_000 + std::process::id() as u16 % 10_000;
     let (port, out, path) = (first..first + 20)
@@ -488,7 +488,7 @@ fn a_start_that_fails_leaves_no_path_no_port_and_no_process() {
     let said = stderr(&out);
     assert_eq!(out.status.code(), Some(3), "{said}");
     assert!(
-        said.ends_with("sealab-tether: the gate ends before the start is whole\n"),
+        said.contains("sealab-tether: a process does not start: the task's network namespace: "),
         "{said}"
     );
     assert!(!path.exists() && !lock_of(&path).exists() && out.stdout.is_empty());
@@ -513,7 +513,7 @@ fn a_fifo_with_no_reader_ends_the_start_with_one_line() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let (fifo, path) = (dir.join("fifo"), dir.join("island"));
+    let (fifo, path) = (dir.join("fifo"), dir.join("net"));
     assert!(Command::new("mkfifo")
         .arg(&fifo)
         .status()
@@ -547,9 +547,10 @@ fn a_start_that_fails_ends_when_nobody_reads_standard_error() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("island");
+    let path = dir.join("net");
     let (reader, full) = full_socket();
-    // The gate makes no island without a capability: it says so and ends.
+    // Without a capability, `up` makes no namespace for the task: it says so
+    // and ends.
     let up = Command::new(env!("CARGO_BIN_EXE_sealab-tether"))
         .args(["up", "--at", path.to_str().unwrap()])
         .stdout(Stdio::piped())
@@ -605,7 +606,7 @@ fn a_lock_file_that_nobody_holds_is_taken_and_goes_at_the_end() {
         std::fs::write(lock_of(path), "").unwrap();
     });
     let said = stderr(&out);
-    assert!(said.contains("the gate ends before"), "{said}");
+    assert!(said.contains("the task's network namespace: "), "{said}");
     assert!(!path.exists() && !lock_of(&path).exists());
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
@@ -622,7 +623,7 @@ fn a_signal_at_any_moment_of_a_start_leaves_nothing() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("island");
+    let path = dir.join("net");
     let port = 10_000 + std::process::id() as u16 % 10_000;
     let claim = format!("in tcp {port} from host");
     for moment in 0..20 {
@@ -795,7 +796,7 @@ fn up_shows_its_rules_in_its_row() {
         }
         // No such directory: `up` starts nothing, and says so.
         command
-            .args(["--at", "/nonexistent/sealab-tether-test/island"])
+            .args(["--at", "/nonexistent/sealab-tether-test/net"])
             .stdout(Stdio::null());
         match text {
             Some(text) => command.env("SEALAB_TETHER_FOR", text),

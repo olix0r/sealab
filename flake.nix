@@ -127,6 +127,14 @@
         tether = self.packages.x86_64-linux.sealab-tether;
       };
 
+      # The scripts of `tether/tests/host/` and the walk, in a machine with
+      # rootless podman, with a second machine for each far host
+      # (`tether/tests/vm/host-scripts.nix`).
+      checks.x86_64-linux.sealab-tether-host = import ./tether/tests/vm/host-scripts.nix {
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        tether = self.packages.x86_64-linux.sealab-tether;
+      };
+
       # The functions of the unit of a switch, with a program in place of
       # `sealab` (`nix/switch-test.sh`). It needs no machine.
       checks.x86_64-linux.switch =

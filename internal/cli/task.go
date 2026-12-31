@@ -38,7 +38,7 @@ func taskVerbs() []*verb {
 	lettersHint := "letters do not combine, and a task gets no terminal: -i, --stdin sends standard input"
 	return []*verb{
 		{command{noun: "task", verb: "run",
-			flags: map[string]kind{"detach": boolFlag, "label": valueFlag, "network": valueFlag, "device": multiFlag, "env": multiFlag, "workdir": valueFlag, "serve": multiFlag, "local": boolFlag, "stdin": boolFlag},
+			flags: map[string]kind{"detach": boolFlag, "label": valueFlag, "network": valueFlag, "device": multiFlag, "env": multiFlag, "workdir": valueFlag, "serve": multiFlag, "local": boolFlag, "sandbox": boolFlag, "stdin": boolFlag},
 			hints: map[string]string{
 				"image": "IMAGE is an argument", "args": argsHint, "arg": argsHint,
 				"services": bindHint, "service": bindHint, "bind": bindHint,
@@ -326,7 +326,8 @@ func taskRun(c *client, a *args) error {
 		Workdir string            `json:"workdir,omitempty"`
 		Serve   []string          `json:"serve,omitempty"`
 		Local   bool              `json:"local,omitempty"`
-	}{a.realm, a.vals["label"], image, a.rest, a.vals["network"], a.multi["device"], env, a.vals["workdir"], a.multi["serve"], a.bools["local"]}
+		Sandbox bool              `json:"sandbox,omitempty"`
+	}{a.realm, a.vals["label"], image, a.rest, a.vals["network"], a.multi["device"], env, a.vals["workdir"], a.multi["serve"], a.bools["local"], a.bools["sandbox"]}
 	if !stdin && unsent(c.stdin) {
 		fmt.Fprintln(c.stderr, "sealab: standard input not sent to the task; -i sends it, without --detach")
 	}

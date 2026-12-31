@@ -136,13 +136,15 @@ The first command runs the tests that do not require a container.
 They require a kernel with seccomp and Landlock ABI 6, which Linux has included since 6.12.
 The first build fetches the crates listed in `tether/Cargo.lock`.
 
-Two sets of tests require the host:
+Three sets of tests require the host:
 
 - The scripts in `tether/tests/host` require rootless podman and cannot run inside a realm.
 - The two-machine test requires KVM.
   It is the `sealab-tether-two-machines` flake check; see "A build with Nix" for how to run its driver.
+- The test that runs those scripts and the walk in a virtual machine requires KVM.
+  It is the `sealab-tether-host` flake check.
 
-See `tether/docs/reference.md`, "Tests", for how to run both test sets.
+See `tether/docs/reference.md`, "Tests", for how to run each test set.
 
 What you change determines which tests you need to run:
 
@@ -535,6 +537,7 @@ It requires KVM and runs in about a minute as the flake's `tethers` check: build
 It requires KVM as the flake's `profile` check: build `.#checks.x86_64-linux.profile.driver` and run it as shown above.
 
 `tether/tests/vm/two-machines.nix` is the flake's `sealab-tether-two-machines` check (see "sealab-tether").
+`tether/tests/vm/host-scripts.nix` is the flake's `sealab-tether-host` check (see "sealab-tether").
 
 - The package version for a Go binary comes from `CHANGES.md` (`nix/version.nix`).
   It matches the Nix build version described in `docs/reference/command-line.md`, "Which build a binary is", without the `v` prefix: `0.1.0` where `sealab version` prints `v0.1.0`.

@@ -1,5 +1,5 @@
-//! The log of the island's table: what the gate learns of a packet that the
-//! chain `refuse` rejects.
+//! The log of the table: what the gate learns of a packet that the chain
+//! `refuse` refuses.
 //!
 //! A rule `log group 5` of the table gives each logged packet to the socket
 //! of nfnetlink_log that binds the group (the trial T11). The gate opens that
@@ -42,9 +42,8 @@ const CMD_BIND: u8 = 1;
 const CFG_MODE: u16 = 2;
 const COPY_PACKET: u8 = 2;
 const CFG_QTHRESH: u16 = 5;
-/// `NFULA_PAYLOAD` and `NFULA_UID`.
+/// `NFULA_PAYLOAD`.
 const PAYLOAD: u16 = 9;
-const UID: u16 = 11;
 /// The bits of the type of an attribute that say how to read it, and not
 /// what it is: `NLA_F_NESTED | NLA_F_NET_BYTEORDER`.
 const TYPE_FLAGS: u16 = 0xc000;
@@ -188,12 +187,12 @@ fn destination(family: u8, packet: &[u8]) -> Option<(IpAddr, Packet)> {
     Some((addr, packet))
 }
 
-/// The refused packets of processes in one datagram of the log socket.
+/// The refused packets in one datagram of the log socket.
 ///
-/// The kernel names the user of the socket that sent a packet (`NFULA_UID`).
-/// A packet with no such user is the kernel's own, such as a router
-/// solicitation on the dummy interface, and gives no refusal: a fact states
-/// what a task did.
+/// A logged packet arrived on the pair, and the kernel names no sender of
+/// it: the packet left its socket in the task's namespace. So the table
+/// alone keeps what the task's kernel sends by itself from the log, and each
+/// logged packet gives a refusal.
 pub fn refusals(datagram: &[u8]) -> Vec<(IpAddr, Packet)> {
     let mut found = Vec::new();
     let mut rest = datagram;
@@ -209,7 +208,7 @@ pub fn refusals(datagram: &[u8]) -> Vec<(IpAddr, Packet)> {
             continue;
         }
         let family = message[HEADER];
-        let (mut payload, mut of_a_process) = (None, false);
+        let mut payload = None;
         let mut attrs = &message[HEADER + GENMSG..];
         for _ in 0..MAX_ATTRS {
             let (Some(len), Some(kind)) = (u16_ne(attrs, 0), u16_ne(attrs, 2)) else {
@@ -219,14 +218,12 @@ pub fn refusals(datagram: &[u8]) -> Vec<(IpAddr, Packet)> {
             let Some(data) = attrs.get(ATTR..len) else {
                 break;
             };
-            match kind & !TYPE_FLAGS {
-                PAYLOAD => payload = Some(data),
-                UID => of_a_process = true,
-                _ => {}
+            if kind & !TYPE_FLAGS == PAYLOAD {
+                payload = Some(data);
             }
             attrs = attrs.get(aligned(len)..).unwrap_or_default();
         }
-        if let (Some(payload), true) = (payload, of_a_process) {
+        if let Some(payload) = payload {
             found.extend(destination(family, payload));
         }
     }
@@ -294,21 +291,18 @@ pub mod tests {
         out
     }
 
-    /// One message as the kernel writes it for a logged packet: the packet
-    /// header, the user when a process sent the packet, and the payload last.
-    pub fn message(family: i32, of_a_process: bool, packet: &[u8]) -> Vec<u8> {
+    /// One message as the kernel writes it for a packet that arrived on the
+    /// pair: the packet header, the interface, and the payload last. It
+    /// names no user: the packet left its socket in the task's namespace.
+    pub fn message(family: i32, packet: &[u8]) -> Vec<u8> {
         let mut body = vec![family as u8, 0];
         body.extend_from_slice(&GROUP.to_be_bytes());
         // `NFULA_PACKET_HDR`: the protocol of the link, the hook, and padding.
-        body.extend(attr(1, &[0x08, 0x00, 3, 0]));
+        body.extend(attr(1, &[0x08, 0x00, 0, 0]));
         // `NFULA_PREFIX`, an empty text.
         body.extend(attr(10, &[0]));
-        // `NFULA_IFINDEX_OUTDEV`.
-        body.extend(attr(5, &2u32.to_be_bytes()));
-        if of_a_process {
-            body.extend(attr(UID, &1000u32.to_be_bytes()));
-            body.extend(attr(14, &1000u32.to_be_bytes()));
-        }
+        // `NFULA_IFINDEX_INDEV`.
+        body.extend(attr(4, &2u32.to_be_bytes()));
         body.extend(attr(PAYLOAD, &packet[..packet.len().min(COPIED)]));
         let mut out = ((HEADER + body.len()) as u32).to_ne_bytes().to_vec();
         out.extend_from_slice(&MSG_PACKET.to_ne_bytes());
@@ -345,7 +339,7 @@ pub mod tests {
     }
 
     fn one(family: i32, packet: &[u8]) -> Option<(String, Packet)> {
-        let found = refusals(&message(family, true, packet));
+        let found = refusals(&message(family, packet));
         assert!(found.len() <= 1);
         found
             .first()
@@ -481,13 +475,9 @@ pub mod tests {
     }
 
     #[test]
-    fn what_is_no_packet_of_a_task_gives_no_refusal() {
+    fn what_is_no_packet_gives_no_refusal() {
         let tcp = v4(TCP, [1, 1, 1, 1], 0, 0, &ports(22));
         let far: Ipv6Addr = "ff02::2".parse().unwrap();
-        // The kernel's own packet has no user.
-        let solicitation = v6(58, far, &[133, 0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(refusals(&message(INET6, false, &solicitation)), []);
-        assert_eq!(refusals(&message(INET, false, &tcp)), []);
         // A family that the header does not agree with, and no family of IP.
         assert_eq!(one(INET6, &tcp), None);
         assert_eq!(one(INET, &v6(TCP, far, &ports(22))), None);
@@ -505,18 +495,18 @@ pub mod tests {
             Some(("1.1.1.1".into(), Packet::Other))
         );
         // Another group, and another type of message.
-        let mut group = message(INET, true, &tcp);
+        let mut group = message(INET, &tcp);
         group[HEADER + 3] = 6;
         assert_eq!(refusals(&group), []);
-        let mut kind = message(INET, true, &tcp);
+        let mut kind = message(INET, &tcp);
         kind[4..6].copy_from_slice(&MSG_CONFIG.to_ne_bytes());
         assert_eq!(refusals(&kind), []);
     }
 
     #[test]
     fn a_datagram_holds_a_bounded_count_of_messages() {
-        let tcp = message(INET, true, &v4(TCP, [1, 1, 1, 1], 0, 0, &ports(22)));
-        let udp = message(INET, true, &v4(UDP, [9, 9, 9, 9], 0, 0, &ports(123)));
+        let tcp = message(INET, &v4(TCP, [1, 1, 1, 1], 0, 0, &ports(22)));
+        let udp = message(INET, &v4(UDP, [9, 9, 9, 9], 0, 0, &ports(123)));
         let two = refusals(&[tcp.clone(), udp].concat());
         assert_eq!(
             two,
@@ -571,12 +561,11 @@ pub mod tests {
         let mut random = Random(0x9e37_79b9_7f4a_7c15);
         let far: Ipv6Addr = "2001:db8::7".parse().unwrap();
         let whole = [
-            message(INET, true, &v4(TCP, [1, 1, 1, 1], 0, 0, &ports(22))),
-            message(INET, true, &v4(UDP, [9, 9, 9, 9], 40, 0, &ports(123))),
-            message(INET6, true, &v6(UDP, far, &ports(123))),
+            message(INET, &v4(TCP, [1, 1, 1, 1], 0, 0, &ports(22))),
+            message(INET, &v4(UDP, [9, 9, 9, 9], 40, 0, &ports(123))),
+            message(INET6, &v6(UDP, far, &ports(123))),
             message(
                 INET6,
-                true,
                 &v6(
                     0,
                     far,
@@ -610,7 +599,7 @@ pub mod tests {
                 assert_eq!(addr.is_ipv4(), family == INET);
                 assert!(packet.len() >= if family == INET { 20 } else { 40 });
             }
-            found += sound(&message(family, true, &packet));
+            found += sound(&message(family, &packet));
         }
         // A true message with some bytes changed, and then cut.
         for _ in 0..40_000 {
@@ -633,7 +622,7 @@ pub mod tests {
     fn the_reader_takes_datagrams_until_the_socket_ends() {
         let (kernel, ours) = Socket::pair(Domain::UNIX, Type::DGRAM, None).unwrap();
         let log = Log::of(ours.into());
-        let tcp = message(INET, true, &v4(TCP, [1, 1, 1, 1], 0, 0, &ports(22)));
+        let tcp = message(INET, &v4(TCP, [1, 1, 1, 1], 0, 0, &ports(22)));
         kernel.send(&tcp).unwrap();
         kernel.send(&[0u8; 3]).unwrap();
         // A datagram that is longer than the buffer.

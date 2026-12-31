@@ -76,7 +76,7 @@ pub mod var {
         SERVE = "SEALAB_TETHER_SERVE";
         /// The id of a served task, which the tether gives in `ACCEPT`.
         TASK = "SEALAB_TETHER_TASK";
-        /// What the island serves, such as the realm and the name of its task,
+        /// What the tether serves, such as the realm and the name of its task,
         /// for a reader of a process list.
         FOR = "SEALAB_TETHER_FOR";
     }

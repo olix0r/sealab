@@ -81,6 +81,7 @@ The *Runner* starts and stops tasks, and tasks cannot reach it.
 - **It does not promise that code cannot break out.**
   A task runs in a rootless container that shares the host kernel.
   Code that exploits a flaw in the kernel or podman can escape its container and do anything your user can do, or more.
+  With `--sandbox`, the tasks of a realm run under gVisor's `runsc`, and do not call the host's kernel directly; sealab still does not promise that code cannot break out (`docs/reference/realms.md`, "A realm under sandbox").
 - **It does not limit what a service does.**
   An agent with a service that can post to the internet can post to the internet.
 - **It does not divide a task.**

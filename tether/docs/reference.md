@@ -3,7 +3,9 @@
 This document describes what the program does, part by part, for anyone who operates it carefully or modifies it.
 `README.md` covers the first run.
 The RFCs in `rfcs/` describe the problem, the mechanism, and the language.
-A task is the container that a supervisor starts behind `sealab-tether up`, and the island is the task's network namespace.
+A task is the container that a supervisor starts behind `sealab-tether up`.
+The task's namespace is the network namespace that the container joins.
+The tether's namespace is the network namespace of the gate, and the pair is the veth pair that joins the two; see "The two namespaces".
 A run is the lifetime of one `sealab-tether up` invocation.
 
 ## The commands
@@ -33,7 +35,7 @@ sealab-tether up [--allow A]... [--facts FILE] --at PATH
   Otherwise, it exits with status 1 and names the first allowance in A that is not within any allowance in B.
 - `ranges` prints the ranges that `public` excludes.
 - The seat is the mode in which `sealab-tether` runs as the monitor for podman, invoked with arguments other than the commands above; see "What the seat does".
-- `up` creates an island and keeps it alive.
+- `up` makes the task's namespace, starts the processes that serve it, and stays until it is stopped.
   It exits with status 2 if it rejects the command or allowance set, and with status 3 if startup fails or a sealab-tether process ends; see "What `up` does".
 
 ## What the seat does
@@ -222,7 +224,9 @@ Connection termination:
 
 ## What `up` does
 
-`sealab-tether up` creates one island, binds it to `PATH`, and stays in the foreground for the lifetime of the island.
+`sealab-tether up` makes the task's namespace, binds it to `PATH`, and stays in the foreground while it serves that namespace.
+The gate, one of its four processes, makes the tether's namespace and the pair; see "The two namespaces".
+No file names the tether's namespace, and it lives as long as the gate.
 It does not start a container or a container runtime.
 A supervisor starts `sealab-tether up`, passes `PATH` to a container as its network namespace, and stops the container when `sealab-tether up` exits.
 
@@ -232,14 +236,14 @@ A supervisor starts `sealab-tether up`, passes `PATH` to a container as its netw
   It checks `/proc/self/uid_map` and refuses to run if UID 0 maps to UID 0 in the parent namespace.
   This blocks both the host's initial user namespace and a namespace created by the host's root with `unshare -Ur`.
 - `--allow` specifies a set of allowances, and multiple `--allow` flags combine additively.
-  Without any `--allow` flags, the island does not open any connections or flows.
+  Without any `--allow` flags, `sealab-tether up` does not open any connections or flows.
   `--facts FILE` sets the facts output file; see "The facts".
   If the facts file is a FIFO with no reader, startup fails immediately because `sealab-tether up` does not wait for a reader.
 - `sealab-tether up` reads `/etc/resolv.conf` once at startup.
-  Later changes to `/etc/resolv.conf` have no effect on the island.
+  Later changes to `/etc/resolv.conf` have no effect on the run.
   Startup fails with status 3 if `/etc/resolv.conf` does not list at least one nameserver reachable through a host route, even when the allowance set requires no DNS lookups.
   Scoped addresses, such as `fe80::1%eth0`, do not count.
-- `--at PATH` specifies the island file.
+- `--at PATH` specifies the file of the task's namespace.
   The path must be absolute, and its parent directory must exist.
   The mount at `PATH` exists in `sealab-tether up`'s mount namespace, which is podman's mount namespace under `podman unshare`.
   The host sees an empty file there.
@@ -255,13 +259,13 @@ A supervisor starts `sealab-tether up`, passes `PATH` to a container as its netw
 - `sealab-tether up` claims the ports required by the allowance set first, then clears `PATH`, and then starts its four processes.
   If a port is already in use, startup fails before `PATH` is touched, leaving whatever exists at `PATH` intact.
   The four processes must report ready within 10 seconds, or startup fails.
-  On startup failure, `sealab-tether up` prints one line to standard error, exits with status 3, and does not leave behind an island at `PATH`, a lock, claimed ports, or running processes.
+  On startup failure, `sealab-tether up` prints one line to standard error, exits with status 3, and does not leave behind the task's namespace at `PATH`, a lock, claimed ports, or running processes.
   Any final output from a failing process appears before that error line.
-- Once all four processes are confined and the island is bound, `sealab-tether up` sends `READY=1` to the socket named by `NOTIFY_SOCKET` (if set) and then writes `ready` to standard output.
+- Once all four processes are confined and the task's namespace is bound to `PATH`, `sealab-tether up` sends `READY=1` to the socket named by `NOTIFY_SOCKET` (if set) and then writes `ready` to standard output.
   `NOTIFY_SOCKET` must be an absolute path, or an abstract name after `@`.
   If sending either notification fails, startup fails; `NOTIFY_SOCKET` has 5 seconds to accept the message.
   Writing `ready` waits indefinitely for a reader, even on a pipe with `O_NONBLOCK`, so a late reader still receives the full line.
-  The island stays active during that wait, and signals or process exits tear it down as usual.
+  `sealab-tether up` serves the task's namespace during that wait, and signals or process exits stop it as usual.
   `sealab-tether up` does not write any other lines to standard output.
 - `SIGTERM`, `SIGINT`, `SIGQUIT`, and `SIGHUP` stop `sealab-tether up` with exit status 0, even during startup or when the caller ignores those signals.
   It stops its four processes, releases the claimed ports, and removes `PATH` and its lock file.
@@ -273,22 +277,30 @@ A supervisor starts `sealab-tether up`, passes `PATH` to a container as its netw
 - `sealab-tether up` does not monitor its parent process.
   Because `podman unshare` does not forward signals, a supervisor must signal the `sealab-tether up` process directly.
 - If `sealab-tether up` is killed with `SIGKILL`, the kernel kills its four processes and releases the claimed ports.
+  The tether's namespace ends with the gate, and the task's end of the pair ends with it.
   The container then has no network path out.
   The file at `PATH` remains, and a later `sealab-tether up` using the same `PATH` replaces it.
 
 ## What the container must be
 
 sealab-tether does not see or validate the container.
-The island isolates only a container that cannot alter it, so the supervisor must enforce the following requirements.
+The two namespaces isolate only a container that has no way around them, so the supervisor must enforce the following requirements.
+The table is in the tether's namespace, which the container is not in, so no capability of the container reaches it.
+Each requirement closes a way beside the two namespaces.
 `examples/podman/README.md` lists these requirements as podman options and explains each one.
 
-- The island is the container's only network, and `10.255.255.1` is its nameserver.
+- The task's namespace is the container's only network, and `10.255.255.1` is its nameserver.
 - The container has no DNS search domain and does not use the host's hosts file, because both name the host's network.
 - The container is not privileged.
   `podman run --privileged` removes the seccomp profile and exposes host devices even when every capability is dropped (tested).
 - The container shares the user namespace of `sealab-tether up` and has its own PID and IPC namespaces.
 - The container lacks `NET_ADMIN`, `NET_RAW`, and `SYS_ADMIN`, and cannot gain capabilities (`no-new-privileges`).
-- The container must not receive any host socket, device, or directory other than what you explicitly grant, because each bypasses the island.
+  A container with `NET_ADMIN` and `NET_RAW` changes its own addresses and routes and writes any source address.
+  None of that reaches the table, and the table drops a packet whose source is not the task's address.
+  It is believed, and not tried, that a container with `NET_ADMIN` can also make and remove an interface in the tether's namespace; see "The two namespaces".
+  The addresses and routes of such an interface come and go with it: when the container removes `eth0`, `task0` goes too, with its addresses and the routes to the task, and the container's own network ends.
+  The container does not change the table, and a packet from an interface that it makes meets the same rules.
+- The container must not receive any host socket, device, or directory other than what you explicitly grant, because each bypasses the table.
 - The container uses a seccomp profile that meets the requirements in "The seccomp profile of a container".
 - The container's open file descriptor limit is at most N, where N is one quarter of the hard limit of `sealab-tether up`.
   The kernel counts file descriptors in flight over Unix sockets per user and refuses to pass a socket once that count exceeds the sender's limit.
@@ -304,23 +316,23 @@ The island isolates only a container that cannot alter it, so the supervisor mus
   A task that was already running before the other filled its limit is not affected.
 - It is up to the supervisor to add `host.sealab.internal` for the host's stand-in address to the container's hosts file.
 - The container must stop when `sealab-tether up` exits, because without `sealab-tether up` it has no network path out.
-  The supervisor must then remove the container and never restart it, because a restarted container would join whatever island currently exists at `PATH`, which may have different allowances.
+  The supervisor must then remove the container and never restart it, because a restarted container would join whatever namespace is at `PATH` at that time, which may have different allowances.
   Therefore, do not use `--restart`, `--pod`, or an unmonitored `-d`.
 
 ## Examples
 
-`$ISLAND` contains the podman options set in "A first run" of `README.md`.
+`$TASK` contains the podman options set in "A first run" of `README.md`.
 
 A server on your machine that the container reaches as `host.sealab.internal`:
 
 ```
-$ podman unshare sealab-tether up --allow "out tcp to host:8000" --at $XDG_RUNTIME_DIR/island
+$ podman unshare sealab-tether up --allow "out tcp to host:8000" --at $XDG_RUNTIME_DIR/task
 ready
 ```
 
 ```
 $ python3 -m http.server 8000 --bind 127.0.0.1 &
-$ podman run --rm $ISLAND docker.io/curlimages/curl -sS -o /dev/null -w '%{http_code}\n' http://host.sealab.internal:8000/
+$ podman run --rm $TASK docker.io/curlimages/curl -sS -o /dev/null -w '%{http_code}\n' http://host.sealab.internal:8000/
 200
 ```
 
@@ -328,12 +340,12 @@ A server in the container that your machine reaches.
 The command does not use `-p`, because the allowance exposes the port.
 
 ```
-$ podman unshare sealab-tether up --allow "in tcp 8080 from host" --at $XDG_RUNTIME_DIR/island
+$ podman unshare sealab-tether up --allow "in tcp 8080 from host" --at $XDG_RUNTIME_DIR/task
 ready
 ```
 
 ```
-$ podman run --rm $ISLAND --entrypoint sh docker.io/curlimages/curl -c \
+$ podman run --rm $TASK --entrypoint sh docker.io/curlimages/curl -c \
     "printf 'HTTP/1.0 200 OK\r\n\r\nhello from the container\n' | nc -l -p 8080" &
 ```
 
@@ -350,7 +362,7 @@ hello from the container
 Both examples use the same `PATH`.
 Stop the first `sealab-tether up` with Ctrl-C before starting the next one.
 
-## The bounds of an island
+## The bounds of a run
 
 - No allowance opens TCP or UDP to port 53.
   The gate answers DNS over UDP.
@@ -369,7 +381,7 @@ Stop the first `sealab-tether up` with Ctrl-C before starting the next one.
   Each of these refusals of a peer or a flow records a fact with `why` set to `full`.
   A refused outbound TCP connection from the task does not record a fact.
   An idle peer connection has no time limit, so admitted peers can keep other peers out.
-- The host user must have enough thread capacity for an island; see "The threads of each process".
+- The host user must have enough thread capacity for a run; see "The threads of each process".
 - The gate's listener queues up to 4,096 connections waiting for `accept`.
   The gate passes the accepted socket to the opener along with its first record of the connection.
   The opener does not read any bytes from the socket and closes it if the connection is refused.
@@ -404,14 +416,14 @@ The maximum number of threads each process uses at one time, assuming the 4,096-
 - A finished thread still counts against limits briefly until the kernel finishes tearing it down.
 - A lower opening bound caused by the file descriptor limit reduces every figure derived from 4,096 or 2,048 accordingly.
 - The five maxima sum to 27,966, plus the claimed sockets.
-  The host user's limits (`ulimit -u` and the slice's `TasksMax`) apply across all islands combined.
-  If a thread cannot be created, the connection is reset, the flow ends, or the DNS query fails, while the island continues running.
+  The host user's limits (`ulimit -u` and the slice's `TasksMax`) apply across all runs combined.
+  If a thread cannot be created, the connection is reset, the flow ends, or the DNS query fails, while the run continues.
 - Thread stack sizes are 64 KiB for mover threads, 128 KiB for ClientHello inspection, peer-to-task connections, and resolver queries, and 256 KiB for connection startup in the opener.
 
 ## The seccomp profile of a container
 
-The island controls only IP traffic.
-Sockets of other address families bypass it: under podman's default profile, two containers with no network can exchange bytes over `AF_VSOCK`.
+The two namespaces control only IP traffic.
+Sockets of other address families bypass them: under podman's default profile, two containers with no network can exchange bytes over `AF_VSOCK`.
 
 - `examples/podman/seccomp.json` supports x86_64 and aarch64.
   Podman loads only the section matching its host architecture.
@@ -429,7 +441,7 @@ Sockets of other address families bypass it: under podman's default profile, two
   Any thread that makes a 32-bit system call is killed.
 - This profile is podman's default profile for a container with no capabilities, modified as described above.
   Any system call that podman's default permits only with a capability fails with `EPERM` even if the container has that capability; for example, `chroot` fails even though podman grants `CAP_SYS_CHROOT` to every container.
-- Any alternative seccomp profile must block what the island does not control:
+- Any alternative seccomp profile must block what the two namespaces do not control:
   - every `socket` and `socketpair` call for any family outside the four listed above must fail, including family numbers above the highest one named in the profile;
   - `socketcall` must fail, and the profile must disallow 32-bit architectures, where a seccomp filter cannot inspect a socket's address family;
   - `io_uring_setup`, `io_uring_enter`, and `io_uring_register` must fail, because a ring can create sockets without seccomp inspection;
@@ -441,6 +453,43 @@ Sockets of other address families bypass it: under podman's default profile, two
 - `examples/podman/seccomp.json` is derived from `seccomp.json` in containers/common under the Apache License 2.0.
   `NOTICE` documents its origin and changes, and `LICENSE-APACHE` contains the license text.
 
+## The two namespaces
+
+Both namespaces belong to the user namespace of `sealab-tether up`, which is podman's.
+
+- The task's namespace is the file at `PATH`.
+  It holds `lo` and one end of the pair, `eth0`.
+  `eth0` has the addresses `10.255.255.2/32` and `fd00:7261::2/128`, and the link-local address of IPv6 that the kernel gives.
+  The namespace has a route to `10.255.255.1` and to `fd00:7261::1`, and a default route via those for each family that the host routes.
+  `sealab-tether` adds no table and no rule to it.
+  In it, `net.ipv4.ip_unprivileged_port_start` is 0, so a task with no capability binds a claimed port below 1024, and `net.ipv4.ping_group_range` is `0 0`.
+- The tether's namespace holds the gate, its sockets, the table, `lo`, and the other end of the pair, `task0`.
+  `task0` has the addresses that stand for the host, `10.255.255.1/32` and `fd00:7261::1/128`.
+  The namespace has a route to the task's two addresses and no default route.
+  It does not forward: `ip_forward` is 0, and so is the forwarding of IPv6.
+  `net.ipv4.conf.all.src_valid_mark` and that of `task0` are 0, and the gate reads that the kernel holds 0.
+  With 1, the kernel drops as a martian each packet that `tproxy` marks; IPv6 has no such check.
+- The gate makes the pair in the tether's namespace and moves `eth0` to the task's namespace.
+  The task is not in the tether's namespace, so no capability of the task reaches the table.
+  After its start, the gate holds no descriptor of the task's namespace, and its seccomp filter refuses `setns`.
+
+The table, `table inet tether`, is in the tether's namespace and has three chains.
+`refuse` and `pre` act on the packets that arrive on each interface but `lo`.
+The pair is the one such interface that `sealab-tether` makes.
+The chains name no interface: it is believed, and not tried, that a container with `NET_ADMIN` can put an interface of its own into the tether's namespace through rtnetlink, by the number that the kernel gives the pair's far namespace, and a packet from that interface meets the same rules.
+
+- `refuse` (hook `prerouting`, priority -160) lets the neighbour messages of IPv6 pass.
+  It drops and counts, with no fact, a packet whose source is not the task's address, and an ICMP error.
+  It lets a TCP or UDP packet from a claimed port pass to `pre`.
+  It resets a TCP connection to a port that no `out` allowance names, answers a UDP datagram to such a port other than 53 with an ICMP error, and drops each protocol but TCP and UDP.
+  It logs each of these three refusals for the facts.
+- `pre` (hook `prerouting`, priority mangle) hands each TCP connection and UDP datagram that is left to the gate's transparent sockets by `tproxy`, with mark 1.
+  A rule and a route of table 100 deliver a marked packet locally.
+  The task's answer to a peer finds the gate's socket of that peer in the same way.
+- `last` (hook `forward`) drops and counts each packet that would pass through the namespace.
+
+The kernel must permit `reject` in the hook `prerouting`, as Linux 5.9 and later do.
+
 ## UDP
 
 - A flow consists of the datagrams exchanged between one task port and one external address and port.
@@ -448,7 +497,12 @@ Sockets of other address families bypass it: under podman's default profile, two
 - All flows originating from the same task port leave from a single host port.
   That host port is released when its last flow ends.
 - A flow ends 30 seconds after its last datagram, or 300 seconds after its last datagram once both sides have sent.
-- The island allows a UDP port only if an `out udp` allowance names it, and immediately rejects all other ports.
+- The table lets a datagram to a UDP port pass only if an `out udp` allowance names the port, the port is 53, or the datagram leaves from a claimed port.
+  It refuses each other datagram with an ICMP error, administratively prohibited.
+  The send of a refused datagram succeeds.
+  A socket with a fixed peer reads the error at a later call: "no route to host" over IPv4, and "permission denied" over IPv6.
+  A socket with no fixed peer reads no error.
+  The kernel bounds the rate of ICMP errors, so of a burst of refused datagrams the first get the error.
   UDP to port 443 requires its own `out udp` allowance; `out tls` does not permit UDP.
 - After connecting a flow's host socket, the opener applies the same check used for TCP connections: a flow that terminates on the host itself does not send any datagrams.
   This applies when both ends share an address or when the kernel reports that the host owns the remote address.
@@ -466,7 +520,7 @@ Sockets of other address families bypass it: under podman's default profile, two
   Under a flood, the opener's queue fills and drops new flows; the opener reports each dropped flow to the gate so the task's next datagram tries again.
   The gate also removes each tracked pair 30 seconds after creation during a sweep every 5 seconds, so a lost notification occupies a slot for at most 35 seconds.
   A flow that lives longer continues without the gate.
-- A flow's island-side socket accepts datagrams only from its single peer: the gate connects the socket and attaches a kernel filter that passes only that peer's source address and port.
+- A flow's socket in the tether's namespace accepts datagrams only from its single peer: the gate connects the socket and attaches a kernel filter that passes only that peer's source address and port.
   Before the connect call finishes, the kernel may queue a datagram from another source on the new socket.
   The gate drains up to 1,024 queued datagrams from the new socket: datagrams from another source start their own flows, and datagrams from the same peer follow the flow's first datagram.
 - A flow's host-side socket likewise accepts datagrams only from its single remote endpoint.
@@ -481,7 +535,7 @@ Sockets of other address families bypass it: under podman's default profile, two
 ## Ingress
 
 - `sealab-tether up` binds every port from an `in` allowance on `0.0.0.0` and `[::]` (for TCP or UDP) before starting anything else.
-  If a port is already in use, startup fails with exit status 3 and a line naming that port, preventing a second island from claiming the port.
+  If a port is already in use, startup fails with exit status 3 and a line naming that port, preventing a second `sealab-tether up` from claiming the port.
 - The opener accepts each incoming peer and checks its address against the allowance set.
   Unmatched peers are reset immediately.
   For an admitted peer, the gate connects to the task on the same port using the peer's own source address and port, so the task sees who is connecting.
@@ -513,15 +567,17 @@ Sockets of other address families bypass it: under podman's default profile, two
 - `open`, `close`, and `refuse` facts include `dir` (`out` or `in`) and `proto` (`tcp`, `tls`, or `udp`).
   An `open` fact names the allowance that permitted it.
   A `close` fact counts the bytes sent in each direction.
-- A packet refused by the island's table produces a `refuse` fact with `"by":"table"`: `{"t":…,"ev":"refuse","dir":"out","proto":"tcp","addr":"1.1.1.1","port":22,"why":"no-allowance","by":"table"}`.
+- A packet refused by the table produces a `refuse` fact with `"by":"table"`: `{"t":…,"ev":"refuse","dir":"out","proto":"tcp","addr":"1.1.1.1","port":22,"why":"no-allowance","by":"table"}`.
   Its `proto` is `tcp`, `udp`, or `other`.
   An `other` fact has no `port` field; it covers pings, other protocols, or packets whose port lies past the first 64 bytes.
-  Packets generated by the kernel itself do not produce a fact.
-- The island grants a ping socket to processes in group 0, matching podman's default in a container's own network.
-  The table refuses the echo request, so a ping fails with "operation not permitted" and records a fact.
-- The table logs a burst of 200 refused packets, followed by 100 per second.
+  The table produces no fact for an ICMP error, nor for a packet whose source is not the task's address, such as a message of the task's kernel from a link-local address.
+  The table cannot tell any other packet of the task's kernel from a packet of a process.
+- The task's namespace grants a ping socket to processes in group 0, matching podman's default in a container's own network.
+  The echo request leaves the task and the table drops it, so no answer comes, and a fact records it.
+- For each of its three refusals (TCP, UDP, and other protocols), the table logs a burst of 200 packets, followed by 100 per second.
   It still rejects packets beyond that limit, without logging or counting them.
-  For protocols other than TCP and UDP, a peer can exhaust that rate limit: when no program listens on a claimed port, the kernel replies to an incoming datagram, and the table treats that reply as a refused packet of another protocol.
+  When no program listens on a claimed UDP port, the task's kernel answers a peer's datagram with an ICMP error.
+  The table drops that error before the rules that log, so it has no fact, and a peer cannot use up the table's rate with it.
   What the table logs is also subject to the task's refusal rate limit below.
 - Every `refuse` fact includes a `why` field.
   A decision by the opener uses one of these values:
@@ -538,7 +594,7 @@ Sockets of other address families bypass it: under podman's default profile, two
   | `name-mismatch` | no `tls` allowance covers the server name; the client receives a TLS alert | allow that name |
   | `dns-port` | port 53 | nothing: no allowance opens port 53; resolve names through the container's resolver |
 
-  Other `why` values outside opener decisions are: `full` (bound reached), `peer-address` (a peer whose address the island cannot accept, or a UDP peer with source port 0 to which no reply can be sent), `no-socket` (no socket available for the flow or peer), `no-flow` (a datagram on a task flow port from an unrelated sender), `peer-taken` (a UDP peer on the host using the same source port as another host peer with an active flow), and `late-address` (a UDP peer on the host using an address acquired by the host after startup).
+  Other `why` values outside opener decisions are: `full` (bound reached), `peer-address` (a peer whose address `sealab-tether` cannot show to the task, or a UDP peer with source port 0 to which no reply can be sent), `no-socket` (no socket available for the flow or peer), `no-flow` (a datagram on a task flow port from an unrelated sender), `peer-taken` (a UDP peer on the host using the same source port as another host peer with an active flow), and `late-address` (a UDP peer on the host using an address acquired by the host after startup).
 - Every fact has an `ev` field: `open`, `close`, `refuse`, `resolve` (an A or AAAA lookup for a name permitted by the allowance set), `refuse-name` (a refused lookup), or `left-out` (a count of lookup or UDP flow facts omitted by rate limiting).
 - Refusals (`refuse` and `refuse-name`) are rate-limited per direction, and lookups (`resolve`) have their own rate limit: each allows a burst of 50, then 10 per second.
   A `refuse` with `dir` `in` belongs to peers, whereas a `refuse` with `dir` `out` and every `refuse-name` belong to the task.
@@ -568,7 +624,7 @@ Sockets of other address families bypass it: under podman's default profile, two
 
 | Process | Role | Access after confinement |
 |---|---|---|
-| gate | receives traffic redirected by the island's kernel; reads ClientHellos, DNS queries, and headers of packets refused by the table | `CAP_NET_ADMIN` in the island; only island sockets; the table log socket |
+| gate | receives traffic redirected by the kernel of the tether's namespace; reads ClientHellos, DNS queries, and headers of packets refused by the table | `CAP_NET_ADMIN` in the tether's namespace; only sockets of that namespace; the table log socket |
 | opener | authorizes and connects each opening; accepts peers on claimed ports; writes facts | outbound TCP only to ports in the allowance set, with no TCP bind; claimed sockets; does not keep sockets for active openings |
 | mover | copies bytes for each connection and datagrams for each flow | socket pairs passed by the opener; cannot create sockets or specify addresses |
 | resolver | queries the host's nameservers | for each query, one socket to a nameserver created by the opener |
@@ -577,7 +633,7 @@ Each process confines itself after initialization and before reading any input:
 
 - no new privileges, non-dumpable, and no capabilities except those of the gate;
 - Landlock (ABI 6 or later): blocks opening files, blocks sending signals or connecting to abstract Unix sockets outside the process, and restricts outbound TCP connections to the permitted ports only.
-  The gate is the exception for TCP because Landlock does not govern its network (the island);
+  The gate is the exception for TCP because Landlock does not govern its network, the tether's namespace;
 - a seccomp allow list.
   Any unlisted system call kills the process, except `clone3`, which returns `ENOSYS` in processes that spawn threads so glibc falls back to `clone`.
   The kernel logs seccomp kills with the system call number; look for `type=SECCOMP` in the audit log or `audit:` in `dmesg`.
@@ -587,7 +643,7 @@ In a process listing, each tether process replaces its command-line arguments wi
 The first argument ends at the first space, and the remainder forms the second argument.
 Because the first argument contains no `/`, tools that show only what follows the last `/`, such as `htop`, display the entire row.
 Each process's kernel name in `/proc/PID/comm` is `sealab-tether`.
-A supervisor can set `SEALAB_TETHER_FOR` on the seat or on `up` to label what the island serves.
+A supervisor can set `SEALAB_TETHER_FOR` on the seat or on `up` to label what the run serves.
 With `sealab/arb driver` and one rule, the process rows appear as:
 
 ```
@@ -613,7 +669,7 @@ File descriptors held by each process after confinement, by kind:
 
 | Process | Kinds | Purpose |
 |---|---|---|
-| gate | `null`, `pipe`, `unix`, `netlink`, `tcp`, `udp` | record socket to the opener; table log socket; the island's two TCP listeners and two UDP sockets; accepted connection sockets until the opener responds; flow and peer sockets until handed off |
+| gate | `null`, `pipe`, `unix`, `netlink`, `tcp`, `udp` | record socket to the opener; table log socket; two TCP listeners and two UDP sockets in the tether's namespace; accepted connection sockets until the opener responds; flow and peer sockets until handed off |
 | opener | `null`, `pipe`, `unix`, `netlink`, `file`, `tcp`, `udp` | record sockets to the gate, mover, and resolver; netlink route socket; `--facts` file; claimed sockets; one UDP socket per task flow port; opening sockets until passed to the mover |
 | mover | `null`, `pipe`, `unix`, `tcp`, `udp` | record socket to the opener; the two sockets of each active connection and flow |
 | resolver | `null`, `pipe`, `unix`, `udp` | record socket to the opener; one query socket until its answer arrives |
@@ -636,11 +692,12 @@ Send calls are allowed only with the flags each process uses: `MSG_NOSIGNAL`, pl
 This prevents any send call from connecting a socket via `MSG_FASTOPEN`.
 The gate's filter allows one `fcntl` operation: duplicating an accepted socket descriptor to pass to the opener.
 
-The gate reads the island table log from a `NETLINK_NETFILTER` socket opened before confinement.
+The gate reads the log of the table from a `NETLINK_NETFILTER` socket opened before confinement.
 Its seccomp allow list does not allow creating netlink sockets afterward.
 A compromised gate can still write to that existing socket.
-Because it retains `CAP_NET_ADMIN` in the island, it can modify the island's table to disable refusals, redirection, and the final chain's drop rule, and it can exercise the kernel's netfilter netlink code.
-However, because the island has no external network interface, no packet can escape the island that way.
+Because it retains `CAP_NET_ADMIN` in the tether's namespace, it can modify the table to disable refusals, redirection, and the final chain's drop rule, and it can exercise the kernel's netfilter netlink code.
+However, the tether's namespace has no interface but `lo` and its end of the pair, so no packet can leave it that way except to the task.
+A connection or datagram of the gate to an address outside the two namespaces fails, because the tether's namespace has a route to the task and no other.
 A compromised gate could already drop or answer any packet from the task.
 
 If any confinement step fails, the process and the entire run exit, reporting the failed step and the kernel error.
@@ -659,7 +716,7 @@ The host must have `ip` and `nft` installed.
 
 ## Tests
 
-- `cargo test` runs all tests that do not require an island.
+- `cargo test` runs all tests that do not require the two namespaces.
   It starts the opener, mover, resolver, and seat as confined processes, and runs the gate's code under the gate's filter.
   It requires a kernel with seccomp and Landlock ABI 6.
   The seat tests simulate podman, systemd, and the container runtime, substituting a script for `up` via `SEALAB_TETHER_TEST_UP`, which exists solely for those tests.
@@ -669,6 +726,11 @@ The host must have `ip` and `nft` installed.
 - The scripts under `tests/host/` run on a host with podman.
   `tests/host/run.sh` launches each container for them: it starts `sealab-tether up`, waits for `ready`, runs podman with the required container options, and stops both.
   It is intended only for these scripts and the walk, and does not validate caller options.
+- `tests/host/first.sh TETHER IMAGE` runs each kind of flow once with the real gate: by name, to the host, from peers on the host, and the refusals of the table.
+- `tests/host/namespaces.sh TETHER IMAGE` tests what each namespace holds.
+  It also tests that a task with `NET_ADMIN` and `NET_RAW` over its own namespace gets no datagram from a forged source through, and that the table does not change.
+- `tests/host/cost.sh TETHER IMAGE` measures one stream of 1 GiB and 2,000 short connections, and prints two lines that start with `cost:`.
+  Run it with each of two binaries to compare them.
 - `tests/host/up.sh TETHER IMAGE` tests `sealab-tether up` itself: rejected `PATH` values; clean shutdown on all four signals, process-group signals, and killing each process without leaving `PATH`, claimed ports, or processes behind; the same cases with an unread standard error; signals while standard output is a full pipe and with a late pipe reader; signals at 20 points during startup; a port already in use, and a second `sealab-tether up` targeting the `PATH` of a running one whose container continues fetching; `READY=1` on both socket types; the first connection of a container that starts after `ready`; and `SIGKILL` beneath a still-running container, leaving it with no network path out.
 - `tests/host/slice1.sh TETHER IMAGE` tests steps 1, 2, and 3 of "Done" in RFC 0001.
 - `tests/host/slice3.sh TETHER TETHER_MISBEHAVE IMAGE` runs `slice1.sh` and tests step 8: the mover, confinement and file descriptors of each process, and the misbehaving build.
@@ -679,7 +741,9 @@ The host must have `ip` and `nft` installed.
 - `tests/host/slice7.sh TETHER IMAGE` runs standalone and covers what the other scripts leave out: an unrelated sender flooding a claimed UDP port while flows start; `keyctl`, socket protocols, and socket types; fact output size across 3,000 flows; a task flow fact after 300 peer flows; the peer bound; the host using its own external addresses; and two host peers sharing one source port.
 - `tests/vm/two-machines.nix` boots two NixOS virtual machines and tests what `from` admits when the peer is another machine: a prefix, `public`, and `host` over TCP and UDP for IPv4 and IPv6; a datagram spoofing the host's own address as its source; and 300 concurrent connections.
   Run it from `tether/` with `nix build ..#checks.x86_64-linux.sealab-tether-two-machines`; it requires KVM and takes about two minutes.
-  It does not use containers; the task runs inside the island via `nsenter`.
+  It does not use containers; the task runs inside the task's namespace via `nsenter`.
+- `tests/vm/host-scripts.nix` boots a NixOS virtual machine with rootless podman, which runs the scripts under `tests/host/` and the walk; a second machine stands for the far hosts.
+  Run it from `tether/` with `nix build ..#checks.x86_64-linux.sealab-tether-host`; it requires KVM.
 
 ## The walk
 

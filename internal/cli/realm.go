@@ -40,7 +40,7 @@ func realmVerbs() []*verb {
 	memberHints := maps.Clone(limitHints)
 	memberHints["attr"] = attrsGone
 	// New and Bind take the same members.
-	memberFlags := map[string]kind{"bind": multiFlag, "image": multiFlag, "network": multiFlag, "device": multiFlag, "tether": multiFlag, "volume": multiFlag, "env": multiFlag, "workdir": valueFlag, "memory": valueFlag, "processes": valueFlag, "cpus": valueFlag, "live": valueFlag}
+	memberFlags := map[string]kind{"bind": multiFlag, "image": multiFlag, "network": multiFlag, "device": multiFlag, "tether": multiFlag, "volume": multiFlag, "env": multiFlag, "workdir": valueFlag, "sandbox": boolFlag, "memory": valueFlag, "processes": valueFlag, "cpus": valueFlag, "live": valueFlag}
 	bindFlags := maps.Clone(memberFlags)
 	bindFlags["exact"] = boolFlag
 	newHints := map[string]string{"name": nameHint, "label": nameHint, "services": bindHint, "service": bindHint, "binds": bindHint}
@@ -75,6 +75,8 @@ type realmOut struct {
 	ProcessesMax uint64            `json:"processes_max,omitempty"`
 	CPUMax       uint64            `json:"cpu_max,omitempty"`
 	LiveMax      uint64            `json:"live_max,omitempty"`
+	Sandbox      bool              `json:"sandbox,omitempty"`
+	SandboxGiven bool              `json:"sandbox_given,omitempty"`
 	Daemons      []daemonOut       `json:"daemons,omitempty"`
 	Tasks        []taskOut         `json:"tasks,omitempty"`
 	Realms       []realmEntry      `json:"realms,omitempty"`
@@ -405,12 +407,15 @@ type members struct {
 	ProcessesMax uint64            `json:"processes_max,omitempty"`
 	CPUMax       uint64            `json:"cpu_max,omitempty"`
 	LiveMax      uint64            `json:"live_max,omitempty"`
+	// Sandbox puts the realm under sandbox. In a Bind, false is absent and
+	// leaves the realm's own, and an exact Bind then clears it.
+	Sandbox bool `json:"sandbox,omitempty"`
 }
 
 // empty reports whether no flag gave a member.
 func (m members) empty() bool {
 	return len(m.Bind) == 0 && len(m.Images) == 0 && len(m.Networks) == 0 && len(m.Devices) == 0 && len(m.Tethers) == 0 && len(m.Volumes) == 0 && len(m.Env) == 0 && m.Workdir == "" &&
-		m.MemoryMax == 0 && m.ProcessesMax == 0 && m.CPUMax == 0 && m.LiveMax == 0
+		m.MemoryMax == 0 && m.ProcessesMax == 0 && m.CPUMax == 0 && m.LiveMax == 0 && !m.Sandbox
 }
 
 // parseMembers reads the flags of realm new and of realm bind.
@@ -435,7 +440,7 @@ func parseMembers(a *args) (members, error) {
 	if m.Env, err = envs(a.multi["env"]); err != nil {
 		return m, err
 	}
-	m.Volumes, m.Workdir = a.multi["volume"], a.vals["workdir"]
+	m.Volumes, m.Workdir, m.Sandbox = a.multi["volume"], a.vals["workdir"], a.bools["sandbox"]
 	if v, ok := a.vals["memory"]; ok {
 		if m.MemoryMax, err = parseSize(v); err != nil {
 			return m, err
@@ -623,6 +628,9 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]string) erro
 	if !root {
 		fmt.Fprintf(&b, "limits  memory %s, processes %s, cpus %s, live %s\n", memory, processes, cores, live)
 	}
+	if r.Sandbox {
+		field(&b, "sandbox", "the tasks run under gVisor's runsc")
+	}
 	field(&b, "usage", usageLine(r.MemoryBytes, r.CPUUsec))
 	if len(r.Tasks) > 0 {
 		ended := 0
@@ -754,6 +762,7 @@ type realmEntry struct {
 	Services     []nameOut    `json:"services"`
 	Networks     []networkOut `json:"networks,omitempty"`
 	Devices      []deviceOut  `json:"devices,omitempty"`
+	Sandbox      bool         `json:"sandbox,omitempty"`
 	Tethered     bool         `json:"tethered,omitempty"`
 	TasksRunning int          `json:"tasks_running"`
 	TasksEnded   int          `json:"tasks_ended"`
@@ -870,7 +879,7 @@ func (c *client) showOwn() error {
 		}
 		return c.print(answer, func(w io.Writer) error { return printRealm(w, &out, true, down) })
 	}
-	out := realmOut{Name: r.Realm.Name, Task: r.Realm.Task, MemoryMax: r.Realm.MemoryMax, ProcessesMax: r.Realm.ProcessesMax, CPUMax: r.Realm.CPUMax, LiveMax: r.Realm.LiveMax, Services: []nameOut{}, Images: r.Images, Networks: r.Networks, Devices: r.Devices, Tethers: r.Tethers, Volumes: r.Volumes, Owned: r.Realm.Owned}
+	out := realmOut{Name: r.Realm.Name, Task: r.Realm.Task, MemoryMax: r.Realm.MemoryMax, ProcessesMax: r.Realm.ProcessesMax, CPUMax: r.Realm.CPUMax, LiveMax: r.Realm.LiveMax, Sandbox: r.Realm.Sandbox, Services: []nameOut{}, Images: r.Images, Networks: r.Networks, Devices: r.Devices, Tethers: r.Tethers, Volumes: r.Volumes, Owned: r.Realm.Owned}
 	for _, s := range r.Services {
 		out.Services = append(out.Services, nameOut{Name: s.Service, Protocol: s.Protocol, Server: s.Server})
 	}
@@ -895,7 +904,7 @@ func realmBind(c *client, a *args) error {
 		return err
 	}
 	if m.empty() && !exact {
-		return usagef("\"sealab realm bind\" needs at least one option: --bind, --image, --network, --device, --tether, --volume, --env, --workdir, --memory, --processes, --cpus, --live or --exact")
+		return usagef("\"sealab realm bind\" needs at least one option: --bind, --image, --network, --device, --tether, --volume, --env, --workdir, --sandbox, --memory, --processes, --cpus, --live or --exact")
 	}
 	return c.eachRealm(names, func(name string) ([]byte, func(io.Writer) error, error) {
 		return c.bindRealm(name, m, exact)

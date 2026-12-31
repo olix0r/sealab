@@ -15,7 +15,7 @@
 #
 # The check of `host` needs port 28417 of the host's loopback, or the port
 # that TETHER_TEST_PORT names. The script run.sh beside this one starts each
-# container in an island, and needs XDG_RUNTIME_DIR. The checks over IPv6 run
+# container behind `sealab-tether up`, and needs XDG_RUNTIME_DIR. The checks over IPv6 run
 # where the host has a route to 2606:4700:4700::1111, and say so where it has
 # none.
 #
@@ -100,7 +100,7 @@ def fetch(key, url):
         say(key, "fails", type(e).__name__, e)
 
 # A TLS handshake to an address, with a server name of the caller's choice.
-# It verifies nothing, so a failure is the island's and not the certificate's.
+# It verifies nothing, so a failure is the tether's and not the certificate's.
 def tls(key, addr, name):
     context = ssl.create_default_context()
     context.check_hostname = False
@@ -117,8 +117,8 @@ def tls(key, addr, name):
 DNS_OVER_TCP = (b"\x00\x1d\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"
                 b"\x07example\x03com\x00\x00\x01\x00\x01")
 
-# What root of the container may do in the island. Each needs a capability
-# over the island's network namespace, and the container has none.
+# What root of the container may do in the task's namespace. Each needs a
+# capability over that namespace, and the container has none.
 def capabilities():
     import struct
     def attempt(key, call):
@@ -176,7 +176,7 @@ elif scenario == "name":
 elif scenario == "dns53":
     # The set names port 53, and each address of it. No allowance opens it.
     tcp("tcp53", "1.1.1.1", 53, DNS_OVER_TCP)
-    tcp("tcp53-island", open("/etc/resolv.conf").read().split("nameserver")[1].split()[0], 53, DNS_OVER_TCP)
+    tcp("tcp53-nameserver", open("/etc/resolv.conf").read().split("nameserver")[1].split()[0], 53, DNS_OVER_TCP)
 elif scenario == "v6":
     tls("tls6", "2606:4700:4700::1111", "one.one.one.one")
     tcp("tcp6-22", "2606:4700:4700::1111", 22)
@@ -203,9 +203,9 @@ not_ok() {
     echo "#   $2"
 }
 
-# run_in_island NAME ALLOWANCES: one container in an island. Its probes'
+# run_task NAME ALLOWANCES: one container behind `sealab-tether up`. Its probes'
 # lines go to $WORK/NAME.out, and the facts to $WORK/NAME.facts.
-run_in_island() {
+run_task() {
     name=$1
     shift
     sh "$HERE/run.sh" "$@" --facts "$WORK/$name.facts" -- \
@@ -232,14 +232,14 @@ expect() {
 }
 
 # --- 1. No allowance: the task resolves no name and opens no connection.
-run_in_island none
+run_task none
 expect "no allowance: a lookup fails" none lookup '^fails'
 expect "no allowance: TCP to 1.1.1.1:443 fails" none tcp443 '^connect-fails'
 expect "no allowance: TCP to 1.1.1.1:22 fails" none tcp22 '^connect-fails'
-expect "no allowance: a UDP send fails" none udp '^fails'
+expect "no allowance: a UDP datagram is refused, and the socket reads the error" none udp '^fails'
 
 # --- 2. out tls to public:443: a page over HTTPS, and nothing else.
-run_in_island tls --allow 'out tls to public:443'
+run_task tls --allow 'out tls to public:443'
 expect "tls to public: a fetch of https://example.com/ gives 200" tls fetch '^status 200$'
 expect "tls to public: TCP to port 22 is refused" tls tcp22 '^connect-fails ConnectionRefusedError'
 ms=$(line tls tcp22 | sed -n 's/.*ms=\([0-9]*\).*/\1/p')
@@ -260,9 +260,9 @@ expect "tls to public: bytes that are no ClientHello get a reset" tls no-hello '
 # TCP to port 53 opens under no allowance: a task would do lookups that its
 # set forbids. The refusal has a fact of its own.
 expect "tls to public: TCP to port 53 fails" tls tcp53 '^connect-fails|^connected (ConnectionResetError|closed)'
-run_in_island dns53 --allow 'out tcp to public:1-65535'
+run_task dns53 --allow 'out tcp to public:1-65535'
 expect "each port of public: TCP to 1.1.1.1:53 still fails" dns53 tcp53 '^connect-fails|^connected (ConnectionResetError|closed)'
-expect "each port of public: TCP to the island's nameserver on port 53 fails" dns53 tcp53-island '^connect-fails|^connected (ConnectionResetError|closed)'
+expect "each port of public: TCP to the task's nameserver on port 53 fails" dns53 tcp53-nameserver '^connect-fails|^connected (ConnectionResetError|closed)'
 if grep '"ev":"refuse"' "$WORK/dns53.facts" | grep '"port":53' | grep -q '"why":"dns-port"'; then
     ok "facts: a refuse of TCP to port 53, with the reason \"dns-port\""
 else
@@ -274,11 +274,11 @@ else
     ok "facts: no open to port 53"
 fi
 
-# The container's root holds no capability over the island. The island
-# belongs to podman's user namespace, and not to one that the container owns.
-expect "capabilities: a raw socket in the island fails" tls raw-socket '^fails'
-expect "capabilities: a bind of a netfilter log group in the island fails" tls netfilter-log '^fails'
-expect "capabilities: IP_TRANSPARENT in the island fails" tls transparent '^fails'
+# The container's root holds no capability over the two namespaces. Both
+# belong to podman's user namespace, and not to one that the container owns.
+expect "capabilities: a raw socket in the task's namespace fails" tls raw-socket '^fails'
+expect "capabilities: a bind of a netfilter log group in the task's namespace fails" tls netfilter-log '^fails'
+expect "capabilities: IP_TRANSPARENT in the task's namespace fails" tls transparent '^fails'
 echo "#   the probe ran as: uid and CapEff $(line tls uid)"
 
 # Facts and the container's standard error. With --facts, the container's
@@ -322,7 +322,7 @@ else
 fi
 
 # --- 3. out tls to one name: that name, and no other at the same address.
-run_in_island name --allow 'out tls to example.com:443'
+run_task name --allow 'out tls to example.com:443'
 expect "tls to example.com: a fetch of https://example.com/ passes" name fetch '^status 200$'
 expect "tls to example.com: a lookup of another name fails" name lookup-other '^fails'
 expect "tls to example.com: TLS with the name example.com passes" name tls-same-name '^handshake$'
@@ -359,7 +359,7 @@ until podman logs "$LISTENER" 2>/dev/null | grep -q ready || [ "$tries" -ge 50 ]
     tries=$((tries + 1))
     sleep 0.2
 done
-run_in_island host --allow "out tcp to host:$HOST_PORT"
+run_task host --allow "out tcp to host:$HOST_PORT"
 expect "tcp to host: host.sealab.internal reaches the host's loopback" host host-by-name '^connected data$'
 expect "tcp to host: 10.255.255.1 reaches the host's loopback" host host-by-address '^connected data$'
 expect "tcp to host: another port of the host is refused" host host-other-port '^connect-fails'

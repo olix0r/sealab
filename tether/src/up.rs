@@ -1,4 +1,4 @@
-//! `sealab-tether up`: one island, at a file that the caller names.
+//! `sealab-tether up`: the task's namespace, at a file that the caller names.
 //!
 //! It starts no container and knows none. The caller gives the file to its
 //! container runtime as a network namespace, and ends the container when
@@ -7,12 +7,12 @@
 #![forbid(unsafe_code)]
 
 use crate::claim;
-use crate::processes::{self, Event, Plan, Running, Stop, FAILED, GATE, USAGE, WHO};
+use crate::processes::{self, Event, Plan, Running, Stop, FAILED, USAGE, WHO};
 use crate::sys;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Write};
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -35,7 +35,7 @@ const LOOK_EACH: Duration = Duration::from_secs(1);
 #[derive(Debug, PartialEq, Eq)]
 pub struct Up {
     plan: Plan,
-    /// The file that the island is bound to.
+    /// The file that the task's namespace is bound to.
     at: PathBuf,
 }
 
@@ -62,7 +62,9 @@ fn parse(args: &[OsString]) -> Result<Up, String> {
             _ => at = Some(PathBuf::from(value)),
         }
     }
-    let at = at.ok_or_else(|| format!("\"--at PATH\" names the file of the island: {FORM}"))?;
+    let at = at.ok_or_else(|| {
+        format!("\"--at PATH\" names the file of the task's network namespace: {FORM}")
+    })?;
     let shown = at.display();
     if !at.is_absolute() {
         return Err(format!("\"--at {shown}\": the path is not absolute"));
@@ -71,7 +73,7 @@ fn parse(args: &[OsString]) -> Result<Up, String> {
     if at.file_name().is_none() || text.ends_with(b"/") || text.ends_with(b"/.") {
         return Err(format!("\"--at {shown}\": the path names no file"));
     }
-    // The island there would replace the lock of another path.
+    // The task's namespace there would replace the lock of another path.
     if text.ends_with(LOCK.as_bytes()) {
         return Err(format!(
             "\"--at {shown}\": a name that ends in \"{LOCK}\" is that of a lock"
@@ -183,16 +185,19 @@ fn clear(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Binds the network namespace of the process `gate` to `path`, at a new
+/// Binds the network namespace of the open file `net` to `path`, at a new
 /// file. `made` says that the file is this process's own.
-fn bind(gate: u32, path: &Path, made: &mut bool) -> io::Result<()> {
+fn bind(net: &OwnedFd, path: &Path, made: &mut bool) -> io::Result<()> {
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
         .open(path)?;
     *made = true;
-    sys::bind(Path::new(&format!("/proc/{gate}/ns/net")), path)
+    sys::bind(
+        Path::new(&format!("/proc/self/fd/{}", net.as_raw_fd())),
+        path,
+    )
 }
 
 /// The address of a notify socket: a path, or an abstract name after `@`.
@@ -216,7 +221,7 @@ pub fn notify(socket: &OsStr) -> io::Result<()> {
     Ok(())
 }
 
-/// Tells the caller that the island stands. The line on standard output
+/// Tells the caller that the task's namespace stands. The line on standard output
 /// comes last, so it says that the message arrived too.
 fn ready(socket: Option<OsString>, out: io::Result<OwnedFd>) -> Result<(), String> {
     if let Some(socket) = socket {
@@ -247,7 +252,7 @@ fn write_line(mut out: File, mut line: &[u8]) -> io::Result<()> {
 
 /// Runs `ready` on a thread of its own, and sends its outcome as an event. A
 /// caller that reads nothing blocks that thread alone. The thread that calls
-/// this one goes on to `hold`, where a signal ends the island. A write that
+/// this one goes on to `hold`, where a signal ends the run. A write that
 /// still blocks then ends with this process.
 fn announce(
     running: &Running,
@@ -260,7 +265,7 @@ fn announce(
             let _ = events.send(Event::Told(ready(socket, out)));
         })
         .map(drop)
-        .map_err(|e| format!("no thread says that the island stands: {e}"))
+        .map_err(|e| format!("no thread says that the task's network namespace stands: {e}"))
 }
 
 /// Waits for the end. A signal is a good end. The end of a process of sealab-tether
@@ -275,7 +280,10 @@ fn hold(running: &mut Running) -> Result<(), String> {
                     continue;
                 };
                 let who = running.first_failure(who, status);
-                return Err(format!("{} ends; the island ends with it", WHO[who]));
+                return Err(format!(
+                    "{} ends; the task's network namespace ends with it",
+                    WHO[who]
+                ));
             }
             Ok(Event::Told(Err(error))) => return Err(error),
             Ok(Event::Told(Ok(())) | Event::Ready(_)) => {}
@@ -284,13 +292,13 @@ fn hold(running: &mut Running) -> Result<(), String> {
     }
 }
 
-/// Makes the island and holds it until the end. When it returns, no process,
+/// Makes the two namespaces and holds them until the end. When it returns, no process,
 /// no claimed port, no `PATH` and no lock is left. An error is the reason of
 /// the end.
 fn supervise(up: &Up) -> Result<(), String> {
     // This thread holds the signals back before it makes any other, so one
     // thread alone takes them. A signal that the caller ignores, such as
-    // `SIGINT` of a job in the background of a shell, ends the island too:
+    // `SIGINT` of a job in the background of a shell, ends the run too:
     // the kernel keeps a signal that is held back, ignored or not.
     let ends = vec![sys::SIGTERM, sys::SIGINT, sys::SIGQUIT, sys::SIGHUP];
     sys::block_signals(&ends).map_err(|e| format!("the signals: {e}"))?;
@@ -309,9 +317,11 @@ fn supervise(up: &Up) -> Result<(), String> {
     // leaves no file.
     clear(&up.at)?;
     let mut made = false;
-    let started = processes::start(&up.plan, &mut running, &claims).and_then(|()| {
-        bind(running.pid(GATE), &up.at, &mut made)
-            .map_err(|e| format!("{}: {e}", up.at.display()))?;
+    // This process is in none of the two namespaces. It holds the task's as
+    // a descriptor until the file at `PATH` holds it, and the tether's lives
+    // with the gate.
+    let started = processes::start(&up.plan, &mut running, &claims).and_then(|task| {
+        bind(&task, &up.at, &mut made).map_err(|e| format!("{}: {e}", up.at.display()))?;
         announce(
             &running,
             std::env::var_os("NOTIFY_SOCKET"),
@@ -346,7 +356,7 @@ pub fn main(args: &[OsString]) -> i32 {
     // Each argument is read, and no thread runs yet.
     let network = format!("network: {}", up.plan.set);
     processes::show_row(Some(network.trim_end()));
-    // Root of the container's user namespace owns the island. Root that is
+    // Root of the container's user namespace owns the two namespaces. Root that is
     // root above too can be root of the host, and a process of sealab-tether that is
     // captured then has the host's uid 0.
     if sys::euid() != 0 || processes::root_above() {
@@ -391,7 +401,7 @@ mod tests {
             "--allow",
             "out tls to a.example:443; out tcp to host:22",
             "--at",
-            "/run/x/island",
+            "/run/x/net",
             "--facts",
             "f.jsonl",
             "--allow",
@@ -403,7 +413,7 @@ mod tests {
             "out tls to a.example:443; out tcp to host:22; in tcp 8080 from host"
         );
         assert_eq!(up.plan.facts, Some(PathBuf::from("f.jsonl")));
-        assert_eq!(up.at, Path::new("/run/x/island"));
+        assert_eq!(up.at, Path::new("/run/x/net"));
         // With no allowance, the set is empty.
         let bare = parse(&args(&["--at", "/x"])).unwrap();
         assert_eq!(bare.plan, Plan::default());
@@ -417,14 +427,14 @@ mod tests {
             (&["--at"], "a value follows \"--at\""),
             (&["--at", "/x", "--allow"], "a value follows \"--allow\""),
             (&["--at", "/x", "--at", "/y"], "two files"),
-            (&["--at", "island"], "not absolute"),
-            (&["--at", "./island"], "not absolute"),
+            (&["--at", "net"], "not absolute"),
+            (&["--at", "./net"], "not absolute"),
             (&["--at", ""], "not absolute"),
             (&["--at", "/"], "names no file"),
             (&["--at", "/run/"], "names no file"),
             (&["--at", "/run/."], "names no file"),
             (&["--at", "/run/.."], "names no file"),
-            (&["--at", "/run/island.lock"], "that of a lock"),
+            (&["--at", "/run/net.lock"], "that of a lock"),
             (&["--at=/x"], "no option of \"sealab-tether up\""),
             (
                 &["--at", "/x", "--no-confine"],
@@ -448,7 +458,7 @@ mod tests {
     #[test]
     fn a_path_has_one_holder_and_its_end_removes_the_lock() {
         let dir = dir("lock");
-        let (at, path) = (dir.join("island"), dir.join("island.lock"));
+        let (at, path) = (dir.join("net"), dir.join("net.lock"));
         let lock = Lock::take(&at).unwrap();
         let error = Lock::take(&at).err().expect("two holders");
         assert!(
@@ -481,7 +491,7 @@ mod tests {
     fn many_that_take_and_free_one_lock_never_hold_it_together() {
         use std::sync::atomic::{AtomicU32, Ordering};
         let dir = dir("race");
-        let at = dir.join("island");
+        let at = dir.join("net");
         let (holders, taken) = (AtomicU32::new(0), AtomicU32::new(0));
         thread::scope(|scope| {
             for _ in 0..4 {
@@ -498,14 +508,14 @@ mod tests {
             }
         });
         assert!(taken.into_inner() > 0);
-        assert!(!dir.join("island.lock").exists());
+        assert!(!dir.join("net.lock").exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn a_lock_file_that_tether_did_not_make_is_refused_and_stays() {
         let dir = dir("lock-refuse");
-        let (at, path) = (dir.join("island"), dir.join("island.lock"));
+        let (at, path) = (dir.join("net"), dir.join("net.lock"));
         std::fs::write(&path, "content").unwrap();
         assert!(Lock::take(&at).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "content");
@@ -521,7 +531,7 @@ mod tests {
     #[test]
     fn a_free_path_and_an_empty_file_are_cleared() {
         let dir = dir("clear");
-        let path = dir.join("island");
+        let path = dir.join("net");
         assert_eq!(clear(&path), Ok(()));
         std::fs::write(&path, "").unwrap();
         assert_eq!(clear(&path), Ok(()));
@@ -530,9 +540,9 @@ mod tests {
     }
 
     #[test]
-    fn what_is_not_an_island_is_refused_and_stays() {
+    fn what_clear_cannot_replace_is_refused_and_stays() {
         let dir = dir("refuse");
-        let path = dir.join("island");
+        let path = dir.join("net");
         let refused = |path: &Path| {
             let error = clear(path).expect_err("no refusal");
             assert!(error.contains("replaces"), "{error}");
@@ -541,7 +551,7 @@ mod tests {
         std::fs::write(&path, "content").unwrap();
         refused(&path);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "content");
-        // A symbolic link, to nothing, to an empty file and to an island.
+        // A symbolic link, to nothing, to an empty file and to a namespace.
         let empty = dir.join("empty");
         std::fs::write(&empty, "").unwrap();
         for to in [
@@ -636,7 +646,7 @@ mod tests {
     }
 
     /// What `sealab-tether up` does after its start, on a thread: it says that it is
-    /// ready, and holds the island. The channel gives the end of both.
+    /// ready, and waits for the end. The channel gives the end of both.
     fn says_and_holds(
         socket: Option<OsString>,
         out: OwnedFd,
@@ -655,7 +665,7 @@ mod tests {
     }
 
     #[test]
-    fn a_signal_ends_the_island_while_nobody_reads_standard_output() {
+    fn a_signal_ends_up_while_nobody_reads_standard_output() {
         let (_reader, out, _) = full_pipe();
         let (events, ended) = says_and_holds(None, out);
         thread::sleep(Duration::from_millis(100));
@@ -664,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn a_signal_ends_the_island_while_nobody_reads_the_message() {
+    fn a_signal_ends_up_while_nobody_reads_the_message() {
         let dir = dir("notify-full");
         let path = dir.join("notify");
         let _reader = UnixDatagram::bind(&path).unwrap();
@@ -711,7 +721,7 @@ mod tests {
     }
 
     #[test]
-    fn a_signal_ends_the_island_with_status_0() {
+    fn a_signal_ends_up_with_status_0() {
         let mut running = sleepers();
         let events = running.events.clone();
         thread::spawn(move || {
@@ -732,7 +742,10 @@ mod tests {
             sys::kill(mover, sys::SIGKILL);
         });
         let reason = hold(&mut running).unwrap_err();
-        assert_eq!(reason, "the mover ends; the island ends with it");
+        assert_eq!(
+            reason,
+            "the mover ends; the task's network namespace ends with it"
+        );
         assert!(running.children[MOVER].is_none());
         for who in ALL {
             assert!(who == MOVER || running.children[who].is_some());

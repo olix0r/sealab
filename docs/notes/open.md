@@ -110,6 +110,33 @@ This note holds the points of the design that are not settled, each as a questio
   Is there a wall that costs normal programs nothing?
 - **`flock` on a volume that two realms hold for reading alone** can probably signal in the same way. Nobody tried it.
 
+## A realm under sandbox
+
+`docs/realm-contract.md`, "A realm under `sandbox`", holds the rule.
+Nobody tried these points.
+
+- **A device.** A GPU, or any CDI device, is not tried under `runsc`.
+  A start under `sandbox` that names a device is refused with `invalid_argument` until one is tried.
+- **A task that serves a name, and a daemon, through the Linker.**
+  The start gives `runsc` the flag `host-uds=all` for a task that serves.
+- **An attached task.** Its input is not tried.
+  Its start has `host-uds=all` too.
+  Is `host-uds=open` enough, since the socket that the host makes is `sealab-tether`'s and not the task's?
+- **A socket that a task binds in a volume.** Does a task with `host-uds=open` make one that a second task connects to?
+- **A named network of podman**, in place of a tether.
+- **The error codes of a refused system call** that the contract states in "The socket".
+  The contract says nothing of them for a task under `sandbox`.
+- **The threads of gVisor.** The floor of 128 on the limit on processes comes from one host of 16 processors.
+  Does a host with many more processors need a higher floor?
+- **The Nix module** gives the Runner no `--sealab-runsc`.
+- **What a task's usage counts.** The memory of a task under `sandbox` counts the sandbox too.
+  Does `memory.stat` of the unit count the memory file of gVisor as `anon`, as `file_mapped`, or as neither?
+- **A stop.** Does the end of the unit end each process of the sandbox?
+- **A tether with gVisor's own network stack.** A task with a tether has the network stack of the host's kernel.
+  The other way is a `runsc` with no network flag, so that gVisor's stack owns the task's end of the pair.
+  It is tried with a stand-in for the gate, and not with the gate (`tether/rfcs/0002-the-two-namespaces.md`, "The layout").
+- **A second host, a second version of `runsc`, and aarch64.**
+
 ## A bound on CPU
 
 - **A weight, so that the mainline of work goes first.** Proposed: a weight on the realm's slice, beside the quota.

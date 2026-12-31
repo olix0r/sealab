@@ -507,7 +507,8 @@ let
     # The tests of `run` and of the seat start a process in a session of its
     # own with `setsid`.
     nativeCheckInputs = [ pkgs.util-linux ];
-    # sealab-tether makes the island with `ip` and `nft`. The wrapper puts
+    # sealab-tether makes the two namespaces and the pair with `ip` and `nft`.
+    # The wrapper puts
     # these two first on PATH, so a host needs neither. podman stays the
     # host's: sealab-tether joins the host's containers, and builds none.
     # The program keeps its own name in `libexec`, which the kernel shows:

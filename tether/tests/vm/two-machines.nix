@@ -1,4 +1,4 @@
-# Two machines: `host` runs an island for a plain user, and `peer` is another
+# Two machines: `host` runs `sealab-tether up` for a plain user, and `peer` is another
 # machine on its network. The test holds what `from` admits to a port that an
 # `in` allowance claims, from outside the host.
 #
@@ -49,13 +49,13 @@ pkgs.testers.runNixOSTest {
         return f"su - alice -c 'export XDG_RUNTIME_DIR={DIR} DBUS_SESSION_BUS_ADDRESS=unix:path={DIR}/bus; {cmd}'"
 
     def start(allow):
-        """An island with the set `allow`, and the task in it on port 8080."""
-        host.succeed(alice(f"rm -f {DIR}/facts; systemd-run --user --collect --unit=island --property=Type=notify --property=NotifyAccess=all --setenv=PATH=/run/wrappers/bin:/run/current-system/sw/bin podman unshare sealab-tether up --allow \"{allow}\" --facts {DIR}/facts --at {DIR}/island"))
-        host.succeed(alice(f"systemd-run --user --collect --unit=task --setenv=PATH=/run/wrappers/bin:/run/current-system/sw/bin podman unshare nsenter --net={DIR}/island python3 {ECHO} 8080"))
+        """`sealab-tether up` with the set `allow`, and a task on port 8080 in its namespace."""
+        host.succeed(alice(f"rm -f {DIR}/facts; systemd-run --user --collect --unit=tether --property=Type=notify --property=NotifyAccess=all --setenv=PATH=/run/wrappers/bin:/run/current-system/sw/bin podman unshare sealab-tether up --allow \"{allow}\" --facts {DIR}/facts --at {DIR}/net"))
+        host.succeed(alice(f"systemd-run --user --collect --unit=task --setenv=PATH=/run/wrappers/bin:/run/current-system/sw/bin podman unshare nsenter --net={DIR}/net python3 {ECHO} 8080"))
         host.wait_until_succeeds("journalctl --no-pager _SYSTEMD_USER_UNIT=task.service | grep -c listening | grep -qx $(cat /tmp/n)", timeout=20)
 
     def stop():
-        host.succeed(alice("systemctl --user stop task island"))
+        host.succeed(alice("systemctl --user stop task tether"))
         host.wait_until_fails("ss -Hltun sport = :8080 | grep .", timeout=10)
 
     def facts(**want):
@@ -67,7 +67,7 @@ pkgs.testers.runNixOSTest {
         assert got.startswith(want), f"{proto} {source} to {dest}: {got!r}, and not {want!r}"
 
     count = 0
-    def island(allow):
+    def run_task(allow):
         global count
         count += 1
         host.succeed(f"echo {count} > /tmp/n")
@@ -85,7 +85,7 @@ pkgs.testers.runNixOSTest {
 
     for proto in ("tcp", "udp"):
         with subtest(f"in {proto} from a prefix admits that prefix alone"):
-            island(f"in {proto} 8080 from 192.168.1.2/32")
+            run_task(f"in {proto} 8080 from 192.168.1.2/32")
             ask(peer, proto, "192.168.1.2", "192.168.1.1", f"{proto} 192.168.1.2")
             ask(peer, proto, "192.168.1.77", "192.168.1.1", NO[proto])
             ask(peer, proto, "8.8.4.2", "8.8.4.1", NO[proto])
@@ -98,7 +98,7 @@ pkgs.testers.runNixOSTest {
             stop()
 
         with subtest(f"in {proto} from a wide prefix admits no address of the host"):
-            island(f"in {proto} 8080 from 192.168.1.0/24")
+            run_task(f"in {proto} 8080 from 192.168.1.0/24")
             ask(peer, proto, "192.168.1.2", "192.168.1.1", f"{proto} 192.168.1.2")
             ask(peer, proto, "192.168.1.77", "192.168.1.1", f"{proto} 192.168.1.77")
             ask(host, proto, "192.168.1.1", "192.168.1.1", NO[proto])
@@ -106,7 +106,7 @@ pkgs.testers.runNixOSTest {
             stop()
 
         with subtest(f"in {proto} from public admits no private address"):
-            island(f"in {proto} 8080 from public")
+            run_task(f"in {proto} 8080 from public")
             ask(peer, proto, "8.8.4.2", "8.8.4.1", f"{proto} 8.8.4.2")
             ask(peer, proto, "2a01:4f8:1:1::2", "2a01:4f8:1:1::1", f"{proto} 2a01:4f8:1:1::2")
             ask(peer, proto, "192.168.1.2", "192.168.1.1", NO[proto])
@@ -115,13 +115,13 @@ pkgs.testers.runNixOSTest {
             stop()
 
         with subtest(f"in {proto} from an IPv6 prefix"):
-            island(f"in {proto} 8080 from [fd77::]/64")
+            run_task(f"in {proto} 8080 from [fd77::]/64")
             ask(peer, proto, "fd77::2", "fd77::1", f"{proto} fd77::2")
             ask(peer, proto, "2a01:4f8:1:1::2", "2a01:4f8:1:1::1", NO[proto])
             stop()
 
         with subtest(f"in {proto} from host admits no other machine"):
-            island(f"in {proto} 8080 from host")
+            run_task(f"in {proto} 8080 from host")
             ask(host, proto, "127.0.0.1", "127.0.0.1", f"{proto} 10.255.255.1")
             ask(host, proto, "192.168.1.1", "192.168.1.1", f"{proto} 10.255.255.1")
             for source, dest in (("192.168.1.2", "192.168.1.1"), ("8.8.4.2", "8.8.4.1"), ("fd77::2", "fd77::1")):
@@ -129,7 +129,7 @@ pkgs.testers.runNixOSTest {
             stop()
 
     with subtest("another machine that writes the host's address as its source reaches no task"):
-        island("in udp 8080 from host")
+        run_task("in udp 8080 from host")
         host.succeed("sysctl -w net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.eth1.rp_filter=0 net.ipv4.conf.all.accept_local=1 net.ipv4.conf.eth1.accept_local=1")
         # A plain socket of the host takes the same datagrams, so they arrive.
         host.succeed("systemd-run --unit=plain python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind((\"0.0.0.0\", 8081)); [open(\"/tmp/plain\", \"a\").write(s.recvfrom(99)[1][0] + \"\\n\") for _ in iter(int, 1)]'")
@@ -144,20 +144,20 @@ pkgs.testers.runNixOSTest {
         stop()
 
     with subtest("300 connections at once, and 256 MiB there and back, from another machine"):
-        island("in tcp 8080 from 192.168.1.0/24")
+        run_task("in tcp 8080 from 192.168.1.0/24")
         ask(peer, "many", "192.168.1.2", "192.168.1.1", "many 300")
         ask(peer, "bulk", "192.168.1.2", "192.168.1.1", "bulk same")
         stop()
 
     with subtest("an `in` allowance opens nothing outward"):
-        island("in tcp 8080 from 192.168.1.0/24; in udp 8080 from 192.168.1.0/24")
+        run_task("in tcp 8080 from 192.168.1.0/24; in udp 8080 from 192.168.1.0/24")
         peer.succeed("systemd-run --unit=web python3 -m http.server 9000")
         host.wait_until_succeeds("python3 -c \"import socket; socket.create_connection((\\\"192.168.1.2\\\", 9000), 2)\"", timeout=20)
-        host.fail(alice(f"podman unshare nsenter --net={DIR}/island python3 -c \"import socket; socket.create_connection((\\\"192.168.1.2\\\", 9000), 5)\""))
+        host.fail(alice(f"podman unshare nsenter --net={DIR}/net python3 -c \"import socket; socket.create_connection((\\\"192.168.1.2\\\", 9000), 5)\""))
         stop()
 
     with subtest("nothing is left"):
-        host.succeed(f"test ! -e {DIR}/island -a ! -e {DIR}/island.lock")
+        host.succeed(f"test ! -e {DIR}/net -a ! -e {DIR}/net.lock")
         host.fail("pgrep -f '^sealab-tether.*: network:'")
   '';
 }

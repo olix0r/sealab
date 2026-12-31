@@ -106,8 +106,17 @@ func theHost(getenv Getenv, step func(string)) (*install.Host, error) {
 	if state == "" {
 		state = filepath.Join(home, ".local", "state")
 	}
+	// The Runner's unit names runsc by the path of the PATH, as it is: a
+	// directory of links keeps its path through an update of runsc.
+	runsc, err := exec.LookPath("runsc")
+	if err == nil {
+		runsc, err = filepath.Abs(runsc)
+	}
+	if err != nil {
+		runsc = ""
+	}
 	return &install.Host{
-		Build: version.Current(), Exe: exe, Called: called, Store: installStore,
+		Build: version.Current(), Exe: exe, Called: called, Store: installStore, Runsc: runsc,
 		ConfigHome: config, StateHome: state, RuntimeDir: runtime,
 		UID: os.Getuid(), User: name,
 		Root: installRoot, Run: installRun,

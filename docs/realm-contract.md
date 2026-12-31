@@ -554,7 +554,7 @@ A rule is one line of sealab-tether's language, such as `out tls to api.example.
 `tether/README.md`, "Allowances", describes the language.
 An operator splits a tether when a part of it is lent alone.
 A task of the realm whose start names no network has the realm's tethers, and reaches what they lead to and nothing else.
-`sealab-tether` calls a rule an allowance, and the network that it makes an island.
+`sealab-tether` calls a rule an allowance.
 
 | The realm's tethers | The start names a network | The task has |
 |---|---|---|
@@ -715,13 +715,14 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
 - A realm directly below the root that names no `memory_max` gets 2 GiB, and one that names no `processes_max` gets 512 processes and threads.
   A realm below another realm, which every realm that a task makes is, and also a realm `PARENT/NAME` that the host makes, gets no limit of its own unless its maker names one: the limit of the realm above binds it.
 - `processes_max` is at least 64, and 0 is as if it were absent.
+  Under `sandbox` it is at least 128 ("A realm under `sandbox`").
 - `New` and `Bind` also take `cpu_max`, a bound on CPU in thousandths of one core: 1000 is one core.
   It binds every task in the realm and below it together.
   No realm gets a default, at any level: a realm that names none has no bound of its own, and a task in a realm with no bound anywhere above it has no bound on CPU.
   `cpu_max` is at least 10, a hundredth of one core, and at most 1000000, 1000 cores; 0 is as if it were absent.
   A value above the host's count of cores is taken.
   The least bound on a path binds.
-  Each task's container gets the least `cpu_max` of its realm and of each realm above it, so a program in the task reads that bound in its own `cpu.max`. A task with no bound on its path reads `max`.
+  Each task's container gets the least `cpu_max` of its realm and of each realm above it, so a program in the task reads that bound in its own `cpu.max`, but for a task under `sandbox`, which has no cgroup of its own: the bound of the realm binds it, and it does not read the bound there. A task with no bound on its path reads `max`.
 - `New` and `Bind` also take `live_max`, a bound on the live realms and tasks in the realm and below it.
   It counts what the cap of the host counts ("The caps"): each realm below, each daemon, each task that is starting or running, each start in flight, and what a removal or a stop holds until it lands.
   The realm itself does not count toward its own bound, and an ended task that stays does not count.
@@ -737,6 +738,59 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   The Runner sets a changed `memory_max`, `processes_max` or `cpu_max` on the realm's slice, which exists: the realm's own tasks, and each task below, are bound by it from then on.
 - `Spawn` takes no limit, and a task has none of its own: the limits of its realm and of each realm above it bind it. A task in a realm of 4 GiB has 4 GiB.
   Every task has a memory limit above it, because every realm directly below the root has one.
+
+## A realm under `sandbox`
+
+- `New` and `Bind` of `/sys/realm` take the member `sandbox`, a boolean. A realm with it is under `sandbox`, and so is each realm below it, whatever its own member says: the member binds as a limit does.
+  No call is refused because a realm below has the member, or lacks it.
+- Each task in a realm under `sandbox` runs under `runsc`, the runtime of gVisor. Each system call of the task goes to gVisor's kernel, a program of the host, and the task does not call the host's kernel directly.
+  A task that is not under `sandbox` is a container on the host's kernel. That is the default, and it has no name.
+- `Run` and `Spawn` of `/sys/task` take `sandbox` too: the one task then runs under `sandbox`, in a realm that is not under it.
+  A task that this task starts is under `sandbox` only when its own start says so, so code that nobody trusts and that holds `/sys/task` needs a realm under `sandbox`.
+  In a realm under `sandbox` each task runs under it, whatever the start says.
+  `NewDaemon` takes no such member: the tasks of a daemon follow its realm.
+- sealab chooses each flag of `runsc`. No operator and no caller sets one, and no call names another runtime.
+- gVisor's own threads count in the limit on processes of the realm, with the processes and threads of the task.
+  A task with too few ends at its start, with no line of sealab.
+  On a host of 16 processors with `runsc` release-20261226.0, a task that runs `true` fails at a limit of 72 and starts at 80.
+  No flag of `runsc` lowers this need.
+  `--cpu-num-from-quota` is on by default, and does not read the quota of the realm's slice, which is above the unit of the task.
+  The need is believed to grow with the processors of the host.
+  A child process of the task costs about two of the limit.
+  A task that reaches its limit under `sandbox` can end whole, with status 2 and no line in its log.
+  In a task that is not under `sandbox`, the fork alone fails, with `EAGAIN`.
+  So the limit that binds a start under `sandbox`, the least nonzero `processes_max` of its realm and of each realm above it, is at least 128.
+  `New`, a `Bind` that changes `sandbox` or `processes_max`, `Run`, `Spawn` and each start of a daemon's task get `invalid_argument` for less under `sandbox`, with a message that names 128.
+  128 is no promise that a task starts: the threads of every task in the realm count together, and a host with many more processors can need more for each task.
+- A `Bind` that changes `sandbox` waits for the tasks, as a change that is no addition does ("A change of a realm"): it is refused while a task runs or starts in the realm or below it.
+  A `Bind` without `exact` leaves the member when the call does not name it, sets it with `true` and takes it away with `false`. With `exact`, a call that does not name it takes it away.
+  A `Bind` with no `realm` takes no `sandbox`.
+- The realm's record holds the member, and a restore keeps it.
+- `Show` and `List` of `/sys/realm`, and the member `realm` of `/sys/service/List`, give `sandbox`, which is `true` for a realm that is under `sandbox` by its own member or by that of a realm above, and absent for each other.
+  It is not what the maker gave: a realm below a realm under `sandbox` has it with no member of its own.
+  `sandbox_given` says the member of a realm directly below the caller's ("What the maker gave").
+- On a host whose Runner has no path of `runsc`, `New` and `Bind` with `sandbox` true get `unavailable`, and so do `Run` and `Spawn` with it, and each `Run` and `Spawn` in a realm under `sandbox`.
+  The message says that the Runner was started without the path of `runsc`, and names `docs/reference/install.md`, "The sandbox".
+  A Runner that does not answer counts as one with no path.
+  A realm under `sandbox` that a record restores on such a host stays under it, and each start in it is refused in this way, also the start of a daemon's task.
+  No start under `sandbox` runs with another runtime.
+- When the Runner has a path and the host cannot run `runsc` there, a start under `sandbox` fails as a task, with status 5 and one line in its log that names the path.
+  A start for which podman does not mount the image `sealab` fails as a task with status 5 too, and its log holds what podman said and then one line of sealab that says so.
+  A start that cannot bind a part of a volume fails as a task with status 5, and one line in its log names `/vol/NAME`.
+
+A realm that needs one of these does not take `sandbox`:
+
+- A file lock does not cross between two tasks on one volume, and not between a task under `sandbox` and one that is not. The wall of gVisor is around each task, and not around the realm.
+  A database that two such tasks share, such as SQLite, is not safe.
+- A task has no device. A `Run` or a `Spawn` under `sandbox` that names a device gets `invalid_argument`, and `/dev/kvm` does not open.
+  `NewDaemon` takes a device in a realm under `sandbox`, and each start of the daemon's task is refused: the daemon waits and tries again, as after any start that fails.
+- A task receives a descriptor over a unix socket, and cannot send one: the send gets `EINVAL`.
+- A task with a tether uses the network stack of the host's kernel, in the task's network namespace, which `sealab-tether` makes.
+  A task with no tether uses gVisor's network stack, also a task with a network word.
+- A task reads the kernel release `4.19.0-gvisor`, and not the release of the host.
+- `memory_bytes` and `cpu_usec` of a task under `sandbox` count the processes of the sandbox with those of the task: gVisor's kernel and its file server run in the task's unit, and no cgroup of the task alone exists.
+  The limits of the realm bind these processes too.
+- A task does not read the realm's bound on CPU in its own `cpu.max`: it has no cgroup of its own. The bound still binds it.
 
 ## A realm's environment
 
@@ -796,13 +850,16 @@ These have no `given`:
 - each entry of a realm more than one level below the caller's realm: what its maker gave can say what no other member of `Show` or `List` says to this caller, because two words of the realm between can lead to one source, and `mode` is the mode in effect.
   A task of the realm between reads them in its own `Show`.
 
-`List` and `/sys/service/List` give no `given`.
+`Show` of a realm directly below the caller's realm also gives `sandbox_given`, which is `true` when the realm has the member `sandbox` of its own, and absent otherwise.
+`sandbox` of the same answer is `true` also for a realm that a realm above puts under `sandbox` ("A realm under `sandbox`").
+
+`List` and `/sys/service/List` give no `given` and no `sandbox_given`.
 `given` grants nothing.
 
 ## A change of a realm
 
 `/sys/realm/Bind` changes a realm in place.
-It takes the members of `New` that say what a realm holds and how its tasks run: `bind`, `images`, `networks`, `devices`, `tethers`, `volumes`, `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max` and `live_max`, and the member `exact`.
+It takes the members of `New` that say what a realm holds and how its tasks run: `bind`, `images`, `networks`, `devices`, `tethers`, `volumes`, `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `live_max` and `sandbox`, and the member `exact`.
 It takes the member `unbind` too, alone or with `realm`, and "A removal from a realm" gives the rules of such a call.
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
 A change does not end a connection that the Linker handed to a server: the client keeps that server ("What the Linker does").
@@ -1063,7 +1120,7 @@ A task is in one of five states.
 | `starting` | The task's container is being made. A task is starting from the moment that `Run` or `Spawn` accepts it. |
 | `running` | The container exists. |
 | `exited` | The task ended with status 0. |
-| `failed` | The task ended with another status, could not start, or lost the program that carried its streams. A part of a volume that is no directory of its volume when the start opens it fails the task with status 3, and a `/dev/kvm` that is not there or that the account cannot open with status 4. |
+| `failed` | The task ended with another status, could not start, or lost the program that carried its streams. A part of a volume that is no directory of its volume when the start opens it fails the task with status 3, a `/dev/kvm` that is not there or that the account cannot open with status 4, and a `runsc` that the host cannot run, an image `sealab` that podman does not mount, or a part of a volume that the start cannot bind, for a task under `sandbox` with status 5. |
 | `stopped` | A stop ended the task while it was starting or running: a `Stop` of the task itself or of a task above it, or the removal of its realm. A task that the host lost, as at a reboot, is `stopped` too. |
 
 The states name nothing of the backend that runs a task.
@@ -1136,6 +1193,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   The host reads them for that call, two files of the cgroup tree for each running task, so a caller that does not show them leaves `usage` out.
   `List` and `Show` of `/sys/task` without `usage`, and `Wait`, give neither.
   The kernel counts both for the task alone, without the tasks below it, and two reads of `cpu_usec` make a rate.
+  For a task under `sandbox`, both count the processes of the sandbox too ("A realm under `sandbox`").
   `List` of `/sys/realm`, and `Show` of it with `realm`, take `usage` too, and give each realm that the caller made the same two members, read from the realm's slice: the realm with every task and realm below it, together, with `cpu_usec` counted from the time the realm was made.
   A realm's `cpu_usec` keeps the processor time of its tasks that ended, and its `memory_bytes` is that of the processes that run now, so it is near 0 for a realm with no running task.
   The program that makes the network of a task with tethers runs in the task's unit, so the task's two members count it.
@@ -1525,7 +1583,7 @@ A realm without it reaches its services as any other does, and its tasks learn n
 
 The answer of `/sys/service/List` explains the realm in one call. It is a JSON object with these members:
 
-- `realm`: on the socket of a task, where the task is: `name`, the name of the realm that it is in, from the host down, such as `daftpunk/helper`, so that a task learns the name of each realm above its own and no id above its own realm; `task`, its own id; `memory_max`, `processes_max`, `cpu_max` and `live_max`, the limits that bind it, the least of every realm above it; `owned`, the names of the volumes that the realm that the task is in owns, sorted, absent when the realm owns none. `processes_max`, `cpu_max` and `live_max` are absent when no realm above the task sets them. The host's socket has no `realm`.
+- `realm`: on the socket of a task, where the task is: `name`, the name of the realm that it is in, from the host down, such as `daftpunk/helper`, so that a task learns the name of each realm above its own and no id above its own realm; `task`, its own id; `memory_max`, `processes_max`, `cpu_max` and `live_max`, the limits that bind it, the least of every realm above it; `owned`, the names of the volumes that the realm that the task is in owns, sorted, absent when the realm owns none; `sandbox`, `true` when the realm is under `sandbox`, absent otherwise ("A realm under `sandbox`"). `processes_max`, `cpu_max` and `live_max` are absent when no realm above the task sets them. The host's socket has no `realm`.
 - `services`: a list with one entry for each server that the realm reaches, under the path that reaches it, sorted by path, byte for byte.
   A server that takes each path below its name is one entry.
   A bind that leads to nothing gives an entry with an `error`.

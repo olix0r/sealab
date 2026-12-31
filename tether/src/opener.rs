@@ -44,7 +44,7 @@ const SOCKET_WAIT: Duration = Duration::from_secs(5);
 /// How long a host of the outside has to accept a connection.
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 
-/// How long the gate has to pass the island's socket of a peer's UDP flow.
+/// How long the gate has to pass its socket of a peer's UDP flow.
 const IN_FLOW_WAIT: Duration = Duration::from_secs(5);
 /// How often the opener drops the datagrams of strangers that wait on the
 /// ports of its flows, and ends what waited too long for the gate.
@@ -120,7 +120,7 @@ impl Names {
 enum Later {
     Hello(Hello),
     Sock(OwnedFd),
-    /// The gate has no socket of the island for a peer.
+    /// The gate has no socket of the tether's namespace for a peer.
     NoSock,
 }
 
@@ -185,7 +185,7 @@ struct Moving {
     slot: Slot,
 }
 
-/// A peer's flow that waits for the island's socket: the host's socket of
+/// A peer's flow that waits for the gate's socket: the host's socket of
 /// the flow, the request, the fields of its facts, its start and its place.
 struct Waiting {
     host: Socket,
@@ -200,14 +200,14 @@ struct Waiting {
 enum Event {
     /// The gate is gone: the thread of the flows ends.
     Over,
-    /// The task sends the first datagram of a flow. The island's socket of
-    /// the flow came with the gate's record.
+    /// The task sends the first datagram of a flow. The gate's socket of the
+    /// flow came with the gate's record.
     Out {
         id: u32,
         from: SocketAddr,
         to: SocketAddr,
         data: Vec<u8>,
-        island: Option<OwnedFd>,
+        inner: Option<OwnedFd>,
     },
     /// One more datagram of the gate's flow `id`.
     Stray { id: u32, data: Vec<u8> },
@@ -219,9 +219,9 @@ enum Event {
         at: Option<SocketAddr>,
         data: Vec<u8>,
     },
-    /// The gate's answer to request `id`: the island's socket of a peer's
-    /// flow, or none.
-    Island { id: u32, island: Option<OwnedFd> },
+    /// The gate's answer to request `id`: its socket of a peer's flow, or
+    /// none.
+    InAnswer { id: u32, inner: Option<OwnedFd> },
     /// The mover closed a flow, which stands in `Opener::closed`.
     Closed,
 }
@@ -242,7 +242,7 @@ struct HostPort {
 struct Flow {
     /// The task's port and the family: the key of the flow's port of the host.
     key: (u16, bool),
-    /// The task's end and the far end, as the island names them.
+    /// The task's end and the far end, as the tether's namespace names them.
     task: SocketAddr,
     shown: SocketAddr,
     /// The far end, as the host names it.
@@ -253,7 +253,7 @@ struct Flow {
     ended: bool,
     /// The gate's number of the flow, when the task opened it.
     gate: Option<u32>,
-    /// Set while a peer's flow waits for the island's socket.
+    /// Set while a peer's flow waits for the gate's socket.
     waiting: Option<Waiting>,
 }
 
@@ -285,9 +285,9 @@ struct Flows {
     by_gate: BTreeMap<u32, u64>,
     /// By the task's port and the far end as the host names it.
     by_far: BTreeMap<(u16, SocketAddr), u64>,
-    /// By the task's port and the far end as the island names it.
+    /// By the task's port and the far end as the tether's namespace names it.
     by_shown: BTreeMap<(u16, SocketAddr), u64>,
-    /// The requests to the gate that wait for the island's socket.
+    /// The requests to the gate that wait for its socket.
     waiting: BTreeMap<u32, u64>,
 }
 
@@ -905,7 +905,7 @@ impl Opener {
         }
     }
 
-    /// The fact of a packet that the island's table refused. The table
+    /// The fact of a packet that the table refused. The table
     /// refuses what goes to a port, or by a protocol, that no allowance
     /// names, and `by` says that no decision of the opener stands behind
     /// the fact. A protocol with no port gives no member `port`.
@@ -1140,7 +1140,7 @@ impl Opener {
         &self,
         opening: u64,
         by_task: bool,
-        island: OwnedFd,
+        inner: OwnedFd,
         host: Socket,
         fields: Fields,
         slot: Slot,
@@ -1162,7 +1162,7 @@ impl Opener {
                 by_task,
             }
             .encode(),
-            &[island.as_fd(), host.as_fd()],
+            &[inner.as_fd(), host.as_fd()],
         );
         if passed.is_err() {
             if let Some(mut moving) = lock(&self.moving).remove(&opening) {
@@ -1226,7 +1226,7 @@ impl Opener {
         from: SocketAddr,
         to: SocketAddr,
         data: &[u8],
-        island: OwnedFd,
+        inner: OwnedFd,
     ) {
         let end = |refused: bool| {
             let _ = self.gate.send(&Down::FlowEnd { id, refused }.encode());
@@ -1273,18 +1273,18 @@ impl Opener {
             name,
             slot,
         };
-        self.open_flow(flows, id, (from, to), data, island, decided);
+        self.open_flow(flows, id, (from, to), data, inner, decided);
     }
 
     /// Opens a flow of the task that the decision permits, from `from` to
-    /// `to` as the island names them, and sends its first datagram.
+    /// `to` as the tether's namespace names them, and sends its first datagram.
     fn open_flow(
         &self,
         flows: &mut Flows,
         id: u32,
         (from, to): (SocketAddr, SocketAddr),
         data: &[u8],
-        island: OwnedFd,
+        inner: OwnedFd,
         decided: Decided,
     ) {
         let Decided {
@@ -1334,7 +1334,7 @@ impl Opener {
         // opener looks at no byte of it.
         let _ = sys::send_datagram(host.as_fd(), data, None);
         let number = self.next_opening.fetch_add(1, Ordering::Relaxed);
-        if !self.move_flow(number, true, island, host, fields, slot) {
+        if !self.move_flow(number, true, inner, host, fields, slot) {
             release(flows, key);
             return end(false);
         }
@@ -1362,7 +1362,7 @@ impl Opener {
     /// A datagram at a claimed port. From a peer of a flow that lives, it
     /// goes to the task. From an admitted peer, it starts a flow: the host's
     /// side is a connected socket of the claimed port, and the gate makes
-    /// the island's side. From a stranger, it is dropped.
+    /// the socket of the tether's namespace. From a stranger, it is dropped.
     fn flow_in(
         &self,
         flows: &mut Flows,
@@ -1414,7 +1414,7 @@ impl Opener {
     }
 
     /// Opens the flow of an admitted peer, which wrote to the address `at` of
-    /// the host, and asks the gate for the island's side.
+    /// the host, and asks the gate for its socket of the flow.
     fn open_peer(
         &self,
         flows: &mut Flows,
@@ -1497,7 +1497,7 @@ impl Opener {
             },
         );
         // The first datagram travels with the request, and the gate sends
-        // it from the island's socket of the flow.
+        // it from its socket of the flow.
         let request = Down::InUdp {
             id: request,
             peer: shown,
@@ -1507,7 +1507,7 @@ impl Opener {
         let _ = self.gate.send(&request.encode());
     }
 
-    /// Ends a peer's flow that never got its socket of the island.
+    /// Ends a peer's flow that never got its socket of the gate.
     fn give_up(&self, flows: &mut Flows, opening: u64, error: &str) {
         let Some(flow) = self.forget(flows, opening) else {
             return;
@@ -1537,10 +1537,10 @@ impl Opener {
                 from,
                 to,
                 data,
-                island,
-            } => match island.filter(|fd| is_ip(fd, Type::DGRAM)) {
-                Some(island) => self.flow_out(flows, id, from, to, &data, island),
-                // A flow with no socket of the island moves nothing.
+                inner,
+            } => match inner.filter(|fd| is_ip(fd, Type::DGRAM)) {
+                Some(inner) => self.flow_out(flows, id, from, to, &data, inner),
+                // A flow with no socket of the gate moves nothing.
                 None => {
                     let _ = self
                         .gate
@@ -1573,7 +1573,7 @@ impl Opener {
                 at,
                 data,
             } => self.flow_in(flows, port, peer, at, data),
-            Event::Island { id, island } => {
+            Event::InAnswer { id, inner } => {
                 let Some(opening) = flows.waiting.remove(&id) else {
                     return;
                 };
@@ -1584,11 +1584,11 @@ impl Opener {
                 let Some(waiting) = waiting else {
                     return;
                 };
-                let moved = match island.filter(|fd| is_ip(fd, Type::DGRAM)) {
-                    Some(island) => self.move_flow(
+                let moved = match inner.filter(|fd| is_ip(fd, Type::DGRAM)) {
+                    Some(inner) => self.move_flow(
                         opening,
                         false,
-                        island,
+                        inner,
                         waiting.host,
                         waiting.fields,
                         waiting.slot,
@@ -1598,7 +1598,7 @@ impl Opener {
                         if let Some(flow) = flows.by_opening.get_mut(&opening) {
                             flow.waiting = Some(waiting);
                         }
-                        return self.give_up(flows, opening, "the island gives no socket");
+                        return self.give_up(flows, opening, "the gate gives no socket");
                     }
                 };
                 if !moved {
@@ -1878,7 +1878,7 @@ impl Opener {
                         from,
                         to,
                         data,
-                        island: passed.into_iter().next(),
+                        inner: passed.into_iter().next(),
                     };
                     if self.events.try_send(event).is_err() {
                         let mut lost = lock(&self.lost);
@@ -1893,16 +1893,16 @@ impl Opener {
                     let _ = self.events.try_send(Event::Stray { id, data });
                 }
                 Up::InSock { id } | Up::InNone { id } => {
-                    let island = passed.into_iter().next();
+                    let inner = passed.into_iter().next();
                     match lock(&self.inbound).get(&id) {
                         Some(sender) => {
-                            let _ = sender.try_send(match island {
+                            let _ = sender.try_send(match inner {
                                 Some(fd) => Later::Sock(fd),
                                 None => Later::NoSock,
                             });
                         }
                         None => {
-                            let _ = self.events.try_send(Event::Island { id, island });
+                            let _ = self.events.try_send(Event::InAnswer { id, inner });
                         }
                     }
                 }
@@ -2331,7 +2331,7 @@ pub mod tests {
             Down::decode(&self.chan().recv().unwrap().unwrap().0).unwrap()
         }
 
-        /// Sends a record with one socket of the island.
+        /// Sends a record with one socket, as the gate does.
         fn send_with(&self, up: Up, socket: &Socket) {
             self.chan()
                 .send_with(&up.encode(), &[socket.as_fd()])
@@ -2659,13 +2659,13 @@ pub mod tests {
         thread::spawn(move || me.closes());
         let mut flows = Flows::default();
         let first = |id, data: &[u8]| {
-            let (_task, island) = crate::flow::tests::pair();
+            let (_task, inner) = crate::flow::tests::pair();
             Event::Out {
                 id,
                 from: task_at(5000),
                 to: host_at(port),
                 data: data.to_vec(),
-                island: Some(island.into()),
+                inner: Some(inner.into()),
             }
         };
         opener.event(&mut flows, first(1, b"one"));
@@ -2721,7 +2721,7 @@ pub mod tests {
             (&refused["ev"], &refused["why"], &refused["dir"]),
             (&"refuse".into(), &"peer-address".into(), &"in".into())
         );
-        // No request for an island's socket reaches the gate.
+        // No request for a socket reaches the gate.
         socket2::SockRef::from(&gate)
             .set_read_timeout(Some(Duration::from_millis(300)))
             .unwrap();
@@ -2742,9 +2742,9 @@ pub mod tests {
             name: None,
             slot: opener.room(Side::Out).unwrap(),
         };
-        let (_task, island) = crate::flow::tests::pair();
+        let (_task, inner) = crate::flow::tests::pair();
         let pair = (task_at(5000), to);
-        opener.open_flow(&mut flows, 1, pair, b"first", island.into(), decided);
+        opener.open_flow(&mut flows, 1, pair, b"first", inner.into(), decided);
         at_host
             .set_read_timeout(Some(Duration::from_millis(300)))
             .unwrap();
@@ -3586,7 +3586,7 @@ pub mod tests {
         (socket, port)
     }
 
-    /// The task's address in the island, and the address that stands for the host.
+    /// The task's address, and the address that stands for the host.
     fn task_at(port: u16) -> SocketAddr {
         SocketAddr::from((OWN_V4, port))
     }
@@ -3596,16 +3596,16 @@ pub mod tests {
     }
 
     /// Starts a flow of the task as the gate does: the request, the first
-    /// datagram, and the island's socket. It gives the task's end.
+    /// datagram, and the gate's socket. It gives the task's end.
     fn start_flow(bench: &Bench, id: u32, from: u16, to: SocketAddr, data: &[u8]) -> UdpSocket {
-        let (task, island) = crate::flow::tests::pair();
+        let (task, inner) = crate::flow::tests::pair();
         let record = Up::Flow {
             id,
             from: task_at(from),
             to,
             data: data.to_vec(),
         };
-        bench.send_with(record, &island);
+        bench.send_with(record, &inner);
         task
     }
 
@@ -3798,7 +3798,7 @@ pub mod tests {
             );
             assert_eq!(refusal["port"], to.port());
         }
-        // A record with no socket of the island, and a datagram of no flow:
+        // A record with no socket of the gate, and a datagram of no flow:
         // the gate learns that the flow is over.
         bench.send(Up::Flow {
             id: 6,
@@ -3920,8 +3920,8 @@ pub mod tests {
             (shown, at),
             (host_at(peer.local_addr().unwrap().port()), port)
         );
-        let (mut task, island) = pair();
-        bench.send_with(Up::InSock { id }, &Socket::from(island));
+        let (mut task, inner) = pair();
+        bench.send_with(Up::InSock { id }, &Socket::from(inner));
         peer.write_all(b"hello").unwrap();
         let mut buf = [0u8; 5];
         task.read_exact(&mut buf).unwrap();
@@ -4006,10 +4006,10 @@ pub mod tests {
             (host_at(peer_port), port, &b"knock"[..])
         );
         // A datagram of the peer that comes before the flow has its socket
-        // of the island waits in the host's socket of the flow.
+        // of the gate waits in the host's socket of the flow.
         peer.send_to(b"again", ("127.0.0.1", port)).unwrap();
-        let (task, island) = crate::flow::tests::pair();
-        bench.send_with(Up::InSock { id }, &island);
+        let (task, inner) = crate::flow::tests::pair();
+        bench.send_with(Up::InSock { id }, &inner);
         assert_eq!(task.recv(&mut buf).unwrap(), 5);
         // The task's answer comes back from the claimed port.
         task.send(b"who").unwrap();
@@ -4060,7 +4060,7 @@ pub mod tests {
     }
 
     #[test]
-    fn a_peer_whose_flow_gets_no_socket_of_the_island_is_forgotten() {
+    fn a_peer_whose_flow_gets_no_socket_of_the_gate_is_forgotten() {
         let (set, sockets, port, _) = claimed(|port, _| format!("in udp {port} from host"));
         let bench = bench_flows(&set, "udp-in-none", Limits::default(), sockets, None);
         let (peer, _) = far_side();
@@ -4070,7 +4070,7 @@ pub mod tests {
         };
         bench.send(Up::InNone { id });
         let close = &bench.facts_of("close", 1)[0];
-        assert_eq!(close["error"], "the island gives no socket");
+        assert_eq!(close["error"], "the gate gives no socket");
         // The peer's next datagram starts anew.
         peer.send_to(b"knock", ("127.0.0.1", port)).unwrap();
         assert!(matches!(bench.recv_big(), Down::InUdp { id: next, .. } if next != id));
@@ -4135,14 +4135,14 @@ pub mod tests {
         reader
             .set_read_timeout(Some(Duration::from_secs(20)))
             .unwrap();
-        let (_task, island) = crate::flow::tests::pair();
+        let (_task, inner) = crate::flow::tests::pair();
         opener.flow_out(
             &mut flows,
             5,
             task_at(port),
             host_at(40000),
             b"answer",
-            island.into(),
+            inner.into(),
         );
         let mut buf = [0u8; 8];
         let (len, source) = reader.recv_from(&mut buf).unwrap();
@@ -4159,14 +4159,14 @@ pub mod tests {
     }
 
     /// Sends a datagram of `peer` to the claimed port, and answers the
-    /// opener's request with a socket of the island. It gives the task's end.
+    /// opener's request with a socket, as the gate does. It gives the task's end.
     fn peer_flow(bench: &Bench, peer: &UdpSocket, port: u16) -> UdpSocket {
         peer.send_to(b"knock", ("127.0.0.1", port)).unwrap();
         loop {
             match bench.recv_big() {
                 Down::InUdp { id, .. } => {
-                    let (task, island) = crate::flow::tests::pair();
-                    bench.send_with(Up::InSock { id }, &island);
+                    let (task, inner) = crate::flow::tests::pair();
+                    bench.send_with(Up::InSock { id }, &inner);
                     return task;
                 }
                 // The end of a flow that this one replaces.
@@ -4273,8 +4273,8 @@ pub mod tests {
             let mut buf = Vec::new();
             while let Ok(Some((len, _))) = bench.chan().recv_big(&mut buf) {
                 if let Down::InUdp { id, .. } = Down::decode(&buf[..len]).unwrap() {
-                    let (_task, island) = crate::flow::tests::pair();
-                    bench.send_with(Up::InSock { id }, &island);
+                    let (_task, inner) = crate::flow::tests::pair();
+                    bench.send_with(Up::InSock { id }, &inner);
                     break;
                 }
             }
@@ -4426,7 +4426,7 @@ pub mod tests {
         };
         bench.send_with(Up::InSock { id }, &stream);
         let close = &bench.facts_of("close", 1)[0];
-        assert_eq!(close["error"], "the island gives no socket");
+        assert_eq!(close["error"], "the gate gives no socket");
         far.set_read_timeout(Some(Duration::from_millis(200)))
             .unwrap();
         assert!(far.recv_from(&mut [0u8; 8]).is_err());
@@ -4528,8 +4528,8 @@ pub mod tests {
         let mut flows = Flows::default();
         let far = "192.0.2.7:4433".parse().unwrap();
         for (id, to) in [(1, far), (2, host_at(host_port))] {
-            let (_task, island) = crate::flow::tests::pair();
-            opener.flow_out(&mut flows, id, task_at(5000), to, b"x", island.into());
+            let (_task, inner) = crate::flow::tests::pair();
+            opener.flow_out(&mut flows, id, task_at(5000), to, b"x", inner.into());
         }
         if flows.by_opening.len() < 2 {
             let _ = std::fs::remove_file(facts);

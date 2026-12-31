@@ -162,6 +162,7 @@ func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, soc
 	output := fs.String("output", "", "the directory of the files that hold what each task printed on standard output, and of the seccomp profile of the tasks, at the same path here and on the host; on a disk, not on a tmpfs")
 	limit := fs.Int64("output-limit", runner.DefaultOutputLimit, "the number of bytes of a task's standard output that the Runner keeps, the first ones, at most 1 GiB, and the bound of an answer with the end of its log")
 	sealabTether := fs.String("sealab-tether", "", "the absolute path of sealab-tether on the host, which carries the streams of each task in the place of podman's monitor, and makes a task's network from its tethers; the Runner does not start without it")
+	sealabRunsc := fs.String("sealab-runsc", "", "the absolute path of gVisor's runsc on the host, under which each task under sandbox runs; without it, the Runner refuses each such task")
 	sealabImage := fs.String("sealab-image", "", "the full name of the image sealab in the host's storage, such as localhost/sealab:dev, which each task then gets at /run/sealab-bin, so that its image needs no part of sealab; without it, each image holds sealab itself")
 	caFile := fs.String("ca-file", host.CAFile, "the absolute path of the host's bundle of certificate authorities, which a task with a network or with tethers gets, read-only, at "+runner.CAPath+"; with --ca-file=, no task gets one")
 	systemdCat := fs.String("systemd-cat", "/usr/bin/systemd-cat", "the path of systemd-cat on the host, under which a task's stop commands print to the journal and not into the task's output")
@@ -190,6 +191,9 @@ func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, soc
 	if *sealabTether != "" && !filepath.IsAbs(*sealabTether) {
 		return fail(fmt.Errorf("--sealab-tether %q is not an absolute path", *sealabTether))
 	}
+	if *sealabRunsc != "" && !runner.ValidRunsc(*sealabRunsc) {
+		return fail(fmt.Errorf("--sealab-runsc %q is not a clean absolute path of letters, digits and . _ + -", *sealabRunsc))
+	}
 	if !filepath.IsAbs(*systemdCat) {
 		return fail(fmt.Errorf("--systemd-cat %q is not an absolute path", *systemdCat))
 	}
@@ -214,6 +218,7 @@ func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, soc
 	return &runner.Runner{
 		Podman:       *podman,
 		SealabTether: *sealabTether,
+		Runsc:        *sealabRunsc,
 		SealabImage:  *sealabImage,
 		CAFile:       *caFile,
 		Realms:       *realms,

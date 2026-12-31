@@ -611,7 +611,7 @@ Each line gives the kind, place, and name, followed by `missing` (present only i
 `-` stands for a value that one side omits.
 A line for a variable names its key and omits its value.
 The kinds `volume`, `inward`, `realm`, and `daemon` represent whole objects.
-The remaining kinds represent members of a realm or daemon: `bind`, `image`, `network`, `device`, `tether`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `live_max`, `args`, `devices`, `serve`, `local`, and `cron`.
+The remaining kinds represent members of a realm or daemon: `bind`, `image`, `network`, `device`, `tether`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `live_max`, `sandbox`, `args`, `devices`, `serve`, `local`, and `cron`.
 A realm or daemon present on only one side appears as a single line.
 Lines appear in a fixed order: volumes, inward names, and realms, with each realm listing its members and then its daemons, each group sorted by name.
 A mount without an explicit mode defaults to `rw`, a schedule is compared with a single space between its fields, and the order of `devices` and `serve` does not matter.
@@ -653,7 +653,7 @@ Therefore, plain apply never creates a source that depends on that daemon.
 `--replace` creates the daemon.
 If the daemon's task has started by step 5 of the first run, step 5 is refused, and a second run takes the daemon down, changes the source, and creates the daemon again.
 
-A stated realm is exact: any bind, word, volume, variable, working directory, or limit omitted by the text is removed.
+A stated realm is exact: any bind, word, volume, variable, working directory, limit, or `sandbox` omitted by the text is removed.
 In that case, `Bind` passes `exact` and sends back each inward name of that realm with its path.
 An inward name with an empty target cannot be sent back, and is removed if no daemon or task in the realm serves it and no realm directly below has it.
 A `Bind` that removes nothing does not pass `exact`.
@@ -751,7 +751,7 @@ Because their files reside in memory, every byte written there counts against th
 `--memory` takes an integer number of bytes with an optional `K`, `M`, `G`, or `T` suffix (in powers of 1024), up to 1 PiB.
 `--cpus N` limits the combined CPU time of all tasks in the realm and below it to N cores (such as `4` or `0.5`), from a minimum of 0.01 to a maximum of 1000.
 No realm has a default CPU limit: a realm that omits `--cpus` has none of its own, and a task in a realm with no CPU limit above it has no CPU limit.
-The lowest CPU limit along the path applies, and each task's container receives that limit so programs inside the task can read it from their own `cpu.max`.
+The lowest CPU limit along the path applies, and each task's container receives that limit so programs inside the task can read it from their own `cpu.max`, except in a task under `sandbox`, which the limit binds but which cannot read it there.
 This limit is a quota, so it applies even while the host is idle, and it requires the host to grant the user the `cpu` controller.
 Go 1.25 and later, the JVM since JDK 10, and Rust's standard library read their control group (cgroup) quota automatically.
 `nproc`, `make -j$(nproc)`, and Python's core count do not, so a maker should inform them with an environment variable such as `OMP_NUM_THREADS`.
@@ -772,3 +772,46 @@ A realm at any depth can have any path.
 Any call that would place a realm or task deeper is refused with `invalid_argument`, as is a daemon whose tasks would exceed that depth.
 A realm that a task creates is always one level below the task's own realm, regardless of how deep the task is below that realm: chaining tasks without `--realm` increases task depth, not the depth of realms those tasks create.
 `bin/sealab service describe --json /sys/realm/New` prints the input and output schemas, examples, and common errors; for the depth rule, see "The system's services" in `docs/realm-contract.md`.
+
+## A realm under sandbox
+
+`realm new` and `realm bind` take `--sandbox`:
+
+```
+bin/sealab realm new scratch --sandbox --image base
+bin/sealab task run --realm scratch base -- uname -r
+```
+
+Each task in a realm with `--sandbox`, and in each realm below it, runs under `runsc`, the runtime of gVisor.
+Each system call of the task goes to gVisor's kernel, a program of the host, and the task does not call the host's kernel directly.
+A realm below cannot leave `sandbox`: its own `--sandbox` changes nothing while a realm above has it.
+`sealab task run --sandbox` runs one task in this way in a realm that is not under `sandbox` (`docs/reference/tasks.md`, "Realms and tasks").
+The way a task runs without `--sandbox` has no name, and it is the default.
+A daemon takes no `--sandbox`: its tasks follow its realm.
+
+`sealab realm show` prints the line `sandbox` for a realm that is under it, by itself or by a realm above, and `--json` gives the member `sandbox`.
+`realm bind --sandbox` puts a realm under `sandbox`, and `realm bind --exact` without `--sandbox` takes the realm's own member away.
+A change of it is refused while a task runs or starts in the realm or below it.
+A text of `realm apply` has the member `sandbox`, and `--print` writes it.
+The member of a text is the realm's own member, also in a realm that is itself under `sandbox`.
+There `--print` writes it for a realm below that has its own, `--check` reports a difference of it, and `apply` changes a realm that differs in it alone.
+`sealab realm show NAME --json` of a realm directly below your own gives `sandbox_given` when the realm has its own member.
+
+The host needs `runsc` (`docs/reference/install.md`, "The sandbox").
+Without it, `--sandbox` is refused with `unavailable`.
+
+Under `sandbox`:
+
+- The limit on processes that binds a start is at least 128, because gVisor's threads count in it.
+  `--sandbox` with a lower limit is refused with `invalid_argument`.
+  A task that needs many threads, or a host with many processors, needs a higher limit (`--processes`).
+- A file lock does not cross between two tasks on one volume, and not between a task under `sandbox` and one that is not.
+  A database that two such tasks share, such as SQLite, is not safe.
+- A task has no device: a start that names one is refused, and `/dev/kvm` does not open.
+- A task receives a descriptor over a unix socket, and cannot send one.
+- A task with a tether uses the network stack of the host's kernel, in the task's network namespace, which `sealab-tether` makes.
+  A task with no tether uses gVisor's own network stack.
+- A task reads the kernel release `4.19.0-gvisor`.
+- Work that is dense in system calls is slower, and a task's memory and processor time count the processes of the sandbox too.
+
+`docs/realm-contract.md`, "A realm under `sandbox`", states the rule.

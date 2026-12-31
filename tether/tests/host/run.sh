@@ -6,6 +6,9 @@
 #
 #   TETHER=PROGRAM tests/host/run.sh [--allow A]... [--facts FILE] -- podman run ARG...
 #
+# With TETHER_RUN_HOLDS_NET set, the container holds NET_ADMIN and NET_RAW,
+# against the contract: namespaces.sh shows what such a task reaches.
+#
 # PROGRAM is the path of the built binary. The words before "--" go to
 # `sealab-tether up` as they are, and ARG... follows the options that the contract of
 # RFC 0002, "What the container must be", asks for.
@@ -117,7 +120,7 @@ trap 'end 130' INT
 trap 'end 129' HUP
 trap 'end 131' QUIT
 
-# --- The island. The shell under `podman unshare` writes its number, and
+# --- The namespaces. The shell under `podman unshare` writes its number, and
 # becomes `sealab-tether up`. Standard input is /dev/null, so no process of sealab-tether
 # holds the caller's.
 (
@@ -132,7 +135,7 @@ trap 'end 131' QUIT
     # The words in single quotes are for the shell below.
     # shellcheck disable=SC2016
     exec podman unshare sh -c 'echo "$$" >"$1"; shift; exec "$@"' sh "$DIR/pid" \
-        "$TETHER" up --at "$DIR/island" "$@"
+        "$TETHER" up --at "$DIR/net" "$@"
 ) >"$DIR/out" </dev/null &
 UP=$!
 left=300
@@ -157,10 +160,14 @@ shift $((WORDS + 3))
 LIMIT=$(ulimit -Hn)
 [ "$LIMIT" != unlimited ] && [ "$LIMIT" -lt 262144 ] || LIMIT=262144
 LIMIT=$((LIMIT / 4))
+CAPS="--cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN"
+[ -z "${TETHER_RUN_HOLDS_NET:-}" ] || CAPS="--cap-drop=SYS_ADMIN --cap-add=NET_ADMIN,NET_RAW"
 # Without a word for it, a shell gives a program in the background no input.
 exec 3<&0
+# CAPS holds two options, split at the space.
+# shellcheck disable=SC2086
 podman run \
-    --network="ns:$DIR/island" \
+    --network="ns:$DIR/net" \
     --dns=10.255.255.1 \
     --dns-search=. \
     --hosts-file=none \
@@ -169,7 +176,7 @@ podman run \
     --pid=private \
     --ipc=private \
     --security-opt=no-new-privileges \
-    --cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN \
+    $CAPS \
     --security-opt="seccomp=$ROOT/examples/podman/seccomp.json" \
     --ulimit="nofile=$LIMIT:$LIMIT" \
     --rm \

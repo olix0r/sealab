@@ -1,7 +1,7 @@
 //! The seccomp profile of a container behind `sealab-tether up`, as podman reads it:
 //! `examples/podman/seccomp.json`.
 //!
-//! The island holds IP traffic alone. A socket of another family passes
+//! The task's namespace holds IP traffic alone. A socket of another family passes
 //! beside it: two containers with no network exchange bytes over `AF_VSOCK`
 //! under podman's default profile. So the profile holds three things. A
 //! socket has the family `AF_UNIX`, `AF_INET`, `AF_INET6` or `AF_NETLINK`. No
@@ -25,7 +25,7 @@
 //! - An `AF_INET` or `AF_INET6` socket has protocol 0, 1, 6, 17 or 58: the
 //!   default of its type, ICMP, TCP, UDP or ICMPv6. Each other protocol gets
 //!   `EPROTONOSUPPORT`: the kernel's code for SCTP, SMC or MPTCP is of no use
-//!   in an island that carries TCP and UDP alone. The rules that refuse cover
+//!   behind a table that passes TCP and UDP alone. The rules that refuse cover
 //!   the other numbers with one masked comparison for each range, since
 //!   libseccomp takes one comparison of an argument in a rule. They compare
 //!   all 64 bits, so a number that the kernel would cut to a permitted one
