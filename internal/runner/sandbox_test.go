@@ -46,22 +46,24 @@ func startUnder(t *testing.T, r *Runner, f *fakeManager, members string) (servic
 
 // A start under sandbox runs podman in the script of the sandbox, which gets
 // the options of the runtime in one word: the path of runsc, ignore-cgroups
-// and host-uds. A task that serves or listens has host-uds=all. No start has a
-// flag network=: a task with tethers, with a network word or with neither uses
-// the network stack of gVisor.
+// and host-uds. A task that serves or listens has host-uds=all. A task with
+// neither tethers nor a network word has network=none too, and no other task
+// has a flag network=.
 func TestAStartUnderSandboxGivesPodmanRunscAndItsFlags(t *testing.T) {
 	const plain = "--runtime=" + testRunsc + " --runtime-flag=ignore-cgroups --runtime-flag=host-uds=open"
 	const all = "--runtime=" + testRunsc + " --runtime-flag=ignore-cgroups --runtime-flag=host-uds=all"
+	const none = " --runtime-flag=network=none"
 	for name, c := range map[string]struct {
 		members string
 		script  string
 		runtime string
 	}{
-		"plain":     {``, sandboxScript, plain},
-		"serve":     {`,"serve":true`, sandboxScript, all},
-		"listen":    {`,"listen":true`, sandboxListenScript, all},
-		"tethers":   {`,"tethers":["out tls to api.example.com:443"]`, sandboxScript, plain},
-		"a network": {`,"network":"pasta"`, sandboxScript, plain},
+		"plain":                {``, sandboxScript, plain + none},
+		"serve":                {`,"serve":true`, sandboxScript, all + none},
+		"listen":               {`,"listen":true`, sandboxListenScript, all + none},
+		"tethers":              {`,"tethers":["out tls to api.example.com:443"]`, sandboxScript, plain},
+		"a network":            {`,"network":"pasta"`, sandboxScript, plain},
+		"listen and a network": {`,"listen":true,"network":"pasta"`, sandboxListenScript, all},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, f := sandboxRunner(t)
@@ -75,8 +77,8 @@ func TestAStartUnderSandboxGivesPodmanRunscAndItsFlags(t *testing.T) {
 				t.Fatalf("command\n got %q\nwant from podman on %q", argv, head)
 			}
 			for _, a := range argv {
-				if strings.Contains(a, "--runtime-flag=network=") {
-					t.Errorf("the start gives runsc a flag of the network, in %q", a)
+				if a != c.runtime && strings.Contains(a, "--runtime-flag=network=") {
+					t.Errorf("the start gives runsc a second flag of the network, in %q", a)
 				}
 				if a != c.runtime && (strings.Contains(a, "runtime") || strings.Contains(a, "runsc")) && a != c.script {
 					t.Errorf("the command names the runtime a second time, in %q", a)
@@ -306,7 +308,7 @@ func TestAStartUnderSandboxGivesTheScriptThePartsOfItsVolumes(t *testing.T) {
 	}
 	head := []string{
 		"/usr/bin/podman", "unshare", "/bin/sh", "-c", sandboxScript, "sh",
-		"--runtime=" + testRunsc + " --runtime-flag=ignore-cgroups --runtime-flag=host-uds=open", "", r.sandboxDir("cd34"), "/opt/sealab-tether", "/usr/bin/podman", "1",
+		"--runtime=" + testRunsc + " --runtime-flag=ignore-cgroups --runtime-flag=host-uds=open --runtime-flag=network=none", "", r.sandboxDir("cd34"), "/opt/sealab-tether", "/usr/bin/podman", "1",
 		src + "/a", "dst=/vol/ro,nosuid,nodev,ro",
 		"--rm",
 	}

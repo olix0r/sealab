@@ -64,6 +64,47 @@ func TestATaskUnderSandboxHasTheImageSealabReadOnly(t *testing.T) {
 	}
 }
 
+// loopbackProbe listens on 127.0.0.1 and on ::1, connects to each, and prints
+// a line for each. Its last line says whether the task has an interface beside
+// lo, and names each interface when it has none.
+const loopbackProbe = `use Socket qw(AF_INET AF_INET6 SOCK_STREAM inet_pton pack_sockaddr_in pack_sockaddr_in6 sockaddr_family);
+for (["127.0.0.1", pack_sockaddr_in(0, inet_pton(AF_INET, "127.0.0.1"))], ["::1", pack_sockaddr_in6(0, inet_pton(AF_INET6, "::1"))]) {
+	my ($name, $at) = @$_;
+	my ($server, $client);
+	socket($server, sockaddr_family($at), SOCK_STREAM, 0) && bind($server, $at) && listen($server, 1)
+		&& socket($client, sockaddr_family($at), SOCK_STREAM, 0) && connect($client, getsockname($server))
+		? print("$name connected\n") : print("$name: $!\n");
+}
+open(my $dev, "<", "/proc/net/dev") or die "/proc/net/dev: $!\n";
+my @names = sort map { /^\s*([^:\s]+):/ ? $1 : () } <$dev>;
+print((grep { $_ ne "lo" } @names) ? "more than lo\n" : "interfaces: @names\n");`
+
+// With real podman and runsc: a task under sandbox listens on 127.0.0.1 and
+// ::1 and connects to them. With neither a tether nor a network word it has lo
+// alone. With one of them it keeps the interface of its network too, which the
+// flag network=none of runsc takes away. The row of the tether needs
+// SEALAB_TEST_TETHER, as each test here does.
+func TestATaskUnderSandboxHasALoopback(t *testing.T) {
+	const connected = "127.0.0.1 connected\n::1 connected\n"
+	for name, c := range map[string]struct {
+		network string
+		tethers []string
+		want    string
+	}{
+		"neither":        {want: connected + "interfaces: lo\n"},
+		"a network word": {network: "pasta", want: connected + "more than lo\n"},
+		"a tether":       {tethers: []string{quietTether}, want: connected + "more than lo\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := testSandbox(t)
+			ev, out := e.runForOutput(t, StartInput{Image: testImage, Sandbox: true, Network: c.network, Tethers: c.tethers, Args: []string{"perl", "-e", loopbackProbe}})
+			if ev.ExitCode == nil || *ev.ExitCode != 0 || out != c.want {
+				t.Errorf("the task ended %+v and printed %q, want %q", ev, out, c.want)
+			}
+		})
+	}
+}
+
 // With real podman and runsc: a task under sandbox connects to the socket of
 // its realm directory, which a process of the host holds.
 func TestATaskUnderSandboxConnectsToItsSocket(t *testing.T) {

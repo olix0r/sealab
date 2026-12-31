@@ -810,6 +810,7 @@ Under `sandbox`:
 - A task has no device: a start that names one is refused, and `/dev/kvm` does not open.
 - A task receives a descriptor over a unix socket, and cannot send one.
 - A task uses gVisor's own network stack, with a tether, with a network word, and with neither.
+  With neither, it has a loopback interface, `lo`, and no other interface.
   Under `sandbox`, a UDP datagram that a tether refuses gets no answer and no error, and the tether writes its fact.
   The tether bounds the rate of these facts (`tether/docs/reference.md`, "The facts").
   Without `sandbox`, the send of such a datagram succeeds too, and a socket with a fixed peer reads the tether's ICMP error at a later call, when the tether sends one (`tether/docs/reference.md`, "UDP").
