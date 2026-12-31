@@ -5,7 +5,8 @@
 # A machine of a test has no network but its own. So `far` holds the public
 # addresses that the scripts dial, answers the names that they look up,
 # serves TLS at port 443 for those names under an authority of this test,
-# and answers a datagram at port 123 with 48 bytes. `host` routes each
+# and answers a datagram at port 123 with 48 bytes from the address that the
+# datagram went to. `host` routes each
 # address through `far`, and the image of the tasks trusts that authority.
 #
 # `host` has `net.ipv4.conf.all.src_valid_mark` 1, so each script also holds
@@ -31,7 +32,9 @@ let
   ];
   certs = pkgs.runCommand "sealab-tether-far-certs" { nativeBuildInputs = [ pkgs.openssl ]; } ''
     mkdir $out
+    # The default context of Python refuses an authority with no key usage.
     openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=authority of the test" \
+      -addext "keyUsage=critical,keyCertSign,cRLSign" \
       -keyout ca.key -out $out/ca.pem
     openssl req -newkey rsa:2048 -nodes -subj "/CN=example.com" -keyout $out/key.pem -out leaf.csr
     echo "subjectAltName=${lib.concatMapStringsSep "," (name: "DNS:${name}") names}" > ext
@@ -86,14 +89,20 @@ let
     class Server(http.server.ThreadingHTTPServer):
         address_family = socket.AF_INET6
 
-    def time():
-        s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
-        s.bind(("::", 123))
+    # A socket for each address. The answer of a socket at "::" has the source
+    # that the route picks, and the sender asked another address.
+    def time(address):
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        s = socket.socket(family, socket.SOCK_DGRAM)
+        # IP_FREEBIND: the machine can hold the address only later.
+        s.setsockopt(socket.SOL_IP, 15, 1)
+        s.bind((address, 123))
         while True:
             _, peer = s.recvfrom(512)
             s.sendto(b"\x24" + bytes(47), peer)
 
-    threading.Thread(target=time, daemon=True).start()
+    for address in ${builtins.toJSON (public4 ++ public6)}:
+        threading.Thread(target=time, args=(address,), daemon=True).start()
     server = Server(("::", 443), Page)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain("${certs}/cert.pem", "${certs}/key.pem")

@@ -252,10 +252,10 @@ fn refuse_lines(
 ///
 /// Both chains of the hook `prerouting` act on what arrives on each
 /// interface but `lo`. The pair is the one such interface that this program
-/// makes. The chains must not name it: a container that holds `NET_ADMIN`
-/// can put an interface of its own into this namespace, by the number that
-/// the kernel gives the pair's far namespace, and a packet from there meets
-/// the same rules. `refuse` runs first. It is no wall: it lets a
+/// makes. The chains must not name it. It is believed, and not tried, that a
+/// container with `NET_ADMIN` can put an interface of its own into this
+/// namespace, by the number that the kernel gives the pair's far namespace,
+/// and a packet from there meets the same rules. `refuse` runs first. It is no wall: it lets a
 /// program learn at once that a port is outside every allowance, and it
 /// logs the packet for the gate, which tells the opener. `pre` hands each
 /// packet that is left to the gate. `last` drops what would pass through
