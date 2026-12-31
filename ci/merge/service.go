@@ -86,7 +86,7 @@ func (q *queue) services() []service.Service {
 				Name: "Merge",
 				Description: "Brings the commit, which is on a branch of the remote, to " + q.cfg.Main + ". It joins the line, and holds the call until there is an answer, with no bound of time. " +
 					"The end of the call ends no try: ask again with the same commit, which joins the try or gets the kept answer while " + q.cfg.Main + " is where that answer left it. " +
-					"result is merged, failed (the gate failed: failures), conflict (git cannot join: files), needs_host (files below tether/, bridge/, nix/ or internal/runner/, or named flake.*, changed: ask again with host_checked), or dropped. " +
+					"result is merged, failed (the gate failed: failures), conflict (git cannot join: files, when git names any), needs_host (files below tether/, bridge/, nix/ or internal/runner/, or named flake.*, changed: ask again with host_checked), or dropped. " +
 					"A commit that holds the tip of " + q.cfg.Main + " lands as it is. Else a merge commit with message lands. When git finds a conflict in CHANGES.md alone, the entries that the branch adds go above those of " + q.cfg.Main + ". " +
 					"invalid_argument: an input has no valid form, the id names more than one commit, or a merge commit is needed and message is empty. " +
 					"not_found: no branch of the remote has the commit. " +

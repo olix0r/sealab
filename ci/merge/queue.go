@@ -60,6 +60,9 @@ type entry struct {
 	// was joined with.
 	Base   string `json:"base,omitempty"`
 	Joined string `json:"joined,omitempty"`
+	// Asked says that a call of Check for Joined went out, so that the gate
+	// may have a run of it.
+	Asked bool `json:"asked,omitempty"`
 	// Passed says that the gate passed Joined, and Flaky with which tests.
 	Passed bool     `json:"passed,omitempty"`
 	Flaky  []string `json:"flaky,omitempty"`
@@ -483,20 +486,21 @@ func (q *queue) join(ctx context.Context, e *entry, main string) (*Answer, error
 	if forward, err := q.git.holds(ctx, e.Commit, main); err != nil {
 		return nil, fault{err}
 	} else if !forward {
-		tree, files, err := q.git.join(ctx, main, e.Commit)
+		tree, clean, files, named, err := q.git.join(ctx, main, e.Commit)
 		if err != nil {
 			return nil, fault{err}
 		}
-		if slices.Equal(files, []string{changesFile}) && len(bases) == 1 {
+		elsewhere := slices.ContainsFunc(named, func(f string) bool { return f != changesFile })
+		if slices.Equal(files, []string{changesFile}) && !elsewhere && len(bases) == 1 {
 			both, ok, err := q.git.joinChanges(ctx, tree, bases[0], main, e.Commit)
 			if err != nil {
 				return nil, fault{err}
 			}
 			if ok {
-				tree, files = both, nil
+				tree, clean = both, true
 			}
 		}
-		if len(files) > 0 {
+		if !clean {
 			return &Answer{Result: conflict, Main: main, Files: files}, nil
 		}
 		if strings.TrimSpace(e.Message) == "" {
@@ -506,7 +510,7 @@ func (q *queue) join(ctx context.Context, e *entry, main string) (*Answer, error
 			return nil, fault{err}
 		}
 	}
-	return nil, q.set(e, func() { e.Base, e.Joined, e.Passed, e.Flaky = main, joined, false, nil })
+	return nil, q.set(e, func() { e.Base, e.Joined, e.Asked, e.Passed, e.Flaky = main, joined, false, false, nil })
 }
 
 // ask puts the joined commit on the working branch and asks the gate for its
@@ -516,6 +520,7 @@ func (q *queue) ask(ctx context.Context, e *entry) (*Answer, error) {
 	if err := q.git.push(ctx, e.Joined, q.cfg.Try, ""); err != nil {
 		return nil, err
 	}
+	q.set(e, func() { e.Asked = true })
 	res, err := q.check(ctx, e.Joined)
 	var said *service.Error
 	switch {
@@ -643,7 +648,7 @@ func (q *queue) drop(ctx context.Context, in commitInput) (dropOutput, error) {
 	}
 	e := all[0]
 	out := dropOutput{Branch: e.Branch, Commit: e.Commit}
-	if e == q.st.Line[0] && e.Step == stepGate && !e.Passed {
+	if e == q.st.Line[0] && e.Step == stepGate && e.Asked && !e.Passed {
 		out.Note = "the queue cannot end the run of the gate, which goes on for " + e.Joined
 	}
 	if e == q.st.Line[0] && q.cancel != nil {

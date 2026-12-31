@@ -570,9 +570,9 @@ An answer of `Merge` has the branch, its full commit, `result`, `main`, the seco
 
 | `result` | Meaning | `main` |
 |---|---|---|
-| `merged` | The gate passed. `main` is the ID of the commit that landed. When the gate passed with flaky tests, `flaky` names them | moved |
+| `merged` | The gate passed, and `main` is the ID of the commit that landed. When the gate passed with flaky tests, `flaky` names them. For a commit that `main` already held, no gate runs, and `main` is the tip of `main` | moved, or the same when it already held the commit |
 | `failed` | The gate failed. `failures` has what the gate said | the same |
-| `conflict` | git cannot join the branch. `files` names the files | the same |
+| `conflict` | git cannot join the branch. `files` names the files, and is absent when git names none | the same |
 | `needs_host` | The branch changes a file that the gate does not cover: one below `tether/`, `bridge/`, `nix/`, or `internal/runner/`, or one named `flake.*`. `files` names them. Check them on a host, and call again with `host_checked=true` | the same |
 | `dropped` | A call of `Drop` took the branch out | the same |
 

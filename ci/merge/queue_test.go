@@ -805,3 +805,78 @@ func TestAGitThatFailsIsNoLanding(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 }
+
+// git calls the split of a directory a conflict, and names no file for it.
+func TestASplitOfADirectoryIsAConflict(t *testing.T) {
+	for name, c := range map[string]struct {
+		changes bool
+		files   []string
+	}{
+		"alone": {},
+		// The list of files has CHANGES.md alone, whose rule would hide the split.
+		"beside CHANGES.md": {changes: true, files: []string{"CHANGES.md"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.commit("main", map[string]string{"a/1": "1\n", "a/2": "2\n", "a/3": "3\n", "a/4": "4\n"})
+			ours := map[string]string{"a/new": "new\n"}
+			theirs := map[string]string{"a/1": "-", "a/2": "-", "a/3": "-", "a/4": "-", "b/1": "1\n", "b/2": "2\n", "c/3": "3\n", "c/4": "4\n"}
+			if c.changes {
+				ours["CHANGES.md"] = head + "## b\n\n## one\n\nOne.\n"
+				theirs["CHANGES.md"] = head + "## m\n\n## one\n\nOne.\n"
+			}
+			id := h.commit("dev/x", ours)
+			main := h.commit("main", theirs)
+			a := h.merge(mergeInput{Commit: id, Message: "x"})
+			if a.Result != conflict || !slices.Equal(a.Files, c.files) || h.tip("main") != main || len(h.gate.calls()) != 0 {
+				t.Errorf("%+v, main %s, ran %v", a, h.tip("main"), h.gate.calls())
+			}
+		})
+	}
+}
+
+// A try that waits for its working branch has no run of the gate to speak of.
+func TestDropBeforeTheCallOfTheGateHasNoNote(t *testing.T) {
+	h := newHarness(t)
+	id, _ := h.diverged()
+	hook := filepath.Join(h.remote, "hooks", "update")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\n[ \"$1\" != refs/heads/dev/merge ]\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.ask(mergeInput{Commit: id, Message: "x"})
+	await(t, "trouble", func() bool {
+		l := h.list()
+		return l.UnderWay != nil && l.UnderWay.Step == "gate" && l.UnderWay.Trouble != ""
+	})
+	out, err := h.q.drop(t.Context(), commitInput{id})
+	if err != nil || out.Note != "" || len(h.gate.calls()) != 0 {
+		t.Errorf("%+v, %v, ran %v", out, err, h.gate.calls())
+	}
+}
+
+// host_checked of a second caller counts for the try that both share.
+func TestASecondCallerChecksTheHostForABranchThatWaits(t *testing.T) {
+	h := newHarness(t)
+	first := h.commit("dev/a", map[string]string{"a.txt": "a"})
+	id := h.commit("dev/x", map[string]string{"nix/b.nix": "1"})
+	hold := make(chan struct{})
+	h.gate.hold = hold
+	a := h.ask(mergeInput{Commit: first})
+	await(t, "call", func() bool { return len(h.gate.calls()) == 1 })
+	in := mergeInput{Commit: id, Message: "x"}
+	one := h.ask(in)
+	await(t, "line", func() bool { return len(h.list().Waiting) == 1 })
+	in.HostChecked = true
+	two := h.ask(in)
+	await(t, "host_checked", func() bool {
+		h.q.mu.Lock()
+		defer h.q.mu.Unlock()
+		return h.q.st.Line[1].HostChecked
+	})
+	close(hold)
+	for _, c := range []<-chan reply{a, one, two} {
+		if r := <-c; r.err != nil || r.a.Result != merged {
+			t.Errorf("%+v", r)
+		}
+	}
+}

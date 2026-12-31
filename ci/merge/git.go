@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -175,18 +177,38 @@ func nulls(out string) []string {
 	return strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
 }
 
-// join gives the tree of the merge of commit into main, and the files that git
-// cannot join.
-func (m *mirror) join(ctx context.Context, main, commit string) (tree string, conflicts []string, err error) {
-	out, err := m.run(ctx, "", "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", main, commit)
+// join gives the tree of the merge of commit into main, and whether it is
+// clean. When it is not, files are those that git cannot join, and named the
+// paths of its conflicts. A conflict can have no file, as when git cannot tell
+// where a directory moved, so neither list says that a merge is clean.
+func (m *mirror) join(ctx context.Context, main, commit string) (tree string, clean bool, files, named []string, err error) {
+	out, err := m.run(ctx, "", "merge-tree", "--write-tree", "--name-only", "--messages", "-z", main, commit)
 	if err != nil && !exited(err, 1) {
-		return "", nil, err
+		return "", false, nil, nil, err
 	}
+	clean = err == nil
 	parts := nulls(out)
 	if len(parts) == 0 {
-		return "", nil, fmt.Errorf("git merge-tree of %s and %s gave no tree", main, commit)
+		return "", false, nil, nil, fmt.Errorf("git merge-tree of %s and %s gave no tree", main, commit)
 	}
-	return parts[0], parts[1:], nil
+	// The tree and the files come first. An empty part ends them, and each
+	// message is then the number of its paths, the paths, its type and its
+	// text.
+	end := slices.Index(parts, "")
+	if end < 0 {
+		return parts[0], clean, parts[1:], nil, nil
+	}
+	for rest := parts[end+1:]; len(rest) > 0; {
+		n, err := strconv.Atoi(rest[0])
+		if err != nil || n < 0 || len(rest) < n+3 {
+			return "", false, nil, nil, fmt.Errorf("git merge-tree of %s and %s gave a message that does not parse", main, commit)
+		}
+		if strings.HasPrefix(rest[n+1], "CONFLICT") {
+			named = append(named, rest[1:n+1]...)
+		}
+		rest = rest[n+3:]
+	}
+	return parts[0], clean, parts[1:end], named, nil
 }
 
 // commit makes the merge of commit into main, with the tree, the message and
