@@ -318,6 +318,7 @@ Each volume shows its owner relative to the caller's realm, with no owner name f
 
 A secret, such as a key or a login, reaches a daemon as a file in a volume.
 The realm directly above the daemon owns the volume, and the daemon runs alone in a realm that has only its part of it.
+The volume is named `secrets` by convention.
 In this example, the daemon `api` uses a token, and the daemon `renew` keeps the token fresh with a login that `api` never sees.
 The realm `svc` exists already and has the image word `mail`:
 
@@ -325,9 +326,9 @@ The realm `svc` exists already and has the image word `mail`:
 install -d -m 0700 ~/mail-secrets ~/mail-secrets/token ~/mail-secrets/login
 # put each secret in its directory as the file key, of mode 0600
 bin/sealab realm new svc/mail --image mail
-bin/sealab volume new mail --realm svc/mail --dir ~/mail-secrets
-bin/sealab realm new svc/mail/api --image mail --volume mail/token:token:ro
-bin/sealab realm new svc/mail/renew --image mail --volume mail/token:token --volume mail/login:login
+bin/sealab volume new secrets --realm svc/mail --dir ~/mail-secrets
+bin/sealab realm new svc/mail/api --image mail --volume secrets/token:token:ro
+bin/sealab realm new svc/mail/renew --image mail --volume secrets/token:token --volume secrets/login:login
 ```
 
 These commands create the realms; start the daemon in each one with `sealab daemon new` (`docs/reference/tasks.md`, "A daemon").
