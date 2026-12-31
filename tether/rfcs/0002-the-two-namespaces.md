@@ -9,11 +9,12 @@ The points under "Open questions" are open.
 
 This RFC gives the mechanism for RFC 0001.
 RFC 0003 gives the language of allowances.
-"Tried" marks what a trial on one host showed: Linux 7.0, rootless podman 5.7, crun 1.21, nftables.
-That trial ran in one network namespace, which held the task, the gate and the table.
+"Tried" marks what a first trial showed, or a run of the program as built by the scripts of `tests/host/`, each on one host.
+The first trial ran on Linux 7.0, rootless podman 5.7, crun 1.21 and nftables, in one network namespace, which held the task, the gate and the table.
+The scripts run the program in the two namespaces of this RFC, under rootless podman.
 "Tried with a stand-in" marks what a second trial showed in the two namespaces of this RFC, with a transparent listener and a transparent dial in place of the gate, and `runsc` release-20261226.0 beside crun.
 "Not tried" marks a step that the design needs and no trial has shown.
-One host has run the program as built in the two namespaces, by the scripts of `tests/host/`: see "Open questions".
+"Open questions" says what the runs of the scripts showed.
 
 ## Summary
 
@@ -322,11 +323,11 @@ No task runs code that is not ours behind rasta before slice 3.
 - **The factor of R11.** A proposal: 1.25 in time and 2 in CPU against `pasta`, on each load.
 - **A refusal that only the opener can decide** shows as a reset after the connection. The kernel can hold the first packet until the opener answers, at the price of more packet reading in the gate. That repairs a refusal by address, and not a refusal by server name. Is the reset good enough?
 - **A uid for each process.** It keeps a captured process from the files and the processes of the host's user. Whether the gate keeps its capability under a sub-uid is not tried.
-- **The program in the two namespaces.** One host has run the scripts of `tests/host/` on the program as built. They showed `tls` openings, lookups, UDP flows, peers of each protocol, the reset of a refused port, the log of a refused packet from the hook `prerouting`, and the build that misbehaves on purpose. `tests/host/first.sh`, which shows each kind of flow once over both families, has not passed on a host. A second host and aarch64 are not tried.
+- **The program in the two namespaces.** One host has run the scripts of `tests/host/` on the program as built. They showed `tls` openings, lookups, UDP flows, peers of each protocol, the reset of a refused port, the log of a refused packet from the hook `prerouting`, and the build that misbehaves on purpose. `tests/host/first.sh`, which shows each kind of flow once over both families, has not passed whole on a host: each of its checks but the two TLS handshakes by name has passed, and the fault of those two was in the script. `tests/host/namespaces.sh`, `slice26.sh`, `slice45.sh`, `slice7.sh` and the walk pass. `up.sh` fails one check, of `NOTIFY_SOCKET`, which also fails with one network namespace. A second host and aarch64 are not tried.
 - **One layout or two?** Every task with a tether has the two namespaces, under any runtime, so that the wall of the table does not depend on the runtime and no code has two ways. The cost is the refusal of a UDP datagram by an ICMP error for every task, also one that never runs under gVisor. Is one layout right?
 - **How does a refused UDP datagram show?** The table answers with an ICMP error, administratively prohibited, with the fact, so that a socket with a fixed peer learns of the refusal. The other form is a drop with the fact alone.
 - **Does the row for the three capabilities of the container go?** The row of "What the container must be" stays. `tests/host/namespaces.sh` starts a task that holds `NET_ADMIN` and `NET_RAW`; what it shows on a host decides. It does not try an interface that the task puts into the tether's namespace.
-- **The cost of the pair.** One more hop for each packet, and one more namespace and one more interface for each task. `tests/host/cost.sh` measures a stream and 2,000 short connections; the numbers against one namespace are not taken.
+- **The cost of the pair.** One more hop for each packet, and one more namespace and one more interface for each task. `tests/host/cost.sh` measures a stream and 2,000 short connections. Two runs on one host show no difference from one namespace beyond the noise of the measure: 2410 and 4635 MiB/s against 2913 and 3929, and 159 and 168 µs for a connection against 165 and 173.
 - **One tether's namespace for a realm?** Each task has its own tether's namespace and its own four processes. The layout also permits one tether's namespace for all tasks of a realm, with one pair for each task. A realm's tasks run in one set of allowances, so the table would not differ between them. It would cost answers to these: which task an `in` allowance leads to, how a fact names its task, who starts and ends processes that outlive a task, and whether two tasks of a realm reach each other. A fault of the tether would then end the network of each task of the realm, and not of one. The task's side is the same in both.
 - **No kernel stack on the task's side.** `runsc` has an experimental option that gives the sandbox's frames to a program over a unix socket. The gate would then need a TCP/IP stack of its own, which this RFC chose not to have.
 - **The Runner's flag for a task under `sandbox`.** With the pair, sealab's Runner can give `runsc` no network flag, and the sentence of sealab's contract that a realm with a tether has the host's network stack can go. Neither is done.
