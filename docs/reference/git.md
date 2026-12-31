@@ -103,6 +103,7 @@ bin/sealab realm new top --bind /git=/git/sealab --volume src:src --workdir /vol
 - If the realm `svc` or `svc/git` already exists, use `realm bind` instead of `realm new` to give it the word and the tether, such as `bin/sealab realm bind svc --image git --tether /net/git`.
 - The realm `svc/git` owns the two volumes and lends them to `svc/git/sealab`, because tasks in a realm do not receive volumes that the realm owns.
 - The realm `svc/git/sealab` has the key, so do not give it any other name or run any other task in it.
+  `docs/reference/volumes.md`, "A secret for a daemon", gives the rules for such a realm.
 - The tether reaches only port 22 on the host.
   The task finds the host at `host.sealab.internal`, so `--address` passes that name to SSH while the remote stays as written.
 - For a remote on another host, point the tether at that host, such as `out tcp to example.org:22`, and omit `--address`.
