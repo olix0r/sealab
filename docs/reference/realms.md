@@ -811,6 +811,7 @@ Under `sandbox`:
 - A task receives a descriptor over a unix socket, and cannot send one.
 - A task uses gVisor's own network stack, with a tether, with a network word, and with neither.
   Under `sandbox`, a UDP datagram that a tether refuses gets no answer and no error, and the tether writes its fact.
+  The tether bounds the rate of these facts (`tether/docs/reference.md`, "The facts").
   Without `sandbox`, the send of such a datagram succeeds too, and a socket with a fixed peer reads the tether's ICMP error at a later call, when the tether sends one (`tether/docs/reference.md`, "UDP").
 - A task reads the kernel release `4.19.0-gvisor`.
 - Work that is dense in system calls is slower, and a task's memory and processor time count the processes of the sandbox too.

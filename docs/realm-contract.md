@@ -787,6 +787,7 @@ A realm that needs one of these does not take `sandbox`:
 - A task receives a descriptor over a unix socket, and cannot send one: the send gets `EINVAL`.
 - A task uses gVisor's own network stack, with a tether, with a network word, and with neither.
   Under `sandbox`, a UDP datagram that a tether refuses gets no answer and no error, and the tether writes its fact.
+  The tether bounds the rate of these facts (`tether/docs/reference.md`, "The facts").
   Without `sandbox`, the send of such a datagram succeeds too, and a socket with a fixed peer reads the tether's ICMP error at a later call, when the tether sends one (`tether/docs/reference.md`, "UDP").
 - A task reads the kernel release `4.19.0-gvisor`, and not the release of the host.
 - `memory_bytes` and `cpu_usec` of a task under `sandbox` count the processes of the sandbox with those of the task: gVisor's kernel and its file server run in the task's unit, and no cgroup of the task alone exists.
