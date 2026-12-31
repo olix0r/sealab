@@ -1,0 +1,205 @@
+# Where the time of a task's start goes
+
+A task that runs `true` takes about 480 ms from the start of `sealab task run` to its exit.
+Two steps are the bulk: the Runner's checks before the unit (215 ms), and the wait for the end of the unit after the task's status (134 ms).
+Together they are 350 ms.
+The checks run `podman` several times, one after another.
+By the differences between realms, each `podman` process costs about 45 to 50 ms.
+
+## The steps
+
+The figures are of a task in a realm with one volume, as the start row of `bench/` has one.
+Each is the median of 6 rounds, and each round gives the median of 4 starts.
+
+| Step | From, to | ms | Share |
+|---|---|---|---|
+| ask | the caller starts, to the Linker's realm directory: the connect, the ask and the Linker's checks | 5.8 | 1% |
+| checks | to the socket of the task: the Linker's record and hand-over, the Runner's checks and the slice | 214.8 | 44% |
+| create | to `/run/.containerenv`: the start of the unit by systemd, and `podman run` up to the container | 89.1 | 18% |
+| run | to the program: the runtime, `sealab-tether` and the proxy | 42.6 | 9% |
+| program | the program of the benchmark, `date` and `stat` | 1.8 | 0% |
+| status | to the status of the task at the caller, after its output | 1.1 | 0% |
+| settle | to the answer of `Wait`: the end of the unit, and the Linker's end of the task | 133.8 | 27% |
+| total | | 488.5 | 100% |
+
+The start and the end of the `sealab` program add about 3 ms, as `sealab version` measures them.
+`sealab task run` of `true` takes 489 ms in the same realm, so the steps account for the whole time.
+`sealab task run` removes nothing.
+A `Remove` of the ended task takes 5 ms.
+
+`create` and `run` together take 132 ms, which is the figure of `bench/` for a plain `podman run`.
+That run also removes its container, so the match does not show that the two steps are `podman`'s alone.
+
+## What changes the time
+
+Each row is a realm that differs from the others in one property, in ms.
+
+| Realm | checks | create | run | settle | total |
+|---|---|---|---|---|---|
+| no volume | 118 | 86 | 42 | 130 | 388 |
+| one volume | 215 | 89 | 43 | 134 | 489 |
+| two volumes | 258 | 109 | 42 | 129 | 547 |
+| one volume, a working directory in it | 262 | 84 | 41 | 132 | 527 |
+| a part of a volume | 258 | 104 | 43 | 129 | 541 |
+| no volume, a tether | 125 | 85 | 99 | 135 | 454 |
+| no volume, sandbox | 123 | 126 | 84 | 205 | 560 |
+
+The checks ask the host one question at a time, and each question is a transient unit (`runner.go`, `start()`).
+These are the asks, and what the rows give for them.
+
+- **Volumes**: `podman volume ls` two times, one for each label (`volume.go`, `volumes()`).
+  A first volume adds 97 ms.
+- **A directory in a volume**: `podman unshare stat`, for a working directory or a part (`volume.go`, `areDirectories()`).
+  Each adds 43 to 47 ms.
+  The second volume of the two adds 43 ms.
+  The likely cause is that its files are in a directory of the host, which `typesOf()` asks for.
+- **A shell alone**: the certificates of a task with a tether, and `runsc` of a task under sandbox.
+  Each adds 5 to 6 ms of `checks`.
+- **The image**: `podman image inspect` in `podman unshare` (`image.go`, `readImage()`), at each start.
+  The check for links is kept after the first start of a shape (`checkLinks()`).
+  No row removes the inspection, so it has no figure of its own.
+  It is most of the 118 ms of a realm with no volume, by subtraction.
+
+A tether adds 56 ms to `run`: `sealab-tether` starts the network before it calls the runtime.
+
+Under sandbox, `settle` has one more command of `podman`: the release of the mounts (`sandbox.go`, `releaseCommand()`).
+
+## What the caller waits for
+
+The status reaches the caller 1 ms after the program ends.
+`sealab task run` then asks `Wait` until the Linker holds the end (`task.go`, `settle()`).
+The Linker learns the end from the Runner, which learns it when the unit is inactive.
+Before the unit is inactive, systemd runs its `ExecStop` and its `ExecStopPost`.
+Each is `podman rm --force` (`systemd.go`, `serviceProps()`; `runner.go`, `podmanStopArgs()`).
+`sealab-tether` runs no exit command of `podman`, so `ExecStop` is what removes the container.
+`ExecStopPost` then finds no container, and still starts `podman`.
+
+The code and the documentation of systemd say this.
+The measure gives the 134 ms of `settle` as one figure, and does not split it.
+
+## Proposals
+
+None is built.
+Each saving is an estimate from the figures above, and not a measure.
+
+### Checks
+
+1. **Ask at the same time.** Run the two `volume ls` and the image inspection together, and the directory asks after the list.
+   The checks of a realm with one volume go from 215 ms toward 110 ms.
+   Cost: three `podman` processes at once for each start, which compete for processors and for `podman`'s locks, and more code to order the errors.
+2. **Ask before the start.** Keep the volume list and the image inspection, and refresh them on `podman`'s events.
+   This saves about 190 ms of a start with one volume.
+   Cost: the Runner keeps no list of volumes now, on purpose.
+   A stale volume list lets `podman` make an empty volume in silence.
+   A stale image answer runs the old image after a build or a pull.
+3. **Ask a service of `podman`.** A long-lived `podman system service` answers without the start of a process.
+   This saves part of each 45 ms, and the figure is not known.
+   Cost: one more daemon, and a socket that gives all of the account's `podman`.
+4. **Ask the host for `sealab-tether` once.** This saves 6 ms.
+   Cost: a host that loses the program is found at the task's start, and not at the call.
+
+### Settle
+
+1. **One `podman rm`.** `ExecStop` does nothing when the main process has ended, and leaves the removal to `ExecStopPost`.
+   systemd sets `$EXIT_CODE` for a stop command in that case.
+   This saves about 45 ms.
+   Cost: a shell in the stop command, and a stop of a running task must still remove at `ExecStop`.
+2. **End the task when its monitor exits**, and remove the container after.
+   The caller then waits for neither `podman rm`, which saves most of 134 ms.
+   Cost: a `Remove` of the task or of a volume must still wait for the unit, and `realm-contract.md`, "A task's end", changes.
+3. **Return at the status**, with no `settle`.
+   This saves 134 ms for `sealab task run` alone.
+   Cost: the next command can find the task running, and a change of the realm can be refused.
+
+### Create and run
+
+These are mostly the work of `podman` and of the runtime.
+A container made before the ask does not fit: its realm directory, its environment and its limits are the task's own.
+With a tether, the network could start before the unit, at the price of a network that waits for a task.
+
+## The method
+
+The benchmark is `BenchmarkTaskStart` and `BenchmarkTaskStartCLI` in `bench/taskstart_test.go`.
+It runs in a task, and starts each measured task with `Run`, as `sealab task run` does.
+A task and its caller read one clock of the kernel.
+
+| Mark | What makes it |
+|---|---|
+| the caller starts | the benchmark's clock |
+| the birth of `/run/sealab` | the Linker makes the realm directory |
+| the time of `/run/sealab/task.sock` | the Runner binds it after its checks and the slice, right before the unit |
+| the birth of `/run/.containerenv` | `podman` creates the container |
+| the first and the last `date` of the task | the program |
+| the status frame, and the answer of `Wait` | the benchmark's clock |
+
+The task reads the file times with `stat`.
+The clock of a file time can be some milliseconds coarser than the benchmark's clock.
+
+To run it in a realm that holds `/sys/task`, `/sys/realm`, `/net/deps` and the volumes `src` and `trace`, set `DIR` to a directory of `src`:
+
+```sh
+new() { sealab realm new "$@" --image dev --cpus 4 --memory 2G --processes 256; }
+new ts-bare
+new ts-vol --volume src:src
+new ts-vol2 --volume src:src --volume trace:trace
+new ts-wd --volume src:src --workdir /vol/src/$DIR
+new ts-part --volume src/$DIR:work
+new ts-tether --tether /net/deps
+new ts-box --sandbox
+go test -c -o /tmp/ts.test ./bench/
+for i in 1 2 3 4 5 6; do
+  TASK_START_REALMS=ts-bare,ts-vol,ts-vol2,ts-wd,ts-part,ts-tether,ts-box \
+    /tmp/ts.test -test.run '^$' -test.bench 'TaskStart$' -test.benchtime 4x
+done
+for i in 1 2 3; do
+  TASK_START_REALMS=ts-bare,ts-vol /tmp/ts.test -test.run '^$' -test.bench TaskStartCLI -test.benchtime 8x
+done
+```
+
+The rounds take the realms in turn, so a change of the load falls on each of them.
+`DIR` was two levels below the volume in the measure.
+
+## The conditions
+
+The host has an AMD Ryzen 7 7700 and Linux 7.0.0.
+The benchmark and each measured task have a bound of 4 processors.
+The Runner's units and `podman` have no such bound, as in a use of sealab.
+The load of the host was 0.9 to 2.7 over one minute, the benchmark's own work included.
+The host ran a build of 5acb66b4, as `sealab version` in a task says.
+No package of the Runner or of the Linker differs between it and 953ce1c3.
+Each measured realm is one level below the realm of the benchmark, so it is deeper than a realm of `bench/`.
+
+## What only the host can measure
+
+A task cannot read the journal of the host.
+These commands split `checks`, `create` and `settle` by their units.
+They were not run for this note.
+
+```sh
+sealab realm new taskstart --image dev --volume VOLUME:work --cpus 4 --memory 4G
+sealab task run --realm taskstart dev -- true
+level=$(systemctl --user log-level)
+systemctl --user log-level debug
+since=$(date +%s)
+sealab task run --realm taskstart dev -- true
+sleep 2
+systemctl --user log-level "$level"
+journalctl --user --since "@$since" -o short-precise | grep sealab > task-start.journal
+podman events --since "$since" --stream=false --format '{{.Time}} {{.Type}} {{.Status}} {{.Name}}'
+sealab realm remove taskstart
+```
+
+`VOLUME` is a volume of `sealab volume list`.
+In the journal, each ask is a unit `sealab-volumes-*`, `sealab-directory-*`, `sealab-image-*` or `sealab-seat-*`.
+The task is a unit `sealab-realm-*.service`, and its stop commands show between the end of its main process and the end of the unit.
+
+These give the cost of one `podman` process of each kind:
+
+```sh
+for i in 1 2 3 4 5; do
+  time podman volume ls --format=json --filter=label=sealab.volume >/dev/null
+  time podman unshare stat / >/dev/null
+  time podman unshare podman image inspect localhost/sealab-dev:dev >/dev/null
+  time podman rm --force --ignore no-such-container
+done
+```

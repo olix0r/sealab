@@ -65,6 +65,7 @@ Two notes explain reasons you need to know when changing the code:
 
 [notes/open.md](notes/open.md) contains the points that are not settled.
 [notes/call-cost.md](notes/call-cost.md) says where the time of one small call goes.
+[notes/task-start.md](notes/task-start.md) says where the time of a task's start goes.
 
 ## The rules of work
 
