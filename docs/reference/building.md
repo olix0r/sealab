@@ -65,8 +65,11 @@ go test -race ./...
 With `CGO_ENABLED=0` (the default on a host without a C compiler), it fails with "-race requires cgo".
 
 The Runner tests start real systemd units and real containers.
-Each test uses unique names (`sealabtest` followed by 12 random hex digits) that neither an installed Runner nor another test run uses.
+Each test uses unique names that neither an installed Runner nor another test run uses: `sealabtest`, the process of the run, and 12 random hex digits.
 Each test stops and removes what it created by its exact name, even when it fails, so the tests can run alongside an installed system and in parallel with each other.
+A run that is killed, as by `-timeout`, removes nothing.
+The next run of `internal/runner` removes the volumes that it left: it reads from each name the process that made it, and removes the volume only when that process has ended.
+A volume stays while a container that is not stopped names it.
 These tests require the systemd user manager on the D-Bus session bus, rootless podman with the `docker.io/library/ubuntu:24.04` image, and `localhost/sealab-nonroot:dev` for a task whose user is not root; any test whose prerequisite is missing skips.
 The `localhost/sealab-nonroot:dev` image is `quay.io/podman/stable` with `USER 1000`.
 Build it with `podman build -t localhost/sealab-nonroot:dev -`, passing the two lines `FROM quay.io/podman/stable` and `USER 1000` on standard input.

@@ -55,16 +55,20 @@ func testContext(t *testing.T) context.Context {
 }
 
 // randomNames returns names that no other test and no other run has: the
-// base is "sealabtest" and 12 random hex digits. The base has no dash, so its
-// top slice is directly below the user manager's root, and no installed
-// Runner's pattern matches a name of it.
+// base is "sealabtest", the testRun of this process, and 12 random hex digits.
+// The base has no dash, so its top slice is directly below the user manager's
+// root, and no installed Runner's pattern matches a name of it.
 func randomNames(t *testing.T) names {
 	t.Helper()
 	raw := make([]byte, 6)
 	if _, err := rand.Read(raw); err != nil {
 		t.Fatal(err)
 	}
-	return names{base: "sealabtest" + hex.EncodeToString(raw)}
+	run, err := thisRun()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return names{base: run.base(hex.EncodeToString(raw))}
 }
 
 // hostNames returns fresh names for one test on the host, and arranges the

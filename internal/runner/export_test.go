@@ -57,6 +57,13 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	// The run that unshared starts again leaves this to the run that
+	// started it.
+	if podman, err := exec.LookPath("podman"); err == nil && os.Getenv(unsharedEnv) == "" {
+		if err := removeVolumesOfEndedRuns(podman); err != nil {
+			fmt.Fprintln(os.Stderr, "the volumes of ended runs:", err)
+		}
+	}
 	os.Exit(m.Run())
 }
 
@@ -107,7 +114,7 @@ func serveHelper(v string) error {
 }
 
 // testBase is the form of the base that randomNames gives.
-var testBase = regexp.MustCompile(`^sealabtest[0-9a-f]{12}$`)
+var testBase = regexp.MustCompile(`^` + testBasePattern + `$`)
 
 // TestHost is a Runner on the real systemd user manager and podman, under
 // names that no other test and no other run has, which serves on a socket.
@@ -143,7 +150,8 @@ func (h *TestHost) Restart() error {
 //
 // At the end of the test, also when it fails, it ends the Runner, stops the
 // two top slices of its names, which ends every unit below them, and then
-// removes each container of its names by its exact name.
+// removes each container and then each volume of its names by its exact
+// name.
 func NewTestHost(t *testing.T, image, socket, realms, output string, log io.Writer) *TestHost {
 	t.Helper()
 	program := testProgram(t)
@@ -159,6 +167,7 @@ func NewTestHost(t *testing.T, image, socket, realms, output string, log io.Writ
 	}
 	m := testManager(t)
 	h := &TestHost{Podman: podman, m: m, names: randomNames(t)}
+	removeVolumesAtEnd(t, podman, h.names)
 	// This cleanup runs after the stop of the top slices: a container whose
 	// unit still runs would be removed under its unit.
 	t.Cleanup(func() {

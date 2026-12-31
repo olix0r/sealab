@@ -30,7 +30,7 @@ import (
 // These tests start real containers under real transient user units, through
 // the Runner's own handler. Each test's Runner has names of its own, from
 // hostNames, and each task is a realm below the root, named test<hex>. A test
-// touches only the units and the containers that it made.
+// touches only the units, the containers and the volumes that it made.
 
 const testImage = "docker.io/library/ubuntu:24.04"
 
@@ -60,7 +60,9 @@ func testPodman(t *testing.T) *podmanEnv {
 	if err := exec.Command(podman, "image", "exists", testImage).Run(); err != nil {
 		t.Skipf("the image %s is missing", testImage)
 	}
-	n := hostNames(t, m)
+	n := randomNames(t)
+	removeVolumesAtEnd(t, podman, n)
+	stopTopsAtEnd(t, m, n)
 	// The output is on a tmpfs here, where it counts against a task's
 	// memory. No test here gives a task a memory limit and much output.
 	r := &Runner{PodmanSocket: socketPath(t), Manager: m, Podman: podman, Realms: t.TempDir(), Watcher: m, Output: t.TempDir(), SealabTether: program, names: n}

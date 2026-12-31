@@ -198,12 +198,9 @@ func TestAVolumeOfPodmanOutlivesItsTasksAndIsNotMadeAgain(t *testing.T) {
 	e := testPodman(t)
 	raw := make([]byte, 6)
 	rand.Read(raw)
-	volume := "sealab-vol-test" + hex.EncodeToString(raw)
+	volume := e.names.offeredVolume("test" + hex.EncodeToString(raw))
 	label := "sealabtest" + hex.EncodeToString(raw)
-	if out, err := exec.Command(e.podman, "volume", "create", "--label=sealab.volume="+label, volume).CombinedOutput(); err != nil {
-		t.Fatalf("podman volume create: %v: %s", err, out)
-	}
-	t.Cleanup(func() { exec.Command(e.podman, "volume", "rm", "--force", volume).Run() })
+	createVolume(t, e.podman, volume, "--label=sealab.volume="+label)
 
 	cursor := e.cursor(t)
 	a := e.newRun(t)
@@ -272,12 +269,9 @@ func TestAMountLeavesAnEmptyVolumeEmpty(t *testing.T) {
 	} {
 		raw := make([]byte, 6)
 		rand.Read(raw)
-		volume := "sealab-vol-test" + hex.EncodeToString(raw)
+		volume := e.names.offeredVolume("test" + hex.EncodeToString(raw))
 		label := "sealabtest" + hex.EncodeToString(raw)
-		if out, err := exec.Command(e.podman, "volume", "create", "--label=sealab.volume="+label, volume).CombinedOutput(); err != nil {
-			t.Fatalf("podman volume create: %v: %s", err, out)
-		}
-		t.Cleanup(func() { exec.Command(e.podman, "volume", "rm", "--force", volume).Run() })
+		createVolume(t, e.podman, volume, "--label=sealab.volume="+label)
 		cursor := e.cursor(t)
 		id := e.newRun(t)
 		e.start(t, StartInput{ID: id, Image: c.image, Args: []string{"sh", "-c", c.cmd}, Volumes: []Volume{{Name: label, Path: c.path, Mode: c.mode}}})
@@ -323,12 +317,9 @@ func TestAMountOfAPartLeavesTheVolumeAsItIs(t *testing.T) {
 		t.Fatalf("podman build: %v: %s", err, out)
 	}
 	t.Cleanup(func() { exec.Command(e.podman, "image", "rm", "--force", filled).Run() })
-	volume := "sealab-vol-test" + hex.EncodeToString(raw)
+	volume := e.names.offeredVolume("test" + hex.EncodeToString(raw))
 	label := "sealabtest" + hex.EncodeToString(raw)
-	if out, err := exec.Command(e.podman, "volume", "create", "--label=sealab.volume="+label, volume).CombinedOutput(); err != nil {
-		t.Fatalf("podman volume create: %v: %s", err, out)
-	}
-	t.Cleanup(func() { exec.Command(e.podman, "volume", "rm", "--force", volume).Run() })
+	createVolume(t, e.podman, volume, "--label=sealab.volume="+label)
 	mount := e.podmanOut(t, "volume", "inspect", "--format={{.Mountpoint}}", volume)
 	if err := os.Mkdir(filepath.Join(mount, "d"), 0o755); err != nil {
 		t.Fatal(err)
@@ -370,17 +361,14 @@ func TestAMountOfAPartLeavesTheVolumeAsItIs(t *testing.T) {
 
 // partVolume makes a volume of podman that the host offers under a label of
 // its own, and returns the label and the host's directory of its files. The
-// volume goes at the end of the test.
+// volume goes at the end of the test, with each other volume of e's names.
 func partVolume(t *testing.T, e *podmanEnv) (label, dir string) {
 	t.Helper()
 	raw := make([]byte, 6)
 	rand.Read(raw)
-	volume := "sealab-vol-test" + hex.EncodeToString(raw)
+	volume := e.names.offeredVolume("test" + hex.EncodeToString(raw))
 	label = "sealabtest" + hex.EncodeToString(raw)
-	if out, err := exec.Command(e.podman, "volume", "create", "--label=sealab.volume="+label, volume).CombinedOutput(); err != nil {
-		t.Fatalf("podman volume create: %v: %s", err, out)
-	}
-	t.Cleanup(func() { exec.Command(e.podman, "volume", "rm", "--force", volume).Run() })
+	createVolume(t, e.podman, volume, "--label=sealab.volume="+label)
 	return label, e.podmanOut(t, "volume", "inspect", "--format={{.Mountpoint}}", volume)
 }
 

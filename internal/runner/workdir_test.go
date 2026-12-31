@@ -144,12 +144,9 @@ func TestATaskStartsInItsWorkingDirectoryAndNothingMakesAMissingOne(t *testing.T
 	e := testPodman(t)
 	raw := make([]byte, 6)
 	rand.Read(raw)
-	volume := "sealab-vol-test" + hex.EncodeToString(raw)
+	volume := e.names.offeredVolume("test" + hex.EncodeToString(raw))
 	label := "sealabtest" + hex.EncodeToString(raw)
-	if out, err := exec.Command(e.podman, "volume", "create", "--label=sealab.volume="+label, volume).CombinedOutput(); err != nil {
-		t.Fatalf("podman volume create: %v: %s", err, out)
-	}
-	t.Cleanup(func() { exec.Command(e.podman, "volume", "rm", "--force", volume).Run() })
+	createVolume(t, e.podman, volume, "--label=sealab.volume="+label)
 	rw := []Volume{{Name: label, Path: "/vol/src"}}
 	ro := []Volume{{Name: label, Path: "/vol/src", Mode: "ro"}}
 

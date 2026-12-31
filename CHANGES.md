@@ -10,6 +10,15 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-31: the tests leave no podman volume behind
+
+### New
+
+A test that makes a podman volume removes it, also when the test fails.
+At its start, a test package removes the volumes that an earlier killed run of its tests left.
+It removes a volume only when the volume's name shows that the run that made it no longer lives.
+A volume that the tests made before this change stays: the operator removes it.
+
 ## 2026-12-31: a write to a telemetry store at its bound no longer reads every export
 
 ### New
