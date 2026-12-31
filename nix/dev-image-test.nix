@@ -36,12 +36,23 @@ pkgs.runCommand "sealab-dev-image-test" { nativeBuildInputs = [ pkgs.jq ]; } ''
   done
 
   mapfile -t variables < <(jq -r '.config.Env[]' "$config")
+  variable() {
+    jq -r --arg name "$1" '.config.Env[] | select(startswith($name + "=")) | ltrimstr($name + "=")' "$config"
+  }
+  # `go` asks the public proxy, and the image's own modules when the proxy does
+  # not answer. It writes below GOPATH, so that is in the memory of the task.
+  proxy=$(variable GOPROXY)
+  modules=''${proxy#"https://proxy.golang.org|file://"}
+  test "$modules" != "$proxy" || { echo "GOPROXY is $proxy" >&2; exit 1; }
+  test -d "$root$modules" || { echo "the image lacks its modules" >&2; exit 1; }
+  test "$(variable GOSUMDB)" = sum.golang.org || { echo "GOSUMDB is $(variable GOSUMDB)" >&2; exit 1; }
+  test "$(variable GOPATH)" = /tmp/go || { echo "GOPATH is $(variable GOPATH)" >&2; exit 1; }
   mkdir home tmp
   # A task has a home that it cannot write, and here there is none.
   run() {
     env -i "''${variables[@]}" PATH="$root/bin" HOME="$PWD_TOP/home" TMPDIR="$PWD_TOP/tmp" \
       GOCACHE="$PWD_TOP/tmp/go-build" CARGO_HOME="$PWD_TOP/tmp/cargo" \
-      XDG_CONFIG_HOME="$PWD_TOP/tmp/config" "$@"
+      XDG_CONFIG_HOME="$PWD_TOP/tmp/config" GOPATH="$PWD_TOP/tmp/go" "$@"
   }
   PWD_TOP=$PWD
 
@@ -64,10 +75,8 @@ pkgs.runCommand "sealab-dev-image-test" { nativeBuildInputs = [ pkgs.jq ]; } ''
     run cargo fmt --check
   )
 
-  # The module cache of the image holds what the Go of this tree needs, with
-  # cgo for SQLite, and go.mod stays as it is.
-  grep -q '"GOMODCACHE=' "$config"
-  test -d "$root$(jq -r '.config.Env[] | select(startswith("GOMODCACHE=")) | ltrimstr("GOMODCACHE=")' "$config")"
+  # The modules of the image hold what the Go of this tree needs, with cgo for
+  # SQLite, and go.mod stays as it is.
   cp -r ${source} src
   chmod -R u+w src
   (

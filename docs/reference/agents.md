@@ -609,13 +609,13 @@ It includes:
 - Go, `govulncheck`, and Rust with `rustfmt` and `clippy`.
 - A C compiler and linker for cgo and Cargo, with `pkg-config`, `make`, and `setsid`.
 - git, `jj`, `patch`, `ssh`, `openssl`, and the tools from the Nix base image.
-- A module cache containing the modules from sealab's `go.mod`, so `go build ./...` and `go test ./...` do not read from a network.
+- The modules from sealab's `go.mod`, so `go build ./...` and `go test ./...` need no network.
 
 In a Nix description that states harnesses, the image includes those harnesses instead of the default three (see `docs/reference/install.md`, "A fragment").
 
-The image does not contain crates: Cargo fetches each crate through a realm tether, such as `/net/crates`.
+The image does not contain crates: Cargo fetches each crate through the realm tether `/net/deps`.
 Its user is `1000:1000`, matching the `images/work` image, so a volume written by tasks from both images has files owned by one user.
-It sets `GOMODCACHE`, `GOFLAGS=-mod=mod`, `GOPROXY=off`, `GOSUMDB=off`, `GOTOOLCHAIN=local`, `GOCACHE=/tmp/go-build`, and `CARGO_HOME=/tmp/cargo`.
+It sets `GOPROXY`, `GOSUMDB=sum.golang.org`, `GOPATH=/tmp/go`, `GOFLAGS=-mod=mod`, `GOTOOLCHAIN=local`, `GOCACHE=/tmp/go-build`, and `CARGO_HOME=/tmp/cargo` (see "Go modules for a realm").
 Because `/tmp` is in memory, a realm can assign a volume for the Go build cache or Cargo using `--env`.
 It does not include podman, so tests that require systemd or podman skip.
 
@@ -664,7 +664,7 @@ A task using this image cannot:
   Those tests skip, so the host runs them.
 - Fetch a module from the network.
   For a module the image lacks, `go build` fails and `go mod download` reports that `GOPROXY=off` disables the lookup.
-  A realm with a tether to Go's module proxy or a volume of modules gives its tasks more modules without rebuilding an image (see "Go modules for a realm").
+  A realm with the tether `/net/deps` and the variables of "Go modules for a realm" gives its tasks more modules without rebuilding an image.
 - Keep files written outside a volume.
 
 Go's build cache is in `/tmp`, so every byte counts against the realm's memory limit.
@@ -680,40 +680,47 @@ Anything an earlier task wrote in that config is gone.
 ## Go modules for a realm
 
 A task has no network by default, so `go` reads modules from files.
-The work image contains the modules from sealab's `go.mod`.
-A realm can get other modules without rebuilding an image by using a tether or a volume of modules.
-
-With a tether to Go's module proxy and checksum database, a task fetches each module it needs.
+The images `sealab-dev` and `sealab-work` contain the modules from sealab's `go.mod`.
+A realm that holds the tether `/net/deps` gets other modules, without a new image.
+The tether reaches the public registries of Go modules and Rust crates, and Go's checksum database.
 Every host has `sealab-tether`, which every install requires (`docs/reference/install.md`, "Install").
 The root defines the tether, and the realm uses it:
 
 ```
-bin/sealab realm bind --tether /net/go='out tls to proxy.golang.org:443; out tls to sum.golang.org:443'
+bin/sealab realm bind --tether /net/deps='out tls to proxy.golang.org:443; out tls to sum.golang.org:443; out tls to index.crates.io:443; out tls to static.crates.io:443'
 bin/sealab volume new main.gomodcache
 bin/sealab realm new dev --volume main.src:src --volume main.gomodcache:gomodcache \
-    --workdir /vol/src/sealab --memory 4G --image work --tether /net/go \
-    --env GOPROXY=https://proxy.golang.org --env GOSUMDB=sum.golang.org --env GOTOOLCHAIN=local \
-    --env GOMODCACHE=/vol/gomodcache --env GOPATH=/tmp/go
+    --workdir /vol/src/sealab --memory 4G --image dev --tether /net/deps \
+    --env GOMODCACHE=/vol/gomodcache
 ```
 
-- `GOPROXY=https://proxy.golang.org`: `go` queries the proxy.
-  Because the value does not include `direct`, `go` does not contact any other host for a module.
+A task of the realm then runs `go get MODULE@VERSION`, and Cargo fetches the crates of a lock file.
+The image `sealab-dev` sets these variables for `go`:
+
+- `GOPROXY=https://proxy.golang.org|file://DIR`, where DIR holds the image's modules.
+  `go` queries the public proxy, and reads DIR when the proxy gives an error.
+  The value does not include `direct`, so `go` does not contact any other host for a module.
 - `GOSUMDB=sum.golang.org`: `go` checks any module not listed in `go.sum` against the checksum database.
 - `GOTOOLCHAIN=local`: `go` does not fetch another toolchain.
-- `GOMODCACHE=/vol/gomodcache`: the volume preserves fetched modules for subsequent tasks.
-- `GOPATH=/tmp/go`: `go` writes the checksum database's tree head under `GOPATH`, and the task user's home directory is read-only.
-  Without it, `go get` of a new module fails.
+- `GOPATH=/tmp/go`: `go` writes the module cache and the checksum database's tree head under `GOPATH`, and the task user's home directory is read-only.
 
-The tether opens a path out: a task can request any public module name from the proxy, and that name can carry data out.
-A realm that must have no network needs its modules in its image or in a volume of modules.
-Do not share a module cache between two realms that do not trust each other: `go` builds from the unpacked files without checking them again, so a task that writes to the cache can change what the other realm builds.
+`GOMODCACHE=/vol/gomodcache` names a volume, which preserves fetched modules for subsequent tasks.
+Without it, the module cache is in memory, and each task fills it anew.
 
-A volume of modules is the second option, for realms that must have no network.
-`gomod/fill.sh` populates a Go module proxy in a host directory using the network, and the operator copies it into a volume.
-The comment at the top of the script gives the commands.
-The realm mounts the volume read-only with `--volume main.gomod:gomod:ro`, along with `--env GOPROXY=file:///vol/gomod --env GOSUMDB=sum.golang.org --env GOMODCACHE=/tmp/gomod --env GOPATH=/tmp/go`.
-`go get MODULE@VERSION` adds any module present in the volume.
-For a module or version the volume lacks, `go` reports a missing file under `/vol/gomod`, and the operator fills the volume again.
+Without the tether, a fetch fails at once with a refused connection.
+A build passes with no network when the image holds each module that it needs and `go.sum` lists each of them, as in sealab's tree.
+A module that `go.sum` does not list needs the checksum database, and so the tether, also when the image holds it.
+A realm without the tether that needs another module asks for the tether.
+
+The image `sealab-work` sets `GOPROXY=off` and `GOSUMDB=off`, and its module cache is read-only.
+A realm that fetches with it also names `--env GOPROXY=https://proxy.golang.org --env GOSUMDB=sum.golang.org --env GOPATH=/tmp/go`, with `GOMODCACHE` in a volume.
+
+The tether opens a path out: a task can request any public module name from a registry, and that name can carry data out.
+A realm that must have no network builds from what its image and its volumes hold.
+A realm that fetches can pass what it fetched to another realm in a volume.
+The other realm mounts the module cache read-only, as with `--volume main.gomodcache:gomodcache:ro --env GOMODCACHE=/vol/gomodcache`.
+The cache then needs every module of the build, as it has after the fetching realm built the same tree.
+Give a realm a module cache only from a realm that it trusts, also when it mounts the cache read-only: `go` builds from the unpacked files without checking them again, so a task that writes to the cache can change what the other realm builds.
 
 ## The proxy
 

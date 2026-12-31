@@ -153,3 +153,26 @@ func TestEachRealmWhoseTaskListsItsServicesHasTheServiceOfThat(t *testing.T) {
 		t.Errorf("the texts have %d such tasks, want 4 at the least", examples)
 	}
 }
+
+// The operator copies the command that makes the tether /net/deps from any of
+// these texts, so each gives it the same rules.
+func TestEveryTetherOfDependenciesHasTheSameRules(t *testing.T) {
+	const want = "out tls to proxy.golang.org:443; out tls to sum.golang.org:443; " +
+		"out tls to index.crates.io:443; out tls to static.crates.io:443"
+	made := regexp.MustCompile(`--tether /net/deps='([^']*)'`)
+	for _, file := range []string{"CHANGES.md", "docs/reference/agents.md", "docs/reference/building.md"} {
+		text, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := made.FindAllStringSubmatch(string(text), -1)
+		if len(found) == 0 {
+			t.Errorf("%s does not make the tether", file)
+		}
+		for _, m := range found {
+			if m[1] != want {
+				t.Errorf("%s gives the tether the rules %q", file, m[1])
+			}
+		}
+	}
+}

@@ -57,9 +57,9 @@ This repo is Jujutsu (`jj`), colocated with git. Work with `jj`, not `git`.
 - `README.md` says what sealab is and where each subject is documented, and `docs/reference/building.md` gives the layout and the build and test commands. `docs/epochs/` holds one document for each epoch; do not change a section named "Decisions" without Ver.
 - The rules under "Source control (jj)" apply on the host, where this repository is a jj repository.
 - An agent that works in a realm is in a task, with a read-only root, and with no network and no device unless its start names them. `sealab realm show` says what it can do.
-  A task cannot fetch a Go module from the network.
-  A realm with the volume `gomod` holds the modules that the operator filled, and `go get MODULE@VERSION` adds one of them (`docs/reference/agents.md`, "Go modules for a realm").
-  For a module or a version that the volume lacks, say which one you need, and stop.
+  A realm that holds the tether `/net/deps` fetches Go modules and Rust crates, and `go get MODULE@VERSION` adds a module (`docs/reference/agents.md`, "Go modules for a realm").
+  A realm without the tether builds from what its image and its volumes hold.
+  For a module or a version that such a realm lacks, ask for the tether, say which one you need, and stop.
 - Write a test that fails before you change behavior, and say in your final message what you could not verify.
 - A change that an operator must know, or can use, adds its entry to `CHANGES.md` in the same commit.
 

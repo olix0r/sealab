@@ -79,7 +79,7 @@ holds '.realms | keys == ["demo"]'
 r='.realms.demo'
 holds "$r.bind == [\"/git\", \"/s/antigravity\", \"/s/messages\", \"/sys/realm\", \"/sys/service\", \"/sys/task\", \"/telemetry/write\"]"
 holds "$r.images == {dev: \"dev\"}"
-holds "$r.tethers == {\"/net/crates\": \"/net/crates\"}"
+holds "$r.tethers == {\"/net/deps\": \"/net/deps\"}"
 holds "$r.volumes == [\"src.demo:src\", \"trace/demo:trace\"]"
 holds "$r.workdir == \"/vol/src\""
 holds "$r.memory_max == 17179869184 and $r.processes_max == 1024 and $r.cpu_max == 8000"
@@ -90,6 +90,7 @@ test "$(wc -l <<<"$telemetry")" = 12 || fail "the driver's twelve variables are 
 want=$({
   echo "$telemetry"
   echo GOCACHE=/vol/src/gocache
+  echo GOMODCACHE=/vol/src/gomodcache
   echo CARGO_HOME=/vol/src/cargo
   echo CARGO_TARGET_DIR=/vol/src/target
 } | LC_ALL=C sort)
