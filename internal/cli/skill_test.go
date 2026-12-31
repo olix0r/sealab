@@ -390,7 +390,8 @@ func TestTheGuideKeepsItsSizes(t *testing.T) {
 			most = 320
 		}
 		if topic == "task" {
-			most = 505
+			// It has what differs under sandbox.
+			most = 545
 		}
 		if topic == "realm" {
 			most = 540

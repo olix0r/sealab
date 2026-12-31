@@ -127,6 +127,7 @@ Find IMAGE with `+"`sealab realm show [REALM]`"+`, using the realm of the run. A
 With no arguments, IMAGE uses its default command, if any.
 Each `+"`--device WORD`"+` gives a task one device of its realm.
 A task's --workdir wins; else it starts in its realm's working directory, else the image's.
+When `+"`sealab realm show`"+` has the line sandbox, each task runs under gVisor: a file lock does not cross between two tasks, /dev/kvm and each device are absent, a task cannot send a descriptor over a socket, the kernel release reads 4.19.0-gvisor, and with a tether the network stack is the host's.
 A task you run without --realm holds your names and ends with you.
 A task you run with --realm belongs to that realm, and with --detach it can continue after you end.
 

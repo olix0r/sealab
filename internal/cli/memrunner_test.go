@@ -49,6 +49,8 @@ type memRunner struct {
 	plan map[string]memPlan
 	// commit is the commit of the build that Version answers.
 	commit string
+	// noRunsc makes Version answer that the Runner has no path for runsc.
+	noRunsc bool
 	// hold, when set, keeps each Start waiting until it is closed.
 	hold chan struct{}
 	// lag is how long a held Wait keeps the events that it found, as a Runner
@@ -478,7 +480,7 @@ func (s *memRunner) CheckTethers(context.Context, []string) error { return nil }
 
 // Version answers the build of a Runner that is not this process.
 func (s *memRunner) Version(context.Context) (runner.VersionOutput, error) {
-	return runner.VersionOutput{Build: version.Build{Commit: s.commit, Platform: "linux/amd64", BuiltBy: "go"}, Tethers: true}, nil
+	return runner.VersionOutput{Build: version.Build{Commit: s.commit, Platform: "linux/amd64", BuiltBy: "go"}, Tethers: true, Sandbox: !s.noRunsc}, nil
 }
 
 func (s *memRunner) Make(_ context.Context, scope service.RealmPath, in runner.MakeInput) error {

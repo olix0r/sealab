@@ -169,6 +169,13 @@ type record struct {
 	// same in form. The Linker reads it at each start (checkLiveLocked). The
 	// Runner does not get it.
 	LiveMax uint64 `json:"live_max,omitempty"`
+	// Sandbox is a realm's own member sandbox, as its maker gave it at New and
+	// at each Bind. A reader that asks whether a realm is under sandbox calls
+	// underSandbox, which reads the realms above too; setGiven alone gives the
+	// member itself. A task has none: it runs as its start said. A record of an
+	// earlier Linker has none, and an earlier Linker drops it when it writes
+	// the record.
+	Sandbox bool `json:"sandbox,omitempty"`
 	// Owned are the names of the volumes that a realm owns, sorted. The
 	// Runner holds the volumes, and a restore asks it nothing of them. A
 	// change puts a new slice in place, under Linker.mu, after the record
@@ -1036,7 +1043,8 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 		slog.Uint64("memory_max", r.MemoryMax),
 		slog.Uint64("processes_max", r.ProcessesMax),
 		slog.Uint64("cpu_max", r.CPUMax),
-		slog.Uint64("live_max", r.LiveMax))
+		slog.Uint64("live_max", r.LiveMax),
+		sandboxAttr(r.Sandbox))
 	return c, "", nil
 }
 

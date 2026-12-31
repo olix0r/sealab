@@ -71,12 +71,13 @@ func inwardNames(own *realmOut) (map[string]string, []string) {
 }
 
 // stated writes the answer of Show about a realm directly below the caller's
-// as the members of a text.
+// as the members of a text. The member sandbox is the realm's own: sandbox of
+// Show says true also for a realm below a realm under sandbox.
 func stated(r *realmOut) statedRealm {
 	out := statedRealm{
 		members: members{
 			Bind: map[string]string{}, Images: map[string]string{}, Networks: map[string]string{}, Devices: map[string]string{}, Tethers: map[string]string{},
-			Env: r.Env, Workdir: r.Workdir, MemoryMax: r.MemoryMax, ProcessesMax: r.ProcessesMax, CPUMax: r.CPUMax, LiveMax: r.LiveMax,
+			Env: r.Env, Workdir: r.Workdir, MemoryMax: r.MemoryMax, ProcessesMax: r.ProcessesMax, CPUMax: r.CPUMax, LiveMax: r.LiveMax, Sandbox: r.SandboxGiven,
 		},
 		Daemons: map[string]daemonMembers{},
 	}

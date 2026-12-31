@@ -34,11 +34,12 @@ func (f *fake) next() {
 	f.release(strings.TrimSuffix(f.h.Exe, "/bin/sealab"), "v0.2.0", nextSealabDigest, telemetryDigest)
 }
 
-// A second run with nothing to do changes and restarts nothing.
+// A second run with nothing to do changes and restarts nothing. It says only
+// whether the Runner's unit names runsc.
 func TestASecondRunChangesNothing(t *testing.T) {
 	f := installed(t)
 	f.must(Options{})
-	if len(f.changes) != 0 || len(f.steps) != 0 {
+	if len(f.changes) != 0 || len(f.steps) != 1 || !f.said("the PATH holds no runsc") {
 		t.Fatalf("a second run: changes %q, steps %q", f.changes, f.steps)
 	}
 }

@@ -180,7 +180,7 @@ They replace `GET /` on the socket.
 
 | Endpoint | Input | Answer |
 |---|---|---|
-| `List` | `{}` | `realm` (`name`, `task`, `memory_max`, `processes_max`, `cpu_max`, `live_max`, and `owned`), along with `services`, `images`, `networks`, `devices`, `tethers`, `volumes`, and `cut`. |
+| `List` | `{}` | `realm` (`name`, `task`, `memory_max`, `processes_max`, `cpu_max`, `live_max`, `owned`, and `sandbox`), along with `services`, `images`, `networks`, `devices`, `tethers`, `volumes`, and `cut`. |
 | `Describe` | `{"service":PATH}`, a path of at most 1024 bytes. From the host only, you can also pass `"realm":ID`, in which case PATH is a path in that realm. | The service description: `service`, `description`, `endpoints`, plus `protocol` and `server` when present. For a set, `{"entries":[...]}`. |
 
 These members have the meanings and bounds defined in [the contract](../realm-contract.md#requests), "Requests".

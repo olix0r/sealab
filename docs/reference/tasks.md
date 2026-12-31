@@ -13,6 +13,7 @@ A task that serves a name can also write in `/run/sealab/serve`, and a task that
 By default, a task uses the network of its realm's tethers, and it has no network when the realm has no tethers (`docs/reference/realms.md`, "A realm's tethers").
 If a network of the realm is named when starting the task, the task uses that network instead (`docs/reference/realms.md`, "Networks of the host").
 When a task has a device other than `/dev/kvm`, its root is not read-only (see `docs/reference/realms.md`, "A realm's devices").
+A task of a realm under `sandbox` runs under gVisor's `runsc`, and `task run --sandbox` runs one task in that way in a realm that is not under it (`docs/reference/realms.md`, "A realm under sandbox").
 
 ```
 bin/sealab realm new team-work --bind /s/messages=/main.anthropic --bind /sys/service --bind /sys/task --memory 4G \

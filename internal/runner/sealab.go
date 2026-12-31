@@ -82,6 +82,10 @@ func (r *Runner) withSealab(in StartInput, image *taskImage) ([]string, error) {
 		// The proxy gets TERM, and sends the command the image's own signal.
 		"--stop-signal=SIGTERM",
 	}
+	if in.Sandbox {
+		// sandboxScript binds the image in place of this mount.
+		options = slices.Delete(options, 1, 2)
+	}
 	if isRoot(image.User) {
 		user, ok := labelUser(image.Label)
 		if !ok {

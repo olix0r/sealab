@@ -26,6 +26,31 @@ A process with no group 0, as in the images of sealab, gets no ping socket: its 
 
 Install `sealab-tether` with `sealab`, as at each update, and do nothing more.
 
+## 2026-12-30: a realm or a task under `sandbox` runs under gVisor's `runsc`
+
+### New
+
+`sealab realm new`, `sealab realm bind` and `sealab task run` take `--sandbox`.
+The tasks of a realm with `--sandbox`, and of each realm below it, run under gVisor's `runsc`, so they do not call the host's kernel directly.
+`sealab task run --sandbox` runs one task in this way in a realm that is not under `sandbox`.
+`sealab realm apply` takes the member `sandbox`, and `sealab realm show` says that a realm is under `sandbox`.
+`sealab realm show NAME --json` of a realm directly below your own gives `sandbox_given` when the realm has the member of its own.
+The way a task runs without `sandbox` does not change.
+Under `sandbox`, a file lock does not cross between two tasks, `/dev/kvm` does not open, a start that names a device is refused, a task cannot send a descriptor over a socket, and a task with a tether uses the network stack of the host's kernel.
+On a host with no `runsc`, sealab refuses `sandbox` with `unavailable`.
+The threads of gVisor count in the process limit of a realm, so sealab refuses a process limit below 128 for a realm or a start under `sandbox`, with `invalid_argument`.
+A child process of a task under `sandbox` costs about two of the process limit, and a task that reaches its limit can end whole, with status 2 and no line in its log.
+
+### Do
+
+Install `runsc`, run `sealab host install` again, and then give `--sandbox`.
+`docs/reference/install.md` says what to install.
+
+### Going back
+
+Before the step back, remove each realm that has `sandbox`, with `sealab realm remove`.
+A Linker of an earlier version does not read the member, and it runs the tasks of such a realm directly on the host's kernel.
+
 ## 2026-12-30: one tether, `/net/deps`, fetches Go modules and Rust crates
 
 ### New
