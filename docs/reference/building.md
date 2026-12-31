@@ -877,7 +877,7 @@ A commit that changes those values produces a new image, and running `nix run .#
 
 `nix run .#work-env -- --text TRACK` prints the realm text and does nothing else.
 The text specifies the exact state of `sealab/TRACK`: any variable, word, or volume that the realm has but the text omits is removed.
-To see what an existing realm has, run `sealab task run --realm sealab IMAGE -- sealab realm apply --print`.
+To see what an existing realm has, run `sealab realm show sealab/TRACK` on the host.
 
 The command exits with status 3 if any difference remains, and lists each remaining difference:
 
