@@ -10,6 +10,16 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-31: the tree of `top` shows what runs under `sandbox`
+
+### New
+
+The tree of `sealab top` has a column `BOX`, right after `IMAGE`.
+It holds `▣` on the line of each realm under `sandbox`, and on the line of each task and daemon of such a realm, also in a realm below it, and is empty on the other lines.
+A task that its own start put under `sandbox` in a plain realm has no `▣`, because no list says so.
+The column `DEV` no longer holds `▣`.
+The line of a realm shows the words of its devices in `DEV`: one word, or the first and `+N` when it holds more, as in `kvm+1`.
+
 ## 2026-12-30: the task of a tether has a network namespace of its own
 
 ### New

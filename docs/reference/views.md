@@ -10,25 +10,31 @@ A trace is the tree of spans sharing one trace ID.
 
 `sealab top` fills the terminal with a view of the socket until you press `q` or Ctrl-C.
 It draws a single tree of realms and tasks, and each line opens a view.
-Every 2 seconds, the view refreshes the tree of realms and tasks with each line's ID, name, state, image, network, devices, CPU, CPU time, memory, model calls, tokens, and model.
+Every 2 seconds, the view refreshes the tree of realms and tasks with each line's ID, name, state, image, sandbox mark, network, devices, CPU, CPU time, memory, model calls, tokens, and model.
 ID is the first column, 8 cells wide for the ID assigned by the Linker: it shows the ID of a realm, task, or daemon, and is empty for `/` and `removed`.
 `removed` is a single line that sums the calls for paths that are no longer in the lists and have no listed realm above them.
 The ID column widens to display longer IDs in full.
 NAME contains the tree indentation and only the name: a realm name followed by `/`, a task label, or `&` followed by a daemon name.
 A task without a label has an empty NAME.
-When a pane is too narrow for all columns, the view drops DEV first, then IMAGE, NET, ID, MODEL, IN, OUT, CALLS, TIME, CPU, MEM, and STATE, while keeping NAME.
+When a pane is too narrow for all columns, the view drops DEV first, then IMAGE, NET, BOX, ID, MODEL, IN, OUT, CALLS, TIME, CPU, MEM, and STATE, while keeping NAME.
 Pressing `/` filters the tree by a substring of an ID, name, label, or state, or by `daemon`, or by `cron` for a scheduled daemon.
 A daemon whose task is starting or running also matches that task's ID.
 Filter text containing a tree marker matches names as the tree formats them, such as `svc/`, `&bot`, or `jev&`.
 The state column is at most 6 cells wide and shows `run`, `stop`, `exit`, `fail`, `lost`, or the first 4 letters of any other state.
 A waiting daemon shows the time until its next start (`45s`, `12m`, `3h`, `13d`) in red after a failed run, or `never` if no next run is scheduled; a daemon whose task is running shows `run`, and one whose task is starting shows `star`.
+BOX holds `▣` on the line of each realm under `sandbox`, and on the line of each task and daemon of such a realm, also in a realm below it (see `docs/realm-contract.md`, "A realm under `sandbox`").
+It is empty on the other lines.
+No list says that a task's own start put it under `sandbox`, so the line of such a task in a plain realm has an empty BOX.
 NET indicates a line's networking: `⇄` for a network, `⇢` for tethers, and `⇄⇢` for a realm that has both.
 A blank NET column on a task or daemon means it has neither.
 A task has tethers if it started without naming a network while its realm had tethers at that time, and a waiting daemon shows tethers if its next task will receive them (see `docs/reference/realms.md`, "A realm's tethers").
 DEV lists the device words for a task or daemon, such as `gpu`, in at most 12 cells, or `-` if it has none.
 IMAGE shows the image word for a task or daemon as named in its realm, such as `agent`, in at most 16 cells.
-On a realm line, IMAGE is blank and DEV shows `▣` when the realm has a device; pressing `i` displays the details behind the NET and DEV markers.
+On a realm line, IMAGE is blank and DEV shows the word of the realm's device, or the first word and `+N` when the realm has N more, such as `kvm+1`, in at most 12 cells; a long word is cut before the `+N`.
+It is blank for a realm with no device.
+Pressing `i` displays the details behind NET and DEV.
 NET, DEV, and IMAGE are blank for `/`, which represents the root and totals the tree, and for the task running the view itself, whose network, devices, and image the view does not know.
+BOX of `/` is empty, and BOX of the task running the view follows that task's realm.
 A daemon whose task is starting or running appears as a single line showing that task's CPU, CPU time, memory, calls, tokens, and model, with any tasks started by that task indented one level below it.
 Its NET column reflects the running task's networking, while a waiting daemon's NET column reflects the daemon's own networking.
 The daemon's task does not get a separate line, and folding the daemon line sums the calls of that task and all tasks below it.

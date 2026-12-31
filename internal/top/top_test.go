@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -66,6 +67,8 @@ type host struct {
 	// self, when set, is the id of the caller's task: the host is then a
 	// task's socket.
 	self string
+	// selfSandbox says that the realm of that task is under sandbox.
+	selfSandbox bool
 	// realmShow, when set, answers Show of a realm: the status and the body.
 	realmShow func(id string) (int, string)
 	// explain answers Explain for a path of a realm.
@@ -124,7 +127,7 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		realm := ""
 		if h.self != "" {
-			realm = `"realm":{"name":"team","task":"` + h.self + `"},`
+			realm = `"realm":{"name":"team","task":"` + h.self + `","sandbox":` + strconv.FormatBool(h.selfSandbox) + `},`
 		}
 		io.WriteString(w, `{"about":"x",`+realm+`"services":[`+services+`]}`)
 	case r.Method == "GET" && h.describe[strings.TrimPrefix(r.URL.Path, "/")] != "":
