@@ -13,7 +13,7 @@ RFC 0003 gives the language of allowances.
 That trial ran in one network namespace, which held the task, the gate and the table.
 "Tried with a stand-in" marks what a second trial showed in the two namespaces of this RFC, with a transparent listener and a transparent dial in place of the gate, and `runsc` release-20261226.0 beside crun.
 "Not tried" marks a step that the design needs and no trial has shown.
-No host has run the program as built in the two namespaces: see "Open questions".
+One host has run the program as built in the two namespaces, by the scripts of `tests/host/`: see "Open questions".
 
 ## Summary
 
@@ -103,7 +103,7 @@ No failure opens a path, because the tether's namespace has no way out, and the 
 ## TCP
 
 1. A program calls `connect`.
-2. The table resets at once a connection to a port that no allowance names (tried in one namespace, from the hook `output`; not tried from the hook `prerouting`). It logs the headers of the packet to the gate, under a rate, and the gate sends the destination to the opener for a fact (tried in one namespace).
+2. The table resets at once a connection to a port that no allowance names (tried, from the hook `prerouting`). It logs the headers of the packet to the gate, under a rate, and the gate sends the destination to the opener for a fact (tried in one namespace).
 3. The kernel hands every other outward connection to the gate's listener by `tproxy`, with no address translation. The accepted socket's own address is the destination (tried with a stand-in).
 4. The gate sends the opener the request `tcp ADDRESS PORT`. The gate holds no allowance. When the opener answers that only a `tls` allowance can permit the opening, the gate looks at the first bytes without consuming them, and sends whether they are a ClientHello, and its server name. It reads at most 16 KiB in 10 seconds. It refuses a hello with two server names.
 5. The opener decides. It refuses loopback and each address of the host, whatever the request says, unless an allowance says `host`. It asks the kernel for the route to the address at that moment, and refuses an address that the host's kernel holds, by an interface or by a local route.
@@ -142,14 +142,14 @@ No process of rasta waits on another without a bound: a full queue drops a refus
 
 ## UDP
 
-1. The table hands each outward datagram of the task to the gate's transparent socket with its destination (tried in one namespace; not tried over the pair).
+1. The table hands each outward datagram of the task to the gate's transparent socket with its destination (tried over the pair).
 2. For the first datagram of a flow, the gate makes a transparent socket of the tether's namespace, bound to the destination and connected to the task's source (tried in one namespace). A packet's lookup can race with that `connect`, and the new socket then holds a datagram of another source. So the gate gives the socket a filter that passes its peer alone, and reads what the socket holds: a datagram of another source goes the way of a first datagram. It passes that socket, the request `udp SOURCE DESTINATION`, and the datagram to the opener.
 3. The opener decides. On a yes it makes a socket of the host for the flow, connected to the destination, and passes both to the mover. All flows of one local port of the task leave from one port of the host, which hole punching needs: connected sockets share the port, and the kernel gives each peer's datagrams to that peer's socket (tried). Between its bind and its connect, such a socket shares the port as an unconnected one, and the kernel may give it a datagram of any source. So the opener gives it a filter for its far end before the bind; a datagram of another source that lands there is lost, and never reaches the task.
 4. A datagram from a peer that the task did not send to is dropped, unless an `in` allowance admits it.
 
 - The task sees each peer's true address and port.
 - A flow ends after 30 seconds with no datagram, or after 300 when both sides have sent. When the task is at its bound of openings, a new flow or a new connection of the task replaces the task's flow that rests longest. At the bound of the peers, a peer's new flow replaces the peer's flow that rests longest, and a peer's connection replaces nothing.
-- The table answers a datagram to a port that no allowance names with an ICMP error, administratively prohibited (not tried). The task's send succeeds: the packet has left the task's namespace when the table refuses it. A socket with a fixed peer reads the error at a later call, and a socket with none does not read it.
+- The table answers a datagram to a port that no allowance names with an ICMP error, administratively prohibited (tried over IPv4). The task's send succeeds: the packet has left the task's namespace when the table refuses it. A socket with a fixed peer reads the error at a later call, and a socket with none does not read it.
 - `tls` is TCP. UDP to port 443 is refused at once unless a `udp` allowance gives it, and a client of HTTP/3 falls back.
 - No allowance reads a packet to find a protocol. An iroh endpoint gets `tls` to port 443 of its relay's name; a direct path needs `udp` to a stated peer; a path to peers that are not known before needs `udp` to every public address.
 
@@ -208,7 +208,7 @@ rasta cannot see the container, so the supervisor holds these, and a test of the
 |---|---|
 | joins `PATH`, and has no other network | another interface is a way past the gate |
 | is in the user namespace of `rasta up` | podman starts no container on `PATH` in another one (tried with `--userns=keep-id` and `nomap`). Here a capability counts over both namespaces, so the next row stays |
-| lacks `NET_ADMIN`, `NET_RAW` and `SYS_ADMIN`, holds no capability outside the runtime's default set, and gains none: `no-new-privileges` | `SYS_ADMIN` enters a namespace. With `NET_ADMIN` and `NET_RAW` a task changes its own addresses and routes and writes any source address; the table drops a packet whose source is not the task's address, and none of that reaches the table (not tried: `tests/host/namespaces.sh` holds it). It is believed, and not tried, that with `NET_ADMIN` a task can also make and remove an interface in the tether's namespace: see "The processes". No other capability has a known use here, and none is needed |
+| lacks `NET_ADMIN`, `NET_RAW` and `SYS_ADMIN`, holds no capability outside the runtime's default set, and gains none: `no-new-privileges` | `SYS_ADMIN` enters a namespace. With `NET_ADMIN` and `NET_RAW` a task changes its own addresses and routes and writes any source address; the table drops a packet whose source is not the task's address, and none of that reaches the table (tried over IPv4, by `tests/host/namespaces.sh`). It is believed, and not tried, that with `NET_ADMIN` a task can also make and remove an interface in the tether's namespace: see "The processes". No other capability has a known use here, and none is needed |
 | is not privileged | `podman run --privileged` takes the seccomp profile away and gives the devices of the host, also when each capability is dropped (tried) |
 | ends when its `rasta up` ends, is removed, and never starts again | a container that starts again joins the namespace that then stands at `PATH`, which can have other allowances |
 | gets no socket, device or directory of the host but those that the supervisor means to give | each passes beside the two namespaces, and rasta sees nothing of it |
@@ -322,7 +322,7 @@ No task runs code that is not ours behind rasta before slice 3.
 - **The factor of R11.** A proposal: 1.25 in time and 2 in CPU against `pasta`, on each load.
 - **A refusal that only the opener can decide** shows as a reset after the connection. The kernel can hold the first packet until the opener answers, at the price of more packet reading in the gate. That repairs a refusal by address, and not a refusal by server name. Is the reset good enough?
 - **A uid for each process.** It keeps a captured process from the files and the processes of the host's user. Whether the gate keeps its capability under a sub-uid is not tried.
-- **The program in the two namespaces.** No host has run the program as built: a `tls` opening, a lookup, a UDP flow, a peer of each protocol, each over both families; the reset of a refused port and the log of a refused packet from the hook `prerouting`; the build that misbehaves on purpose; the bounds of `docs/reference.md`; a second host and aarch64. `tests/host/first.sh` shows each kind of flow once.
+- **The program in the two namespaces.** One host has run the scripts of `tests/host/` on the program as built. They showed `tls` openings, lookups, UDP flows, peers of each protocol, the reset of a refused port, the log of a refused packet from the hook `prerouting`, and the build that misbehaves on purpose. `tests/host/first.sh`, which shows each kind of flow once over both families, has not passed on a host. A second host and aarch64 are not tried.
 - **One layout or two?** Every task with a tether has the two namespaces, under any runtime, so that the wall of the table does not depend on the runtime and no code has two ways. The cost is the refusal of a UDP datagram by an ICMP error for every task, also one that never runs under gVisor. Is one layout right?
 - **How does a refused UDP datagram show?** The table answers with an ICMP error, administratively prohibited, with the fact, so that a socket with a fixed peer learns of the refusal. The other form is a drop with the fact alone.
 - **Does the row for the three capabilities of the container go?** The row of "What the container must be" stays. `tests/host/namespaces.sh` starts a task that holds `NET_ADMIN` and `NET_RAW`; what it shows on a host decides. It does not try an interface that the task puts into the tether's namespace.
