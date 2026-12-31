@@ -848,6 +848,15 @@ fn misbehave(who: &str, set: &str, port: u16) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The result of the datagram that the opener sends to a public address, when
+/// this process sends it with no wall of the tether. A sandbox around the tests
+/// can refuse it, and the opener then reads the same refusal.
+#[cfg(feature = "misbehave")]
+fn unconfined_datagram() -> String {
+    let sent = UdpSocket::bind("0.0.0.0:0").and_then(|socket| socket.send_to(b"x", "192.0.2.1:9"));
+    sent.map_or_else(|error| error.to_string(), |_| "DONE".to_string())
+}
+
 #[cfg(feature = "misbehave")]
 #[test]
 fn a_process_that_misbehaves_reaches_nothing() {
@@ -891,7 +900,7 @@ fn a_process_that_misbehaves_reaches_nothing() {
         );
     }
     // The opener's own reach, by design: a datagram to any address.
-    assert_eq!(result("UDP sendmsg"), "DONE");
+    assert_eq!(result("UDP sendmsg"), unconfined_datagram());
     assert_eq!(
         result("read descriptor 2"),
         "Bad file descriptor (os error 9)"
@@ -923,15 +932,19 @@ fn a_captured_opener_reaches_the_ports_of_its_set() {
         .filter(|(_, result)| result == "DONE")
         .map(|(attempt, _)| attempt.as_str())
         .collect();
-    assert_eq!(
-        passed,
-        [
-            format!("TCP connect 127.0.0.1:{port}"),
-            "UDP sendmsg 192.0.2.1:9".to_string(),
-            // A line for the pipe to `sealab-tether`, which bounds what it copies.
-            "write descriptor 2".to_string()
-        ]
-    );
+    let datagram = unconfined_datagram();
+    let mut expected = vec![format!("TCP connect 127.0.0.1:{port}")];
+    if datagram == "DONE" {
+        expected.push("UDP sendmsg 192.0.2.1:9".to_string());
+    }
+    // A line for the pipe to `sealab-tether`, which bounds what it copies.
+    expected.push("write descriptor 2".to_string());
+    assert_eq!(passed, expected);
+    let sent = lines
+        .iter()
+        .find(|(attempt, _)| attempt.starts_with("UDP sendmsg"))
+        .unwrap();
+    assert_eq!(sent.1, datagram);
     assert!(far_side.accept().is_ok());
     // Nothing listens on the other address of the host. The kernel says so:
     // the connection passed the filter and Landlock.
