@@ -10,6 +10,13 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-31: a server of `service` sends the spans of its calls in batches
+
+### New
+
+A server of `service` sends the spans that wait in one export, with at most 64 spans in each, so it loses fewer spans under load.
+A server whose queue of spans is full writes one line with the count of the dropped spans, at most one each minute and one at its stop, in place of one line for each span.
+
 ## 2026-12-31: a benchmark of what each way of running costs
 
 ### New

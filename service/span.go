@@ -18,11 +18,15 @@ import (
 	"time"
 )
 
-// The bounds of a spanSender: the spans that wait, the tries of one span with
-// the waits between them, one try, the wait of Close, and the bytes of an
-// answer that a try reads to keep its connection.
+// The bounds of a spanSender: the spans that wait, the spans of one export, the
+// tries of one export with the waits between them, one try, the wait of Close,
+// the least time between two lines that count the dropped spans, and the bytes
+// of an answer that a try reads to keep its connection. An export of spanBatch
+// spans is below telemetry.MaxExport, also with the most facts in each.
 const (
 	spanQueue     = 256
+	spanBatch     = 64
+	spanReport    = time.Minute
 	spanTimeout   = 5 * time.Second
 	spanDrain     = 2 * time.Second
 	spanAnswerMax = 64 << 10
@@ -42,12 +46,20 @@ const ConnectionLinkAttr = "sealab.connection"
 // spanSender sends the span of a call that the Linker does not see, so that the
 // service states it. Handler sends one for a request that holds a spannedCall,
 // which a server of connect/v1 with a realm sets for each call.
-// One span goes at a time, apart from the call, which does not wait. A span
-// that cannot wait or cannot be sent is lost, and a line of the log says so.
+// A call does not wait: it puts the facts of its span in a queue. One goroutine
+// takes what the queue holds, up to spanBatch spans, and sends them in one
+// export. It does not wait to fill an export. A span that finds the queue full
+// is dropped and counted. A span whose export fails is lost, and a line of the
+// log says so.
 type spanSender struct {
 	log    *slog.Logger
 	client *http.Client
-	queue  chan []byte
+	queue  chan callSpan
+	// dropped counts the spans that were dropped since the last line that
+	// counts them, and said is the time of that line, which the sender's
+	// goroutine alone reads and writes.
+	dropped atomic.Int64
+	said    time.Time
 	// stop closes when Close begins, and done when the last try has ended.
 	stop, done chan struct{}
 	once       sync.Once
@@ -70,7 +82,7 @@ func newSpanSender(socket string, log *slog.Logger) *spanSender {
 				return ask(ctx, socket, "/telemetry/write")
 			},
 		}},
-		queue: make(chan []byte, spanQueue),
+		queue: make(chan callSpan, spanQueue),
 		stop:  make(chan struct{}), done: make(chan struct{}),
 		ctx: ctx, cancel: cancel,
 	}
@@ -135,46 +147,72 @@ func (s *spanSender) Close() {
 	s.client.CloseIdleConnections()
 }
 
-func (s *spanSender) send(body []byte) {
+// send queues one span, or drops it. One that comes after Close has no line
+// that counts it.
+func (s *spanSender) send(sp callSpan) {
 	select {
 	case <-s.stop:
 	default:
 		select {
-		case s.queue <- body:
+		case s.queue <- sp:
 			return
 		default:
 		}
 	}
-	s.log.Warn("the span of a call was dropped")
+	s.dropped.Add(1)
 }
 
 func (s *spanSender) run() {
 	defer close(s.done)
 	for {
+		// A stop comes before a span that waits, so that the stop writes the
+		// one line that counts what it drops.
 		select {
-		case body := <-s.queue:
-			s.post(body)
 		case <-s.stop:
-			for s.ctx.Err() == nil {
-				select {
-				case body := <-s.queue:
-					s.post(body)
-				default:
-					return
-				}
+			for s.ctx.Err() == nil && len(s.queue) > 0 {
+				s.post(s.batch(<-s.queue))
 			}
-			if n := len(s.queue); n > 0 {
-				s.log.Warn("spans of calls were dropped at the stop", "spans", n)
-			}
+			s.dropped.Add(int64(len(s.queue)))
+			s.report(true)
 			return
+		default:
+		}
+		select {
+		case <-s.stop:
+		case first := <-s.queue:
+			s.post(s.batch(first))
+			s.report(false)
 		}
 	}
 }
 
-// post sends one span, and sends it again, as it is, after a failure that can
-// pass. The telemetry service counts the call of a span once, however often the
-// span comes.
-func (s *spanSender) post(body []byte) {
+// batch returns first and the spans that wait, up to spanBatch of them.
+func (s *spanSender) batch(first callSpan) []callSpan {
+	batch := []callSpan{first}
+	for len(batch) < spanBatch && len(s.queue) > 0 {
+		batch = append(batch, <-s.queue)
+	}
+	return batch
+}
+
+// report writes the line that counts the dropped spans, when there are any: at
+// most one in spanReport, and always when last is set. A count that waits for
+// that time goes with a later export, or with the stop.
+func (s *spanSender) report(last bool) {
+	n := s.dropped.Load()
+	if n == 0 || !last && time.Since(s.said) < spanReport {
+		return
+	}
+	s.dropped.Add(-n)
+	s.said = time.Now()
+	s.log.Warn("spans of calls were dropped", "spans", n)
+}
+
+// post sends the spans in one export, and sends it again, as it is, after a
+// failure that can pass. The telemetry service counts the call of a span once,
+// however often the span comes.
+func (s *spanSender) post(spans []callSpan) {
+	body := exportOf(spans)
 	for try := 0; ; try++ {
 		again, err := s.try(body)
 		if err == nil {
@@ -194,7 +232,7 @@ func (s *spanSender) post(body []byte) {
 			})
 			return
 		}
-		s.log.Warn("the span of a call was not sent", "error", err)
+		s.log.Warn("the spans of calls were not sent", "spans", len(spans), "error", err)
 		return
 	}
 }
@@ -236,7 +274,7 @@ type spannedCall struct {
 
 type spannedCallKey struct{}
 
-// around runs serve, which answers the call r of endpoint, and then sends the
+// around runs serve, which answers the call r of endpoint, and then queues the
 // span of the call, with the facts that serve added to facts. A request with no
 // spannedCall has no span.
 func around(w http.ResponseWriter, r *http.Request, endpoint string, facts *Facts, serve func(http.ResponseWriter)) {
@@ -274,7 +312,9 @@ func around(w http.ResponseWriter, r *http.Request, endpoint string, facts *Fact
 			status, down = 0, 0
 		}
 		failed := !whole || status >= http.StatusInternalServerError || left && answer.began
-		c.sender.send(callSpan(c, endpoint, trace, began, failed, facts, answered{status: status, up: read, down: down}))
+		// A later Add to facts changes no pair below this length.
+		c.sender.send(callSpan{spannedCall: c, endpoint: endpoint, trace: trace, began: began, ended: time.Now(), failed: failed,
+			facts: facts.pairs, answered: answered{status: status, up: read, down: down}})
 	}()
 	serve(answer)
 	whole = true
@@ -343,35 +383,72 @@ type answered struct {
 	up, down int64
 }
 
-// callSpan returns the export of the span of the call c of endpoint: a span of the trace of the call, below the span that trace
-// names, with a link that marks the Linker's span of the connection. Each span
-// has the link, whatever its parent: by the link alone the telemetry service
-// counts the call for the caller of the connection.
-func callSpan(c spannedCall, endpoint string, trace TraceParent, began time.Time, failed bool, facts *Facts, a answered) []byte {
-	str := func(k, v string) map[string]any {
-		return map[string]any{"key": k, "value": map[string]any{"stringValue": v}}
+// callSpan is what the span of one call states. It holds the plain facts of the
+// call, and the sender makes the JSON of them.
+type callSpan struct {
+	spannedCall
+	endpoint     string
+	trace        TraceParent
+	began, ended time.Time
+	failed       bool
+	facts        []Fact
+	answered
+}
+
+// exportOf returns the spans as one export of OTLP in JSON, with one resource
+// for each name of a service.
+func exportOf(spans []callSpan) []byte {
+	var names []string
+	of := map[string][]any{}
+	for _, sp := range spans {
+		if _, seen := of[sp.service]; !seen {
+			names = append(names, sp.service)
+		}
+		of[sp.service] = append(of[sp.service], sp.otlp())
 	}
+	resources := []any{}
+	for _, name := range names {
+		resources = append(resources, map[string]any{
+			"resource":   map[string]any{"attributes": []any{strAttr("service.name", name)}},
+			"scopeSpans": []any{map[string]any{"scope": map[string]any{"name": "sealab.service"}, "spans": of[name]}},
+		})
+	}
+	// A map of texts and numbers has a form in JSON.
+	body, _ := json.Marshal(map[string]any{"resourceSpans": resources})
+	return body
+}
+
+// strAttr is one attribute of OTLP in JSON with a text as its value.
+func strAttr(k, v string) map[string]any {
+	return map[string]any{"key": k, "value": map[string]any{"stringValue": v}}
+}
+
+// otlp returns the span in the form of OTLP: a span of the trace of the call,
+// below the span that trace names, with a link that marks the Linker's span of
+// the connection. Each span has the link, whatever its parent: by the link
+// alone the telemetry service counts the call for the caller of the connection.
+func (c callSpan) otlp() map[string]any {
 	num := func(k string, v int64) map[string]any {
 		return map[string]any{"key": k, "value": map[string]any{"intValue": strconv.FormatInt(v, 10)}}
 	}
 	attrs := []any{}
-	for _, f := range facts.pairs {
-		attrs = append(attrs, str(f.Key, f.Value))
+	for _, f := range c.facts {
+		attrs = append(attrs, strAttr(f.Key, f.Value))
 	}
 	// After the facts: a reader takes the last value of a key.
-	if a.status != 0 {
-		attrs = append(attrs, num("http.response.status_code", int64(a.status)))
+	if c.status != 0 {
+		attrs = append(attrs, num("http.response.status_code", int64(c.status)))
 	}
-	attrs = append(attrs, num("http.request.body.size", a.up), num("http.response.body.size", a.down))
+	attrs = append(attrs, num("http.request.body.size", c.up), num("http.response.body.size", c.down))
 	span := map[string]any{
-		"traceId":      trace.TraceID,
+		"traceId":      c.trace.TraceID,
 		"spanId":       NewSpanID(),
-		"parentSpanId": trace.SpanID,
-		"name":         endpoint,
+		"parentSpanId": c.trace.SpanID,
+		"name":         c.endpoint,
 		// The service serves the call: SPAN_KIND_SERVER.
 		"kind":              2,
-		"startTimeUnixNano": strconv.FormatInt(began.UnixNano(), 10),
-		"endTimeUnixNano":   strconv.FormatInt(time.Now().UnixNano(), 10),
+		"startTimeUnixNano": strconv.FormatInt(c.began.UnixNano(), 10),
+		"endTimeUnixNano":   strconv.FormatInt(c.ended.UnixNano(), 10),
 		"attributes":        attrs,
 		"links": []any{map[string]any{
 			"traceId":    c.connection.TraceID,
@@ -379,13 +456,8 @@ func callSpan(c spannedCall, endpoint string, trace TraceParent, began time.Time
 			"attributes": []any{map[string]any{"key": ConnectionLinkAttr, "value": map[string]any{"boolValue": true}}},
 		}},
 	}
-	if failed {
+	if c.failed {
 		span["status"] = map[string]any{"code": 2}
 	}
-	// A map of texts and numbers has a form in JSON.
-	body, _ := json.Marshal(map[string]any{"resourceSpans": []any{map[string]any{
-		"resource":   map[string]any{"attributes": []any{str("service.name", c.service)}},
-		"scopeSpans": []any{map[string]any{"scope": map[string]any{"name": "sealab.service"}, "spans": []any{span}}},
-	}}})
-	return body
+	return span
 }
