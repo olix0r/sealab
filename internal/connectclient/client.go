@@ -55,7 +55,7 @@ func DecodeError(answer []byte) *service.Error {
 // servicePath is the name of the service of discovery.
 const servicePath = "/sys/service"
 
-// Client asks on one realm socket, and keeps one connection to each service
+// Client asks on one realm socket, and keeps its connections to each service
 // that it calls.
 //
 // It is an http.RoundTripper for a request of the form
@@ -66,12 +66,18 @@ const servicePath = "/sys/service"
 // refusal's status and body, and so is a redirect of a server, as
 // unavailable.
 //
-// Over HTTP/2 a connection carries many calls, and the client asks for one more
-// only when each that it holds is full or ended. Over HTTP/1.1 it carries one,
-// so a call beside a held call asks for one more connection. Calls that find
-// nothing held that can carry them share one ask, and each stops waiting at the
-// end of its own context.
+// The client speaks HTTP/1.1, and HTTP/2 on a wire of h2c when HTTP2 asks for
+// it. Over HTTP/2 a connection carries many calls, and the client asks for one
+// more only when each that it holds is full or ended. Over HTTP/1.1 it carries
+// one, so a call beside a held call asks for one more connection. Calls that
+// find nothing held that can carry them share one ask, and each stops waiting
+// at the end of its own context.
 type Client struct {
+	// HTTP2 asks for HTTP/2 where the wire is h2c. It is for a caller that
+	// runs many calls at once on one name: each connection takes one of the
+	// name's places. Set it before the first call.
+	HTTP2 bool
+
 	socket, traceParent string
 
 	mu       sync.Mutex
@@ -89,7 +95,7 @@ func New(socket, traceParent string) *Client {
 
 // held is what a Client keeps of one service. Client.mu guards it.
 type held struct {
-	// conns are the connections of h2c.
+	// conns are the connections of HTTP/2.
 	conns []*http.ClientConn
 	// transport is the pool of the connections of HTTP/1.1, or nil.
 	transport *http.Transport
@@ -354,9 +360,10 @@ func (c *Client) start(ctx context.Context, path string, h *held) *asking {
 		var first chan *Conn
 		switch {
 		case err != nil:
-		case conn.Wire == WireH2C:
+		case conn.Wire == WireH2C && c.HTTP2:
 			cc, err = clientConn(ctx, conn)
-		case conn.Wire == WireHTTP1:
+		// Each server of h2c takes HTTP/1.1 too.
+		case conn.Wire == WireH2C, conn.Wire == WireHTTP1:
 			first = make(chan *Conn, 1)
 			first <- conn
 			pool = c.pool(path, first)
@@ -424,7 +431,7 @@ func (c *Client) pool(path string, first chan *Conn) *http.Transport {
 			if err != nil {
 				return nil, err
 			}
-			if conn.Wire != WireHTTP1 {
+			if conn.Wire == WireFrames || conn.Wire == WireH2C && c.HTTP2 {
 				conn.Close()
 				return nil, &Refusal{http.StatusServiceUnavailable, &service.Error{Code: service.Unavailable,
 					Message: "the server of " + path + " now speaks " + conn.Wire}}
@@ -434,7 +441,9 @@ func (c *Client) pool(path string, first chan *Conn) *http.Transport {
 		Protocols:          protocols,
 		DisableCompression: true,
 		// An HTTP/1.1 connection carries one call, and the calls that run at
-		// once each keep theirs.
+		// once each keep theirs. 32 is the bound on the connections to an
+		// address of sealab proxy, and so on the calls that it passes on at
+		// once for a kind without HTTP2.
 		MaxIdleConnsPerHost: 32,
 	}
 }

@@ -2,10 +2,11 @@
 
 `bench/` gives one small call on an open connection about 50 us from a process of the host to a plain socket, and about 105 us from a task of another realm through the Linker.
 Most of the difference that this note can reproduce is the protocol.
-The task row speaks HTTP/2, and the host row speaks HTTP/1.1.
+In the figures of this note, the task row speaks HTTP/2, and the host row speaks HTTP/1.1.
 
 The server of the calls rows takes deliveries of connect/v1, and it answers each with `h2c`.
-`internal/connectclient` speaks HTTP/2 on such a connection.
+`internal/connectclient` speaks HTTP/1.1 on such a connection, and HTTP/2 when its caller sets `Client.HTTP2`.
+The task row of `bench/` does not set it.
 The plain socket beside it gets HTTP/1.1 from `http.Transport`.
 
 ## The five parts
@@ -106,14 +107,9 @@ A queue of 256 spans holds less than 40 ms of calls at this rate.
 
 A call whose span is lost is not in the facts that the telemetry service counts for its caller.
 
-## Proposals
+## HTTP/1.1 from `connectclient`
 
-Neither is built.
-
-### HTTP/1.1 from `connectclient`
-
-This removes the bulk of the difference.
-`connectclient` speaks HTTP/1.1 also when the wire is `h2c`, which every server of `h2c` accepts.
+HTTP/1.1 removes the bulk of the difference.
 In two tasks, `http.Transport` with HTTP/1.1 takes 50 us, against 82 us for `connectclient` with HTTP/2, and the server's processor time is 44 us against 80 us.
 `connectclient` with HTTP/1.1 is not measured between two tasks.
 
@@ -126,7 +122,9 @@ The costs:
 - A client that ends one call closes its connection, and the next call asks again.
 - The pool keeps at most 32 idle connections of one service.
 
-A client that is not `connectclient` keeps HTTP/2.
+The kind `tinker` of `sealab proxy` runs up to 400 calls at once on one name, so it asks for HTTP/2.
+
+## Proposals
 
 ### Spans in batches
 
@@ -165,6 +163,9 @@ go test -run '^$' -bench CallSpanIntake -benchtime 500x ./internal/telemetry/
 
 The telemetry service kept its files in memory, with `TMPDIR=/tmp`, in 8 rounds.
 The ask for each call, `linker-ask-each-call`, has 6 rounds.
+
+The figures of the way of the task row are of `connectclient` with `Client.HTTP2`.
+`http1` of `BenchmarkCallCost` and `linker-http1-connectclient` of `BenchmarkCallCostTasks` are the same way without it.
 
 The benchmark between two tasks is in `bench/callcost_test.go`.
 The server is `TestCallCostServer` in a task of one realm, and the client is `BenchmarkCallCostTasks` in a task of a sibling realm.

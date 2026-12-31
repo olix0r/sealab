@@ -143,6 +143,11 @@ func BenchmarkCallCostTasks(b *testing.B) {
 	onLinker := func(name string) func(context.Context) (net.Conn, error) {
 		return func(ctx context.Context) (net.Conn, error) { return askFor(ctx, name) }
 	}
+	overHTTP2 := func() *connectclient.Client {
+		c := connectclient.New(realmSocket, "")
+		c.HTTP2 = true
+		return c
+	}
 	control := &http.Client{Transport: transport(false, onSocket), Timeout: time.Minute}
 	server := func() (u usage) {
 		resp, err := control.Get("http://sealab/Usage")
@@ -163,13 +168,14 @@ func BenchmarkCallCostTasks(b *testing.B) {
 		{"socket-http1", transport(false, onSocket), "http://sealab/Echo"},
 		{"socket-h2c", transport(true, onSocket), "http://sealab/Echo"},
 		// The way of the row "task" of bench.
-		{"linker-h2c-connectclient", connectclient.New(realmSocket, ""), "http://sealab/bench/Echo"},
+		{"linker-http1-connectclient", connectclient.New(realmSocket, ""), "http://sealab/bench/Echo"},
+		{"linker-h2c-connectclient", overHTTP2(), "http://sealab/bench/Echo"},
 		{"linker-h2c-transport", transport(true, onLinker("/bench")), "http://sealab/Echo"},
 		{"linker-http1", transport(false, onLinker("/bench")), "http://sealab/Echo"},
 		// An ask for each call: what one more connection costs.
 		{"linker-ask-each-call", &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return askFor(ctx, "/bench") }}, "http://sealab/Echo"},
-		{"handler-span", connectclient.New(realmSocket, ""), "http://sealab/rec/Echo"},
-		{"handler-no-span", connectclient.New(realmSocket, ""), "http://sealab/quiet/Echo"},
+		{"handler-span", overHTTP2(), "http://sealab/rec/Echo"},
+		{"handler-no-span", overHTTP2(), "http://sealab/quiet/Echo"},
 	} {
 		b.Run(c.name, func(b *testing.B) {
 			client := &http.Client{Transport: c.rt, Timeout: time.Minute}

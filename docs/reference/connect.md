@@ -63,7 +63,10 @@ Sealab-Wire: h2c
 | `frames` | [Frames](#a-tasks-connection). Only `/sys/task/Run` returns this value, including through [a bridge](#a-bridge). |
 
 Every HTTP server accepts HTTP/1.1.
-A client speaks HTTP/2 only when the header value is `h2c`.
+On `h2c`, the client chooses HTTP/1.1 or HTTP/2.
+On `http/1.1`, it speaks HTTP/1.1.
+sealab's Go client speaks HTTP/1.1, unless its caller asks for HTTP/2.
+`sealab proxy` asks for HTTP/2 for its calls of `tinker`.
 The server provides this value rather than the service description, which avoids a second call and ensures the value matches the instance handling the connection.
 
 A client keeps any bytes it reads after the `101` response head, because the server sent them.
@@ -163,7 +166,8 @@ Those libraries also treat `POST /` as a call to the endpoint when `rest` names 
 For example, after an ask for `/svc/messages/Messages`, `GET /` describes `messages` and `POST /` calls `Messages`.
 A call uses `POST /ENDPOINT` with its body and can include a rest below the endpoint.
 An error response uses the same body format as a refusal.
-A client reuses the connection for each call to the service.
+A client reuses a connection for later calls to the service.
+A connection of HTTP/1.1 carries one call at a time, so each call in flight has a connection of its own.
 A server can close an idle connection, and the client then sends a new ask on a new connection.
 A server using package `service` closes a connection after 2 minutes with no running call, and a server using `sealab.serve` closes a connection after 30 seconds with no running call.
 The Linker closes a connection to a name that it serves itself after 15 minutes of inactivity.
@@ -330,7 +334,7 @@ Upgrade: sealab-connect/1
 Sealab-Wire: h2c
 ```
 
-The client then sends the HTTP/2 preface and `POST /Messages`, and the server responds on the same connection.
+The client then sends `POST /Messages` in HTTP/1.1, or the HTTP/2 preface and then the call, and the server responds on the same connection.
 
 ## Open
 

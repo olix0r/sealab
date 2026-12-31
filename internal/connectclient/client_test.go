@@ -53,15 +53,27 @@ func do(t *testing.T, c *Client, method, path, body string) (int, string) {
 }
 
 // The ask names the service and the request names the endpoint. The wire of
-// the 101 gives the protocol, and one connection serves each later call to the
-// service. On h2c, calls that start at once share one ask.
+// the 101 and the client's option give the protocol, and one connection serves
+// each later call to the service. On HTTP/2, calls that start at once share one
+// ask.
 func TestACallAsksForItsServiceAndReusesTheConnection(t *testing.T) {
-	for wire, proto := range map[string]string{"h2c": "HTTP/2.0", "http/1.1": "HTTP/1.1"} {
+	for _, row := range []struct {
+		wire  string
+		http2 bool
+		proto string
+	}{
+		{"h2c", false, "HTTP/1.1"},
+		{"h2c", true, "HTTP/2.0"},
+		{"http/1.1", false, "HTTP/1.1"},
+		{"http/1.1", true, "HTTP/1.1"},
+	} {
+		wire, proto := row.wire, row.proto
 		l := connecttest.New(t)
 		l.Serve("/svc/a", wire, echo)
 		l.Serve("/svc/b", wire, echo)
 		c := newClient(t, l)
-		if wire == "h2c" {
+		c.HTTP2 = row.http2
+		if proto == "HTTP/2.0" {
 			var wg sync.WaitGroup
 			for range 10 {
 				wg.Go(func() { do(t, c, "POST", "/svc/a/One", "hi") })
@@ -97,6 +109,7 @@ func TestACallRunsBesideAHeldOne(t *testing.T) {
 			}
 		}))
 		c := newClient(t, l)
+		c.HTTP2 = wire == "h2c"
 		req, _ := http.NewRequest("POST", "http://sealab/s/Hold", nil)
 		held, err := (&http.Client{Transport: c}).Do(req)
 		if err != nil {
@@ -112,17 +125,20 @@ func TestACallRunsBesideAHeldOne(t *testing.T) {
 
 // A connection that ends is asked for again.
 func TestACutConnectionIsAskedForAgain(t *testing.T) {
-	l := connecttest.New(t)
-	l.Serve("/s", "h2c", echo)
-	c := newClient(t, l)
-	do(t, c, "POST", "/s/One", "")
-	l.Cut()
-	time.Sleep(50 * time.Millisecond)
-	if status, _ := do(t, c, "POST", "/s/One", ""); status != 200 {
-		t.Errorf("status %d", status)
-	}
-	if n := len(l.Asks()); n != 2 {
-		t.Errorf("%d asks, want 2", n)
+	for _, http2 := range []bool{false, true} {
+		l := connecttest.New(t)
+		l.Serve("/s", "h2c", echo)
+		c := newClient(t, l)
+		c.HTTP2 = http2
+		do(t, c, "POST", "/s/One", "")
+		l.Cut()
+		time.Sleep(50 * time.Millisecond)
+		if status, _ := do(t, c, "POST", "/s/One", ""); status != 200 {
+			t.Errorf("HTTP2 %v: status %d", http2, status)
+		}
+		if n := len(l.Asks()); n != 2 {
+			t.Errorf("HTTP2 %v: %d asks, want 2", http2, n)
+		}
 	}
 }
 
@@ -359,6 +375,7 @@ func TestForwardPassesTheCallOnTheConnection(t *testing.T) {
 			w.Header().Set("Sealab-Facts", "{}")
 		}))
 		c := newClient(t, l)
+		c.HTTP2 = wire == "h2c"
 		relay := Forward(c)
 		var mu sync.Mutex
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -500,7 +517,9 @@ func TestForwardPassesAnAnswerThatComesBeforeTheBodyEnds(t *testing.T) {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			io.WriteString(w, "too large")
 		}))
-		relay := Forward(newClient(t, l))
+		c := newClient(t, l)
+		c.HTTP2 = wire == "h2c"
+		relay := Forward(c)
 		returned := make(chan struct{})
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer close(returned)
@@ -538,6 +557,7 @@ func TestForwardKeepsTheConnectionWhenItsClientClosesItsOwn(t *testing.T) {
 	l := connecttest.New(t)
 	l.Serve("/m", "h2c", echo)
 	c := newClient(t, l)
+	c.HTTP2 = true
 	do(t, c, "POST", "/m/One", "")
 	relay := Forward(c)
 	var wg sync.WaitGroup

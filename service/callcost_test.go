@@ -91,8 +91,8 @@ func served(b *testing.B, srv *http.Server, bare bool) string {
 
 // throughClient returns a client of the server on socket that is
 // internal/connectclient, with a stand-in of the Linker that hands its
-// connection to the server.
-func throughClient(b *testing.B, socket string) *http.Client {
+// connection to the server. http2 is the client's option.
+func throughClient(b *testing.B, socket string, http2 bool) *http.Client {
 	b.Helper()
 	l := connecttest.New(b)
 	l.Raw("/bench", func(conn net.Conn, _ *bufio.Reader) {
@@ -116,6 +116,7 @@ func throughClient(b *testing.B, socket string) *http.Client {
 		}
 	})
 	c := connectclient.New(l.Socket, "")
+	c.HTTP2 = http2
 	b.Cleanup(c.Close)
 	return &http.Client{Transport: c, Timeout: time.Minute}
 }
@@ -150,19 +151,21 @@ func cpuTime(b *testing.B) time.Duration {
 }
 
 // BenchmarkCallCost is the round trip of the way of the row "task" of bench,
-// "full", and of the same way with one part taken away. "no-h2" also has no
-// connectclient: compare it with "no-connectclient".
+// "http1", of the same way over HTTP/2, "full", and of "full" with one part
+// taken away. "no-h2" also has no connectclient: compare it with
+// "no-connectclient".
 func BenchmarkCallCost(b *testing.B) {
 	const url = "http://sealab/bench/Echo"
 	newServer := func() *http.Server { return service.NewServer(smallAnswer) }
 	b.Run("plain-http1", func(b *testing.B) { callsOf(b, onPlain(b, smallAnswer, false), url) })
 	b.Run("plain-h2c", func(b *testing.B) { callsOf(b, onPlain(b, smallAnswer, true), url) })
-	b.Run("full", func(b *testing.B) { callsOf(b, throughClient(b, served(b, newServer(), false)), url) })
-	b.Run("no-wrapper", func(b *testing.B) { callsOf(b, throughClient(b, served(b, newServer(), true)), url) })
+	b.Run("http1", func(b *testing.B) { callsOf(b, throughClient(b, served(b, newServer(), false), false), url) })
+	b.Run("full", func(b *testing.B) { callsOf(b, throughClient(b, served(b, newServer(), false), true), url) })
+	b.Run("no-wrapper", func(b *testing.B) { callsOf(b, throughClient(b, served(b, newServer(), true), true), url) })
 	b.Run("no-timeouts", func(b *testing.B) {
 		srv := newServer()
 		srv.ReadHeaderTimeout, srv.IdleTimeout = 0, 0
-		callsOf(b, throughClient(b, served(b, srv, false)), url)
+		callsOf(b, throughClient(b, served(b, srv, false), true), url)
 	})
 	b.Run("no-connectclient", func(b *testing.B) {
 		socket := served(b, newServer(), false)
@@ -214,7 +217,7 @@ func BenchmarkCallSpan(b *testing.B) {
 			h := service.Handler(service.Service{Name: "bench", Description: "d", Unrecorded: c.unrecorded, Endpoints: []service.Endpoint{
 				{Name: "Echo", Description: "d", Call: service.Stream(smallAnswer)},
 			}})
-			callsOf(b, throughClient(b, served(b, service.NewServer(h), false)), "http://sealab/bench/Echo")
+			callsOf(b, throughClient(b, served(b, service.NewServer(h), false), true), "http://sealab/bench/Echo")
 			b.ReportMetric(float64(drops.Load()), "dropped")
 			b.ReportMetric(float64(got.Load()), "spans-received")
 		})

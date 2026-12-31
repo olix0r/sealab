@@ -97,6 +97,10 @@ type Kind struct {
 	// MaxConnections. A kind whose client runs many calls at once, each on a
 	// connection of its own, sets a higher bound.
 	Connections int
+	// HTTP2 asks the realm's service for HTTP/2 (connectclient.Client.HTTP2),
+	// for a kind whose client runs so many calls at once that a connection for
+	// each would take much of the places of the service's name.
+	HTTP2 bool
 	// Failure is the body of an error in the provider's own error format,
 	// for a status, a code and one message. The code is sealab's own, or the
 	// proxy's: a form that has no member for it leaves it out. Nil is for
@@ -205,6 +209,7 @@ var Kinds = []Kind{{
 	Address:        "127.0.0.1:11813",
 	Calls:          tinkerCalls(),
 	Connections:    TinkerConnections,
+	HTTP2:          true,
 	Failure:        tinkerFailure,
 	Handler:        relayHandler,
 }}
@@ -344,8 +349,9 @@ func serve(ln net.Listener, k Kind, h http.Handler, still time.Duration) *http.S
 // of /NAME/ENDPOINT of that call with that query, also when the call of the
 // provider is a GET. The body and the answer pass as they arrive, on a
 // connection to the service. A call holds at most 64 KiB of an answer that the
-// client has not read, in HTTP/2's window and in the proxy's copy, and on
-// HTTP/2 at most 512 KiB of the body, one frame of the server's largest size.
+// client has not read, in the proxy's copy and, on HTTP/2, in its window, and
+// on HTTP/2 at most 512 KiB of the body, one frame of the server's largest
+// size.
 // The hop is framed anew.
 // An error of sealab's own reaches the client in the provider's format; see
 // translator. The handler answers every other request itself, in the
@@ -921,11 +927,17 @@ func Run(ctx context.Context, c Config) (int, error) {
 		}
 		chosenFor[i] = chosen{name, named}
 	}
-	ctx = connectclient.With(ctx, variable(c.Environ, service.TraceEnv))
+	trace := variable(c.Environ, service.TraceEnv)
+	ctx = connectclient.With(ctx, trace)
 	connect := connectclient.From(ctx, c.Socket)
 	defer connect.Close()
-	// upstream is how a call passes on.
+	// upstream is how a call passes on, and shared how a call of a kind with
+	// HTTP2 does.
 	upstream := connectclient.Forward(connect)
+	many := connectclient.New(c.Socket, trace)
+	many.HTTP2 = true
+	defer many.Close()
+	shared := connectclient.Forward(many)
 	held, sig, err := discover(ctx, c)
 	if sig != nil {
 		return signalStatus(sig), nil
@@ -985,7 +997,11 @@ func Run(ctx context.Context, c Config) (int, error) {
 			fmt.Fprintf(c.Stderr, "%s: the kind %s is not served: %v\n", Name, k.Name, err)
 			continue
 		}
-		srv := serve(ln, k, k.Handle(upstream, service, notes), linker.StillTimeout)
+		to := upstream
+		if k.HTTP2 {
+			to = shared
+		}
+		srv := serve(ln, k, k.Handle(to, service, notes), linker.StillTimeout)
 		defer srv.Close()
 	}
 	if readErr != nil {

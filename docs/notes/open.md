@@ -157,6 +157,12 @@ Nobody tried these points.
   Its rules would be a fourth file of the project.
 - **A reviewer of another harness.** This project's briefs name one harness.
 
+## Connect
+
+- **A negotiation in the ask.** A client could list the protocols that it wants in the ask, and the server pick one, as ALPN does.
+  This changes `CONNECT`, so the Linker, `service`, the tether and the bridge change together.
+  It is worth it when a server must choose by its caller; today none does.
+
 ## A bridge
 
 `docs/reference/bridge.md` describes a bridge.

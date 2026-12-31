@@ -444,10 +444,10 @@ var smallAnswer = http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request)
 })
 
 // serveCalls is the service of the calls rows. A task of another realm reaches
-// the name bench through the Linker, and speaks HTTP/2 on the connection that
-// the server takes as a delivery of connect/v1. A process of the host reaches
-// the plain socket beside it, and speaks HTTP/1.1. So the rows compare the two
-// protocols too: docs/notes/call-cost.md.
+// the name bench through the Linker, on a connection that the server takes as a
+// delivery of connect/v1. A process of the host reaches the plain socket beside
+// it. Both speak HTTP/1.1, as a client of sealab does unless it asks for HTTP/2:
+// docs/notes/call-cost.md.
 func serveCalls(cpus string) error {
 	list, err := cpuList(cpus)
 	if err != nil {

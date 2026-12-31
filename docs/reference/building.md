@@ -170,7 +170,7 @@ The program builds itself as a static binary, and that binary is the workload in
 
 For the calls rows, `task` and `sandbox` call the service from a task of another realm through the Linker.
 `bare` calls the same server on a plain socket of its task.
-Through the Linker the calls speak HTTP/2, and on the plain socket HTTP/1.1: [the cost of a call](../notes/call-cost.md).
+The calls speak HTTP/1.1, through the Linker and on the plain socket: [the cost of a call](../notes/call-cost.md).
 `podman` has no Linker.
 
 ### The method

@@ -823,7 +823,9 @@ A kind whose client does not send a warm-up has no warm-up path.
    It finds the realm socket as the command line does: a nonempty `SEALAB_SOCKET`, else `/run/sealab/sealab.sock` if it exists, else the host's socket under `XDG_RUNTIME_DIR`.
    For `tinker`, it maps `GET /api/v1/get_server_capabilities?<query>` to `POST /GetServerCapabilities?<query>` and `GET /api/v1/samplers/ID?<query>` to `POST /Samplers?id=ID&<query>`.
    The proxy forwards the query as-is, and the service decides which query parameters an endpoint accepts.
-   Request bodies and answers stream as they arrive over the connection from the proxy to the service, and the proxy buffers at most 64 KiB of an unread answer.
+   Request bodies and answers stream as they arrive over a connection from the proxy to the service, and the proxy buffers at most 64 KiB of an unread answer.
+   The proxy speaks HTTP/1.1 to the service, so each call in flight has a connection of its own.
+   For `tinker`, it asks for HTTP/2, where many calls share a connection.
    End-to-end headers pass in both directions.
    Hop-by-hop headers pass in neither direction, and no request header whose name starts with `Sealab-` (in any letter case) passes.
    The `anthropic` address answers `HEAD /api/hello`, exactly, with 200.

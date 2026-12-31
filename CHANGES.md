@@ -10,6 +10,14 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-31: a client of connect/v1 speaks HTTP/1.1 unless its caller asks for HTTP/2
+
+### New
+
+On a connection whose `Sealab-Wire` is `h2c`, the Go client of sealab speaks HTTP/1.1, unless its caller asks for HTTP/2.
+A call in flight then holds a connection of its own, where calls on HTTP/2 share one.
+A server needs no change, since a server that answers `h2c` accepts both.
+
 ## 2026-12-31: a server of `service` sends the spans of its calls in batches
 
 ### New

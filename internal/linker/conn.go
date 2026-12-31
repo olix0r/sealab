@@ -23,8 +23,8 @@ import (
 
 // DefaultMaxConnections is the default bound on the open connections to one
 // realm socket, the same for every realm and counted for each realm apart, as
-// docs/realm-contract.md, "The socket", says. A client holds one kept
-// connection, and the harness of a model holds one for a whole run; a realm
+// docs/realm-contract.md, "The socket", says. A client that makes one call at
+// a time holds one kept connection, and the harness of a model holds one for a whole run; a realm
 // that runs tools in parallel holds a few more. The figure leaves a wide
 // margin above that and bounds a realm that opens connections in a loop.
 const DefaultMaxConnections = 256

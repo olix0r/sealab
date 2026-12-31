@@ -143,7 +143,7 @@ func TestOneRefusalAnswersEachCallThatWaits(t *testing.T) {
 	}
 }
 
-// A connection of h2c whose streams are all taken leaves a later call to one
+// A connection of HTTP/2 whose streams are all taken leaves a later call to one
 // more connection, and does not hold it back.
 func TestAFullConnectionLeavesACallToOneMore(t *testing.T) {
 	l := connecttest.New(t)
@@ -153,6 +153,7 @@ func TestAFullConnectionLeavesACallToOneMore(t *testing.T) {
 		<-release
 	}))
 	c := newClient(t, l)
+	c.HTTP2 = true
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	// The server of Go takes 250 streams on a connection.
@@ -190,6 +191,7 @@ func TestAnAnswerThatIsNotReadIsBounded(t *testing.T) {
 			}
 		}))
 		c := newClient(t, l)
+		c.HTTP2 = wire == "h2c"
 		resp, err := post(c, t.Context(), "/s/Big")
 		if err != nil {
 			t.Fatal(err)
@@ -257,28 +259,39 @@ func TestARefusalAfterAnAnswerIsTheAnswerOfTheCall(t *testing.T) {
 	}
 }
 
-// A server that speaks another wire at a later ask of HTTP/1.1 is unavailable
-// to that call, and the call after it speaks the new wire.
+// A later ask of HTTP/1.1 can give h2c. A client that speaks HTTP/1.1 there
+// goes on. One that asks for HTTP/2 answers that call as unavailable, and the
+// call after it speaks HTTP/2.
 func TestAServerWhoseWireChangesIsAskedForAnew(t *testing.T) {
-	l := connecttest.New(t)
-	release := make(chan struct{})
-	defer close(release)
-	l.Serve("/s", "http/1.1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.(http.Flusher).Flush()
-		<-release
-	}))
-	c := newClient(t, l)
-	held, err := post(c, t.Context(), "/s/Hold")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer held.Body.Close()
-	l.Serve("/s", "h2c", echo)
-	if status, got := do(t, c, "POST", "/s/One", ""); status != 503 || !strings.Contains(got, "now speaks h2c") {
-		t.Errorf("%d %q", status, got)
-	}
-	if status, got := do(t, c, "POST", "/s/One", ""); status != 200 || !strings.HasPrefix(got, "HTTP/2.0|") {
-		t.Errorf("%d %q", status, got)
+	for _, http2 := range []bool{false, true} {
+		l := connecttest.New(t)
+		release := make(chan struct{})
+		defer close(release)
+		l.Serve("/s", "http/1.1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.(http.Flusher).Flush()
+			<-release
+		}))
+		c := newClient(t, l)
+		c.HTTP2 = http2
+		held, err := post(c, t.Context(), "/s/Hold")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer held.Body.Close()
+		l.Serve("/s", "h2c", echo)
+		status, got := do(t, c, "POST", "/s/One", "")
+		if !http2 {
+			if status != 200 || !strings.HasPrefix(got, "HTTP/1.1|") {
+				t.Errorf("HTTP2 %v: %d %q", http2, status, got)
+			}
+			continue
+		}
+		if status != 503 || !strings.Contains(got, "now speaks h2c") {
+			t.Errorf("HTTP2 %v: %d %q", http2, status, got)
+		}
+		if status, got := do(t, c, "POST", "/s/One", ""); status != 200 || !strings.HasPrefix(got, "HTTP/2.0|") {
+			t.Errorf("HTTP2 %v: %d %q", http2, status, got)
+		}
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
 	"tangled.org/olix0r.net/sealab/internal/inference/anthropic"
+	"tangled.org/olix0r.net/sealab/internal/inference/tinker"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -84,6 +85,55 @@ func TestTheProxyAsksForTheModel(t *testing.T) {
 	for _, a := range l.Asks() {
 		if got := a.Header.Get(service.TraceHeader); got != connectTrace {
 			t.Errorf("the ask for %s has Traceparent %q", a.Path, got)
+		}
+	}
+}
+
+// The client of tinker runs hundreds of calls at once on one name, so its calls
+// share connections of HTTP/2. A call of another kind goes on HTTP/1.1.
+func TestTheKindTinkerAloneCallsItsServiceOnHTTP2(t *testing.T) {
+	l := connecttest.New(t)
+	l.Discovery(`{"services":[]}`, map[string]string{
+		"/s": `{"entries":[{"service":"/s/messages","protocol":"` + anthropic.Protocol + `"},{"service":"/s/tinker","protocol":"` + tinker.Protocol + `"}]}`,
+	})
+	answer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, r.Proto) })
+	l.Serve("/s/messages", "h2c", answer)
+	l.Serve("/s/tinker", "h2c", answer)
+	r := newRun(t, l.Socket, `while [ ! -e "$DIR/done" ]; do sleep 0.05; done`)
+	r.c.Require = []string{"anthropic", "tinker"}
+	ended := make(chan error, 1)
+	go func() {
+		_, err := Run(t.Context(), r.c)
+		ended <- err
+	}()
+	defer func() {
+		os.WriteFile(r.path("done"), nil, 0o600)
+		if err := <-ended; err != nil {
+			t.Error(err)
+		}
+	}()
+	for _, c := range []struct{ kind, path, want string }{
+		{"anthropic", "/v1/messages", "HTTP/1.1"},
+		{"tinker", "/api/v1/asample", "HTTP/2.0"},
+	} {
+		k := r.c.kinds[slices.IndexFunc(r.c.kinds, func(k Kind) bool { return k.Name == c.kind })]
+		client := dialing(k.Network, k.LocalAddress(r.c.Dir))
+		client.Timeout = 10 * time.Second
+		var resp *http.Response
+		var err error
+		for range 100 {
+			if resp, err = client.Post("http://localhost"+c.path, "application/json", strings.NewReader("{}")); err == nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v; %s", c.kind, err, r.errput())
+		}
+		got, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if string(got) != c.want {
+			t.Errorf("%s: %d %q, want %q", c.kind, resp.StatusCode, got, c.want)
 		}
 	}
 }
