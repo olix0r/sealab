@@ -95,7 +95,6 @@ The unit of such a task is the unit of "A task", with these differences:
   `ignore-cgroups`: `runsc` makes no cgroup, and its processes stay in the unit of the task, where the limits of the realm bind them and a stop or a kill of the unit ends them.
   `host-uds=open`: the task connects to its socket, which a process of the host holds.
   `host-uds=all` in its place for a task that serves a name, so that the host connects to the socket that the task binds, and for an attached task.
-  `network=host` for a task with tethers: the task uses the network stack of the host's kernel in the task's network namespace, which `sealab-tether` makes.
 - The image `sealab` comes to `/run/sealab-bin` by a bind, read-only.
   podman gives an image mount to the runtime as a mount of the type `overlay`, and `runsc` does not make it.
   So the unit's shell mounts the image with `podman image mount` and gives the run a bind of that mount.
@@ -107,14 +106,15 @@ The unit of such a task is the unit of "A task", with these differences:
 - The unit unmounts the image and the parts in `ExecStopPost`, after the processes of the task end.
   The shell unmounts the image only when it cannot write the mark of that mount.
   It unmounts nothing else, because systemd can kill it at any point.
-  When the Runner starts, it removes the directory in `sandbox.d` of each task that has no unit.
   A stop signals the unit's main process, which is `podman unshare` and not the shell.
   systemd then kills the shell, so a stop between the mount of the image and the mark of that mount leaves the image mounted.
   A `SIGKILL` between the two leaves it mounted too.
   So does one between the removal of the mark and the unmount.
+  When the Runner starts, it removes the directory in `sandbox.d` of each task that has no unit.
 - Before the start, the Runner asks the host whether `runsc` is a regular file that the Runner can run, as it asks for `sealab-tether`.
   When it is not, the Runner logs the path, and the task fails at its start with status 5 and one line in its log that names the path.
   A task for which podman does not mount the image `sealab` fails at its start with status 5 too, and its log holds what podman said and then one line of sealab that says so.
+  A start that cannot mark its mount of the image `sealab` fails as a task with status 5 too, and one line in its log says so.
   A task with a part of a volume that the shell cannot bind fails at its start with status 5 too, and one line in its log names `/vol/NAME`.
 - A start under `sandbox` that names a device is refused.
 

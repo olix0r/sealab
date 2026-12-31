@@ -185,6 +185,17 @@ in
       '';
     };
 
+    runscPackage = mkOption {
+      type = types.nullOr types.package;
+      default = null;
+      example = lib.literalExpression "pkgs.gvisor";
+      description = ''
+        The package of gVisor's `runsc`, with `bin/runsc`, under which each
+        task under `sandbox` runs. With null, the Runner has no `runsc`, and
+        sealab refuses `sandbox`.
+      '';
+    };
+
     hostPrograms = mkOption {
       type = types.str;
       default = "/usr/bin";

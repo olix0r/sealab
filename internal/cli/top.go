@@ -19,13 +19,13 @@ import (
 const topViewHelp = `Watch realms, tasks and their telemetry in a terminal.
 
 The command fills the terminal with the tree of realms and tasks, with the
-id, name, state, image, network, devices, processor, processor time,
-memory, model calls, tokens and model of each line.
+id, name, state, image, sandbox mark, network, devices, processor,
+processor time, memory, model calls, tokens and model of each line.
 ID is the id of a realm, a task or a daemon, and is empty for /.
 NAME holds the indentation of the tree and the name alone: the name of a
 realm and "/", the label of a task, or "&" and the name of a daemon. A task
 with no label has an empty NAME. A narrow terminal drops DEV first, then IMAGE,
-NET, ID, MODEL, IN, OUT, CALLS, TIME, CPU, MEM and STATE, and NAME stays.
+NET, BOX, ID, MODEL, IN, OUT, CALLS, TIME, CPU, MEM and STATE, and NAME stays.
 It reads the host and changes nothing.
 The mark in the corner blinks while a task runs, and plays for a busy Linker.
 The colors are those of the terminal's theme; NO_COLOR turns them off.
@@ -33,12 +33,18 @@ STATE is short: run, stop, exit, fail, lost, or the first 4 letters of another
 state. For a daemon that waits it is the time to its next start, as 45s, 12m,
 3h or 13d, in the color of a failure after a run that failed, and never when
 it has no next time.
+BOX is ▣ on the line of each realm under sandbox, and of each task and daemon
+of such a realm, also in a realm below it, and else empty. No list says that
+a task's own start put it under sandbox, so such a task in a plain realm has
+an empty BOX.
 NET marks the network of a line: ⇄ for a network and ⇢ for tethers, and
 ⇄⇢ on the line of a realm that holds both. A blank NET of a task or a daemon
 means neither. The view does not know the network of the task that it runs in,
 so NET is blank there too. DEV holds the words of the devices of a task or a
-daemon, and IMAGE the word of its image in its realm. For a realm, DEV is ▣
-when it holds a device, and IMAGE is blank.
+daemon, and IMAGE the word of its image in its realm. For a realm, DEV is the
+word of its device, or the first word and +N when it holds N more, as kvm+1,
+and IMAGE is blank. A realm that shares its line with its one task or daemon
+shows the image, the network and the devices of that task or daemon.
 A daemon whose task starts or runs has one line, with the use of that task,
 and the tasks that the task ran stand below it. The key i gives the state of a
 daemon in words, the names that it serves, and the networks, the tethers and

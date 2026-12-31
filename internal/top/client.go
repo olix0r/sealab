@@ -133,6 +133,9 @@ type realm struct {
 	Devices []holdDevice `json:"devices"`
 	// Tethered says that the realm holds a tether.
 	Tethered bool `json:"tethered"`
+	// Sandbox says that the realm is under sandbox, by its own member or by
+	// that of a realm above.
+	Sandbox bool `json:"sandbox"`
 	// MemoryBytes and CPUUsec are the realm's own figures, counted for it
 	// with every task and realm below it; they are nil when the list gives
 	// none.
@@ -210,6 +213,8 @@ type snapshot struct {
 	// self is the id of the caller's task at a task's socket, or empty on
 	// the host.
 	self string
+	// sandboxed says that the realm of that task is under sandbox.
+	sandboxed bool
 	// services are the names that the socket lists, with their protocols.
 	services []listedService
 }
@@ -248,7 +253,8 @@ func (c *client) lists(ctx context.Context, at time.Time) (*snapshot, error) {
 		// Realm says where the caller is: on a task's socket, Task is the
 		// caller's task; on the host it is absent.
 		Realm *struct {
-			Task string `json:"task"`
+			Task    string `json:"task"`
+			Sandbox bool   `json:"sandbox"`
 		} `json:"realm"`
 		Services []struct {
 			Service  string `json:"service"`
@@ -267,7 +273,7 @@ func (c *client) lists(ctx context.Context, at time.Time) (*snapshot, error) {
 		return nil, err
 	}
 	if listing.Realm != nil {
-		s.self = listing.Realm.Task
+		s.self, s.sandboxed = listing.Realm.Task, listing.Realm.Sandbox
 	}
 	for _, svc := range listing.Services {
 		s.services = append(s.services, listedService{svc.Service, svc.Protocol})

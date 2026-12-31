@@ -494,7 +494,7 @@ func (v *view) fillTree() {
 		if n := v.hiddenBy[l.key]; n > 0 {
 			more = " +" + strconv.Itoa(n)
 		}
-		cells := []string{id, l.nameCell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), cell(l.imageOf(), maxImage), l.networkOf(), cell(l.devicesOf(), maxDevices), "-", "-", "-", "-", "-", "-", "-"}
+		cells := []string{id, l.nameCell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), cell(l.imageOf(), maxImage), l.boxOf(), l.networkOf(), cell(l.devicesOf(), maxDevices), "-", "-", "-", "-", "-", "-", "-"}
 		if l.use.hasCPU {
 			cells[colCPU] = fmt.Sprintf("%.0f%%", l.use.cpu*100)
 		}
@@ -955,10 +955,10 @@ const (
 // treeHead names the tree's columns, and treeStays is the order in which
 // they stay on a narrow pane: the name, the state, the memory, the processor
 // and the time, then the calls, the tokens out and in, the model, the id, the
-// network, the image and the devices.
+// sandbox mark, the network, the image and the devices.
 var (
-	treeHead  = [13]string{"ID", "NAME", "STATE", "IMAGE", "NET", "DEV", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL"}
-	treeStays = []int{colName, colState, colMem, colCPU, colTime, colCalls, colOut, colIn, colModel, colID, colNet, colImage, colDev}
+	treeHead  = [14]string{"ID", "NAME", "STATE", "IMAGE", "BOX", "NET", "DEV", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL"}
+	treeStays = []int{colName, colState, colMem, colCPU, colTime, colCalls, colOut, colIn, colModel, colID, colBox, colNet, colImage, colDev}
 )
 
 // The columns of the tree, in the order that they show.
@@ -967,6 +967,7 @@ const (
 	colName
 	colState
 	colImage
+	colBox
 	colNet
 	colDev
 	colCPU
@@ -1207,8 +1208,17 @@ func (l line) networkOf() string {
 	return l.network
 }
 
+// boxOf is the text of the column BOX: sandboxMark for a line under sandbox,
+// and else empty.
+func (l line) boxOf() string {
+	if l.sandboxed {
+		return sandboxMark
+	}
+	return ""
+}
+
 // devicesOf is the text of the column DEV: the words of the devices of a task or
-// a daemon, or "-" for one with none, and heldDevice for a realm that holds one.
+// a daemon, or "-" for one with none, and the text of firstWord for a realm.
 func (l line) devicesOf() string {
 	switch {
 	case l.one != nil:

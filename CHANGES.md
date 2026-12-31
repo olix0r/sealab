@@ -21,6 +21,42 @@ The machine of the gate holds `runsc`, so a run of `ci/gate` runs in it the test
 With no run under way, build the machine and fill the volume `machine` again, as `docs/reference/building.md`, "The gate", says.
 Until then those tests skip.
 
+## 2026-12-31: the tree of `top` shows what runs under `sandbox`
+
+### New
+
+The tree of `sealab top` has a column `BOX`, right after `IMAGE`.
+It holds `▣` on the line of each realm under `sandbox`, and on the line of each task and daemon of such a realm, also in a realm below it, and is empty on the other lines.
+A task that its own start put under `sandbox` in a plain realm has no `▣`, because no list says so.
+The column `DEV` no longer holds `▣`.
+The line of a realm shows the words of its devices in `DEV`: one word, or the first and `+N` when it holds more, as in `kvm+1`.
+A realm that shares its line with its one task or daemon, as `lab#lead`, shows the devices of that task or daemon there, as before.
+
+## 2026-12-31: a host from the Nix modules can run tasks under `sandbox`
+
+### New
+
+The option `services.sealab.runscPackage` of the NixOS module and of the home-manager module gives the Runner the `bin/runsc` of a package, such as `pkgs.gvisor`.
+The default is null: the Runner then has no `runsc`, and sealab refuses `--sandbox`, as before.
+
+### Do
+
+To run tasks under `sandbox` on a host with a module, set `services.sealab.runscPackage = pkgs.gvisor;`, and apply the configuration.
+
+### Going back
+
+Remove `services.sealab.runscPackage` from the configuration before you go back to an earlier sealab, whose modules have no such option.
+
+## 2026-12-31: a task under `sandbox` with a tether uses gVisor's own network stack
+
+### New
+
+A task under `sandbox` with a tether uses gVisor's own network stack, and no longer makes socket calls to the host's kernel.
+The kinds of socket that it can open are those of gVisor's stack.
+Under `sandbox`, a UDP datagram that a tether refuses gets no answer and no error, and the tether writes its fact.
+The tether bounds the rate of these facts (`tether/docs/reference.md`, "The facts").
+Without `sandbox`, the send of such a datagram succeeds too, and a socket with a fixed peer reads the tether's ICMP error at a later call, when the tether sends one (`tether/docs/reference.md`, "UDP").
+
 ## 2026-12-30: the gate runs the podman and systemd tests in a virtual machine
 
 ### New

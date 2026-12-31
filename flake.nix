@@ -106,6 +106,12 @@
         inherit self nixpkgs;
       };
 
+      # The option `runscPackage` gives the Runner's unit its flag
+      # (`nix/runsc-test.nix`). It needs no machine.
+      checks.x86_64-linux.runsc = import ./nix/runsc-test.nix {
+        inherit self nixpkgs;
+      };
+
       # Two machines, and a daemon with an `in` rule that the second one
       # calls (`nix/tether-test.nix`).
       checks.x86_64-linux.tethers = import ./nix/tether-test.nix {

@@ -60,7 +60,7 @@ RFC 0001 says "the piece" for the whole of this; here it is four processes and t
 8. The gate holds the task's namespace as a descriptor until the pair stands, and no longer.
 
 Under `runsc` with no network flag, a task uses gVisor's own network stack: that stack owns the task's end of the pair, and the host's kernel gets the frames that it made, and no socket call of the task (tried with a stand-in, for TCP over IPv4).
-sealab's Runner gives `runsc` the flag `network=host` for a task with a tether, so such a task uses the network stack of the host's kernel in the task's namespace.
+sealab's Runner gives `runsc` no network flag, so a task under `sandbox` with a tether uses gVisor's own network stack.
 
 ## The processes
 
@@ -151,7 +151,10 @@ No process of rasta waits on another without a bound: a full queue drops a refus
 
 - The task sees each peer's true address and port.
 - A flow ends after 30 seconds with no datagram, or after 300 when both sides have sent. When the task is at its bound of openings, a new flow or a new connection of the task replaces the task's flow that rests longest. At the bound of the peers, a peer's new flow replaces the peer's flow that rests longest, and a peer's connection replaces nothing.
-- The table answers a datagram to a port that no allowance names with an ICMP error, administratively prohibited (tried over IPv4). The task's send succeeds: the packet has left the task's namespace when the table refuses it. A socket with a fixed peer reads the error at a later call, and a socket with none does not read it.
+- The table answers a datagram to a port that no allowance names with an ICMP error, administratively prohibited (tried over IPv4).
+  The task's send succeeds: the packet has left the task's namespace when the table refuses it.
+  On the network stack of the host's kernel, a socket with a fixed peer reads the error at a later call, and a socket with none does not read it.
+  On gVisor's own network stack, no socket reads the error.
 - `tls` is TCP. UDP to port 443 is refused at once unless a `udp` allowance gives it, and a client of HTTP/3 falls back.
 - No allowance reads a packet to find a protocol. An iroh endpoint gets `tls` to port 443 of its relay's name; a direct path needs `udp` to a stated peer; a path to peers that are not known before needs `udp` to every public address.
 
@@ -292,7 +295,9 @@ The table cannot tell a packet of a process from a packet of the task's kernel: 
 - HTTP/3 under `tls`; Encrypted Client Hello by DNS; a resolver that recurses from the root; `dig @SERVER`, which gets the host's nameserver's answer; DNS record types other than A and AAAA.
 - A name whose addresses are private, without an allowance for their prefix.
 - Multicast and broadcast.
-- A program's own TCP options, keep-alive, `TCP_INFO` and ECN end at the kernel of the tether's namespace. An ICMP error of a far host for UDP does not come back; the table's own error for a refused datagram does.
+- A program's own TCP options, keep-alive, `TCP_INFO` and ECN end at the kernel of the tether's namespace.
+  An ICMP error of a far host for UDP does not come back; the table's own error for a refused datagram does.
+  On gVisor's own network stack, no socket reads that error.
 
 Kept, against a proxy: git over SSH, a program that ignores proxy variables, and UDP.
 
@@ -326,9 +331,7 @@ No task runs code that is not ours behind rasta before slice 3.
 - **A uid for each process.** It keeps a captured process from the files and the processes of the host's user. Whether the gate keeps its capability under a sub-uid is not tried.
 - **The program in the two namespaces.** One host has run the scripts of `tests/host/` on the program as built. They showed `tls` openings, lookups, UDP flows, peers of each protocol, the reset of a refused port, the log of a refused packet from the hook `prerouting`, and the build that misbehaves on purpose. On that host, `tests/host/first.sh`, which shows each kind of flow once over both families, passes all 25 of its checks in each of three runs. `slice45.sh` passes in each of three runs. `namespaces.sh`, `slice26.sh`, `slice7.sh`, the walk and `cost.sh` pass. `up.sh` fails one check, as it does with one network namespace: the script's reader container does not start, so its two checks of `READY=1` do not run. It is believed, and not tried, that the cause is the image's user 1000, which cannot make its socket in the `notify` directory of the host's user. Both builds of `cargo test`, the Nix build, the five machine tests of the flake, and the Go tests of the Runner and the Linker with this tether pass. A second host and aarch64 are not tried.
 - **One layout or two?** Every task with a tether has the two namespaces, under any runtime, so that the wall of the table does not depend on the runtime and no code has two ways. The cost is the refusal of a UDP datagram by an ICMP error for every task, also one that never runs under gVisor. Is one layout right?
-- **How does a refused UDP datagram show?** The table answers with an ICMP error, administratively prohibited, with the fact, so that a socket with a fixed peer learns of the refusal. The other form is a drop with the fact alone.
 - **Does the row for the three capabilities of the container go?** The row of "What the container must be" stays. `tests/host/namespaces.sh` starts a task that holds `NET_ADMIN` and `NET_RAW`; it passes on one host. It does not try an interface that the task puts into the tether's namespace.
 - **The cost of the pair.** One more hop for each packet, and one more namespace and one more interface for each task. `tests/host/cost.sh` measures a stream and 2,000 short connections. It ran twice with each layout on one host. The two namespaces gave 2410 and 4635 MiB/s, and 159 and 168 µs for a connection. One namespace gave 2913 and 3929 MiB/s, and 165 and 173 µs. The difference is within the noise of the measure.
 - **One tether's namespace for a realm?** Each task has its own tether's namespace and its own four processes. The layout also permits one tether's namespace for all tasks of a realm, with one pair for each task. A realm's tasks run in one set of allowances, so the table would not differ between them. It would cost answers to these: which task an `in` allowance leads to, how a fact names its task, who starts and ends processes that outlive a task, and whether two tasks of a realm reach each other. A fault of the tether would then end the network of each task of the realm, and not of one. The task's side is the same in both.
 - **No kernel stack on the task's side.** `runsc` has an experimental option that gives the sandbox's frames to a program over a unix socket. The gate would then need a TCP/IP stack of its own, which this RFC chose not to have.
-- **The Runner's flag for a task under `sandbox`.** With the pair, sealab's Runner can give `runsc` no network flag, and the sentence of sealab's contract that a realm with a tether has the host's network stack can go. Neither is done.

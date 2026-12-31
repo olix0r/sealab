@@ -24,6 +24,12 @@
 # paragraph on Nix. On the second, a switch while the unit runs is not lost,
 # and another user who lingers has no Linker and no Runner.
 #
+# On the second machine also, the module gives no `runsc` at first, and sealab
+# refuses `sandbox`. After a switch to a configuration with `runscPackage` and
+# the image sealab, a task of a realm under `sandbox` runs on gVisor's kernel,
+# a task with a part of a volume reads and writes it, and no mount of the image
+# sealab stays when the tasks have ended.
+#
 # On the second machine also, with a remote that the machine itself serves
 # over SSH: a switch to a configuration with the fragment of the git
 # service makes the service, and a task of a realm clones through it,
@@ -276,6 +282,12 @@ pkgs.testers.runNixOSTest {
     specialisation.realm.configuration.services.sealab = next.realm;
     specialisation.text.configuration.services.sealab = next.text;
     specialisation.image.configuration.services.sealab = next.image;
+    # With the image sealab, a task under `sandbox` has a mount of it, which
+    # the end of the task must take away.
+    specialisation.sandbox.configuration.services.sealab = {
+      runscPackage = pkgs.gvisor;
+      sealabImage = true;
+    };
     users.users.bob = {
       isNormalUser = true;
       linger = true;
@@ -597,8 +609,43 @@ pkgs.testers.runNixOSTest {
         system.fail(bob + "systemctl --user cat sealab-runner.service'")
         system.fail(bob + "systemctl --user is-active sealab-apply.service'")
 
+    sealab = "su - sealab -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); "
+
+    with subtest("a task under sandbox runs under the runsc of the module"):
+        refused = system.fail(sealab + "sealab realm new box --sandbox --image base 2>&1'")
+        assert "without the path of runsc" in refused, refused
+        system.succeed("/run/booted-system/specialisation/sandbox/bin/switch-to-configuration test >&2")
+        system.wait_until_succeeds(sealab + "podman container inspect --format {{.Config.Cmd}} systemd-sealab-runner | grep -q -e --sealab-runsc'", timeout=300)
+        system.wait_until_succeeds(sealab + "systemctl --user is-active sealab-apply.service'", timeout=300)
+        system.succeed(sealab + "sealab volume new data >/dev/null'")
+        system.succeed(sealab + "sealab realm new box --sandbox --image base --volume data:data >/dev/null'")
+        kernel = system.succeed(sealab + "sealab task run --realm box base -- uname -r'")
+        assert "gvisor" in kernel, kernel
+
+        # A rootless podman lists its mounts of images in its user namespace
+        # alone. The list shows the mount of a task that runs, so an empty
+        # list says that no mount stays.
+        mounts = sealab + "podman unshare podman image mount'"
+        system.succeed(sealab + "sealab task run --detach --label held --realm box base -- sleep 60'")
+        system.wait_until_succeeds(mounts + " | grep -q .", timeout=60)
+        system.succeed(sealab + "sealab task stop --realm box held'")
+
+        # The first task of the realm owns the fresh volume and makes the
+        # directory that the realm below takes as a part.
+        system.succeed(sealab + "sealab task run --realm box base -- sh -c \"mkdir /vol/data/part && echo seed > /vol/data/part/seed\"'")
+        system.succeed(sealab + "sealab realm new box/part --image base --volume data/part:part >/dev/null'")
+        read = system.succeed(sealab + "sealab task run --realm box/part base -- sh -c \"cat /vol/part/seed && echo back > /vol/part/new\"'")
+        assert read.strip() == "seed", read
+        back = system.succeed(sealab + "sealab task run --realm box base -- cat /vol/data/part/new'")
+        assert back.strip() == "back", back
+
+        # The unit of a task releases its mounts after its processes end.
+        system.wait_until_succeeds(f"test -z \"$({mounts})\"", timeout=60)
+        system.succeed("/run/booted-system/bin/switch-to-configuration test >&2")
+        system.wait_until_fails(sealab + "podman container inspect --format {{.Config.Cmd}} systemd-sealab-runner | grep -q -e --sealab-runsc'", timeout=300)
+        system.wait_until_succeeds(sealab + "systemctl --user is-active sealab-apply.service'", timeout=300)
+
     with subtest("a realm clones and pushes through the git service"):
-        sealab = "su - sealab -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); "
         commit = "git -c user.name=test -c user.email=test@localhost commit -q --allow-empty -m"
         system.wait_for_open_port(22)
         system.succeed(f"su - git -c 'git init -q --bare -b main repo.git && git clone -q repo.git work && cd work && {commit} first && git push -q origin HEAD:main && mkdir -m 700 ~/.ssh'")
