@@ -301,6 +301,9 @@ func TestTheFrontsOfCodexAndAgyServeNoInbox(t *testing.T) {
 // One that comes before the harness waits for it and reaches it. One that comes
 // after the harness waits for the end of the inbox.
 func TestASignalAtAnyTimeRemovesTheSocketsOfTheInboxOfTheClaudeFront(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("cc is missing: it builds the program that stands in for the harness")
+	}
 	for word, sig := range signals {
 		for step, status := range map[string]int{"served": 128 + int(sig), "ending": 3} {
 			f := standIn(t, "exit 3")
