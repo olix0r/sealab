@@ -147,43 +147,75 @@ func freed(t *testing.T, c *http.Client, what string) {
 	}
 }
 
+// holdsMost is how long a test waits for the service to take places or to give
+// them back, and for the answer of a stalled call. It is below bodyTimeout, so
+// that no call of the default bound ends within it.
+const holdsMost = 20 * time.Second
+
+// holds waits until the read service of f holds want calls.
+func holds(t *testing.T, f *fixture, want int) {
+	t.Helper()
+	all := func() int {
+		f.s.reads.mu.Lock()
+		defer f.s.reads.mu.Unlock()
+		return f.s.reads.all
+	}
+	for end := time.Now().Add(holdsMost); all() != want; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the service holds %d calls, want %d", all(), want)
+		}
+	}
+}
+
+// stallHTTP2 begins maxPathReads calls of the endpoint on c, whose bodies never
+// come, and returns the status of each answer, or 0 for none.
+func stallHTTP2(t *testing.T, c *http.Client, endpoint string) <-chan int {
+	t.Helper()
+	// The first call makes the connection, which the others share.
+	status(t, c, "Usage", "{}")
+	got := make(chan int, maxPathReads)
+	for range maxPathReads {
+		r, w := io.Pipe()
+		t.Cleanup(func() { w.Close() })
+		ctx, cancel := context.WithTimeout(context.Background(), holdsMost)
+		t.Cleanup(cancel)
+		req, _ := http.NewRequestWithContext(ctx, "POST", "http://sealab/"+endpoint, r)
+		go func() {
+			resp, err := c.Do(req)
+			if err != nil {
+				got <- 0
+				return
+			}
+			resp.Body.Close()
+			got <- resp.StatusCode
+		}()
+	}
+	return got
+}
+
 // A body that does not come in time gives its place back, of a typed call and
-// of a Follow.
+// of a Follow. The calls hold their places all at once at the default bound
+// alone: at a short one, the first call can end before the last one starts.
 func TestAReadWhoseBodyStallsGivesItsPlaceBack(t *testing.T) {
 	for _, endpoint := range []string{"Usage", "Follow"} {
 		t.Run(endpoint, func(t *testing.T) {
 			f := newFixture(t, nil)
-			f.s.bodyTimeout = 500 * time.Millisecond
-			client := serveReads(t, f)
-			c := client("/ab/t1")
-			// The first call makes the connection, which the others share.
-			status(t, c, "Usage", "{}")
-			for range maxPathReads {
-				r, w := io.Pipe()
-				t.Cleanup(func() { w.Close() })
-				ctx, cancel := context.WithCancel(context.Background())
-				t.Cleanup(cancel)
-				req, _ := http.NewRequestWithContext(ctx, "POST", "http://sealab/"+endpoint, r)
-				go func() {
-					if resp, err := c.Do(req); err == nil {
-						resp.Body.Close()
-					}
-				}()
-			}
-			held := func() int {
-				f.s.reads.mu.Lock()
-				defer f.s.reads.mu.Unlock()
-				return f.s.reads.all
-			}
-			for end := time.Now().Add(2 * time.Second); held() != maxPathReads; time.Sleep(time.Millisecond) {
-				if time.Now().After(end) {
-					t.Fatalf("the service holds %d stalled calls, want %d", held(), maxPathReads)
-				}
-			}
+			c := serveReads(t, f)("/ab/t1")
+			stallHTTP2(t, c, endpoint)
+			holds(t, f, maxPathReads)
 			if got := status(t, c, "Usage", "{}"); got != http.StatusServiceUnavailable {
 				t.Errorf("a read beside the stalled ones gets %d, want 503", got)
 			}
-			freed(t, c, "the calls whose bodies stall")
+
+			short := newFixture(t, nil)
+			short.s.bodyTimeout = 500 * time.Millisecond
+			got := stallHTTP2(t, serveReads(t, short)("/ab/t1"), endpoint)
+			for range maxPathReads {
+				if status := <-got; status != http.StatusBadRequest {
+					t.Fatalf("a call whose body stalls gets %d, want 400", status)
+				}
+			}
+			holds(t, short, 0)
 		})
 	}
 }
@@ -312,40 +344,46 @@ func answered(t *testing.T, conn net.Conn) int {
 // Over HTTP/1.1, where each call has its connection, a body that stalls gets an
 // answer and gives its place back, and so does the refusal of one more.
 func TestAReadWhoseBodyStallsOverHTTP1GivesItsPlaceBack(t *testing.T) {
-	f := newFixture(t, nil)
-	f.s.bodyTimeout = 500 * time.Millisecond
-	dial := deliverReads(t, f, nil)
-	var stalled []net.Conn
-	for range maxPathReads {
-		conn := dial("/ab/t1")
-		stallHTTP1(t, conn, "Usage")
-		stalled = append(stalled, conn)
-	}
-	held := func() int {
-		f.s.reads.mu.Lock()
-		defer f.s.reads.mu.Unlock()
-		return f.s.reads.all
-	}
-	for end := time.Now().Add(2 * time.Second); held() != maxPathReads; time.Sleep(time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatalf("the service holds %d stalled calls, want %d", held(), maxPathReads)
+	// stall begins n calls whose bodies stall.
+	stall := func(dial func(string) net.Conn, n int) (conns []net.Conn) {
+		for range n {
+			conn := dial("/ab/t1")
+			stallHTTP1(t, conn, "Usage")
+			conns = append(conns, conn)
 		}
+		return conns
 	}
-	refused := dial("/ab/t1")
-	stallHTTP1(t, refused, "Usage")
-	if got := answered(t, refused); got != http.StatusServiceUnavailable {
+
+	// The calls hold their places all at once at the default bound alone: at a
+	// short one, the first call can end before the last one starts.
+	f := newFixture(t, nil)
+	stall(deliverReads(t, f, nil), maxPathReads)
+	holds(t, f, maxPathReads)
+
+	short := newFixture(t, nil)
+	short.s.bodyTimeout = 500 * time.Millisecond
+	dial := deliverReads(t, short, nil)
+	// The test takes the places itself: no bound ends them before the refusal.
+	var leaves []func()
+	for range maxPathReads {
+		leave, err := short.s.reads.enter("/ab/t1", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaves = append(leaves, leave)
+	}
+	if got := answered(t, stall(dial, 1)[0]); got != http.StatusServiceUnavailable {
 		t.Errorf("a read beside the stalled ones gets %d, want 503", got)
 	}
-	for _, conn := range stalled {
+	for _, leave := range leaves {
+		leave()
+	}
+	for _, conn := range stall(dial, maxPathReads) {
 		if got := answered(t, conn); got != http.StatusBadRequest {
 			t.Fatalf("a read whose body stalls gets %d, want 400", got)
 		}
 	}
-	for end := time.Now().Add(5 * time.Second); held() != 0; time.Sleep(time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatalf("%d calls whose bodies stall keep their places", held())
-		}
-	}
+	holds(t, short, 0)
 }
 
 // Over HTTP/1.1, a body of Follow that holds a valid object in its first 64 KiB,
@@ -385,10 +423,11 @@ func h2Frame(kind, flags byte, stream uint32, payload []byte) []byte {
 	return append(b, payload...)
 }
 
-// unreading writes, on conn, n calls of the endpoint with the body {}, with
-// windows that no answer fills, and reads nothing of the connection: a client
-// that is stopped or suspended does the same.
-func unreading(t *testing.T, conn net.Conn, endpoint string, n int) {
+// unreading writes, on conn, the heads of n calls of the endpoint, with windows
+// that no answer fills, and returns the function that writes their bodies, {}.
+// It reads nothing of the connection: a client that is stopped or suspended
+// does the same.
+func unreading(t *testing.T, conn net.Conn, endpoint string, n int) (bodies func()) {
 	t.Helper()
 	// The preface, SETTINGS_INITIAL_WINDOW_SIZE and the window of the
 	// connection, each of the largest size.
@@ -403,14 +442,20 @@ func unreading(t *testing.T, conn net.Conn, endpoint string, n int) {
 		head = append(head, byte(len(f[1])))
 		head = append(head, f[1]...)
 	}
+	var data []byte
 	for i := range n {
 		id := uint32(2*i + 1)
 		out = append(out, h2Frame(1, 0x4, id, head)...)
-		out = append(out, h2Frame(0, 0x1, id, []byte("{}"))...)
+		data = append(data, h2Frame(0, 0x1, id, []byte("{}"))...)
 	}
-	if _, err := conn.Write(out); err != nil {
-		t.Fatal(err)
+	write := func(b []byte) {
+		t.Helper()
+		if _, err := conn.Write(b); err != nil {
+			t.Fatal(err)
+		}
 	}
+	write(out)
+	return func() { t.Helper(); write(data) }
 }
 
 // A client that takes no byte of its connection passes the deadline of each of
@@ -426,25 +471,12 @@ func TestAFollowOnAConnectionThatNobodyReadsGivesItsPlaceBack(t *testing.T) {
 			srv.HTTP2.WriteByteTimeout = 500 * time.Millisecond
 		}
 	})
-	unreading(t, dial("/ab/t1"), "Follow", maxPathReads)
-	held := func() int {
-		f.s.reads.mu.Lock()
-		defer f.s.reads.mu.Unlock()
-		return f.s.reads.all
-	}
-	for end := time.Now().Add(2 * time.Second); held() != maxPathReads; time.Sleep(time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatalf("the service holds %d calls, want %d", held(), maxPathReads)
-		}
-	}
-	conn := dial("/ab/t1")
-	protocols := new(http.Protocols)
-	protocols.SetUnencryptedHTTP2(true)
-	other := &http.Client{Transport: &http.Transport{
-		Protocols:   protocols,
-		DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil },
-	}}
-	freed(t, other, "the calls of a connection that nobody reads")
+	// No write of a call waits before its body comes, so no bound runs until
+	// the service holds every call.
+	bodies := unreading(t, dial("/ab/t1"), "Follow", maxPathReads)
+	holds(t, f, maxPathReads)
+	bodies()
+	holds(t, f, 0)
 }
 
 // The description of Follow states each bound that ends a call of it.
