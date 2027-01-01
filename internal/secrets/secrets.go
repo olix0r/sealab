@@ -68,7 +68,7 @@ var (
 	ErrConflict = errors.New("a name is a secret or a directory, and never both")
 	ErrDamaged  = errors.New("the store of secrets is damaged")
 	ErrTooLarge = errors.New("over a limit of the secrets")
-	ErrNoCheck  = errors.New("the store of secrets is damaged: its file check is missing")
+	ErrNoCheck  = errors.New("the store of secrets is damaged: its file check is missing: docs/reference/volumes.md, \"A secret that the host stores\", says how to start a new store")
 )
 
 const (
