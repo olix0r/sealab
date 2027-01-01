@@ -548,7 +548,8 @@ For this rule, the name of the Linker's span of a connection is the text that it
 A child with a different name or outcome appears on its own line, ordered by each line's earliest start time, so an intervening span with a different name does not break a repeat group.
 A group of size one displays as a normal line.
 A repeat group's bar extends from its earliest start to its latest end.
-The group displays as running while any of its spans is running, and its duration shows `open` until at least one span ends.
+The group displays as running while any of its spans is running.
+Until at least one span ends, its duration shows `open` and the age of its earliest open span whose task is starting or running by the lists, or `open` alone when it has no such span.
 Task lifetime spans and spans that have a task below them are never grouped into repeats, because folding never hides tasks.
 Pressing Right on a repeat group expands its individual spans (each folded), and pressing Left on any folded member collapses the group and selects the group line.
 Each group's expanded or collapsed state persists by its parent, name, and outcome as the trace grows.

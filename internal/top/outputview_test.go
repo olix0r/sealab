@@ -388,7 +388,7 @@ func TestPOpensTheOutputOfTheTask(t *testing.T) {
 	}
 	for shows, v := range map[string]rex.View{
 		"claude_code.tool": {Kind: rex.Task, ID: "tttt0001"},
-		"team lead open ": {Kind: rex.Trace, ID: traceA},
+		"team lead open ":  {Kind: rex.Trace, ID: traceA},
 	} {
 		t.Run(v.Kind, func(t *testing.T) {
 			sim, s, socket := withRex(t, traces(), v)
