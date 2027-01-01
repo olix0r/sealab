@@ -1,8 +1,8 @@
 // Command merge brings finished branches to main: it joins a branch with the
 // latest main, asks the gate for the result of the joined commit, and pushes
-// that commit when the gate passes. It serves one name. It is a tool of
-// sealab's own development. docs/reference/building.md, "The merge queue",
-// says how to run it and call it.
+// that commit when the gate passes and no check stays for a host. It serves
+// one name. It is a tool of sealab's own development.
+// docs/reference/building.md, "The merge queue", says how to run it and call it.
 package main
 
 import (

@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +11,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -63,7 +63,8 @@ type entry struct {
 	// Asked says that a call of Check for Joined went out, so that the gate
 	// may have a run of it.
 	Asked bool `json:"asked,omitempty"`
-	// Passed says that the gate passed Joined, and Flaky with which tests.
+	// Passed says that the gate passed Joined and that nothing holds it for the
+	// host, and Flaky with which tests.
 	Passed bool     `json:"passed,omitempty"`
 	Flaky  []string `json:"flaky,omitempty"`
 	// Pushed says that a push of Joined to main may have landed.
@@ -73,11 +74,25 @@ type entry struct {
 	Trouble string `json:"trouble,omitempty"`
 }
 
+// record is an answer as the state keeps it.
+type record struct {
+	Answer
+	// Joined is, for needs_host, the commit that the gate passed, and Made
+	// what its message and author were made of.
+	Joined string `json:"joined,omitempty"`
+	Made   string `json:"made,omitempty"`
+}
+
+// made is the hash of what a caller gives for a merge commit.
+func made(message, author string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(message+"\x00"+author)))
+}
+
 // state is what the file state.json holds.
 type state struct {
 	Line []*entry `json:"line"`
 	// Answers has the oldest first.
-	Answers []Answer `json:"answers"`
+	Answers []record `json:"answers"`
 }
 
 // call is a try that callers wait for.
@@ -251,18 +266,28 @@ func (q *queue) enter(ctx context.Context, in mergeInput) (*call, Answer, error)
 	if c := q.share(in); c != nil {
 		return c, Answer{}, nil
 	}
+	// passed is the needs_host whose joined commit this try lands.
+	var passed *record
 	for _, a := range slices.Backward(q.st.Answers) {
 		if a.Commit != full {
 			continue
 		}
-		if a.Main == main && !(a.Result == needsHost && in.HostChecked) {
-			return nil, a, nil
+		// A needs_host with no joined commit is no word of a gate.
+		if a.Main != main || a.Result == needsHost && a.Joined == "" {
+			break
+		}
+		if a.Result != needsHost || !in.HostChecked {
+			return nil, a.Answer, nil
+		}
+		// A commit that lands as it is has no message of a caller.
+		if a.Joined == full || a.Made == made(in.Message, in.Author) {
+			passed = &a
 		}
 		break
 	}
 	if held {
 		a := Answer{Branch: in.Branch, Commit: full, Result: merged, Main: main}
-		q.keep(a)
+		q.keep(record{Answer: a})
 		if err := q.save(); err != nil {
 			q.logger.Error("the queue cannot write its state", slog.Any("error", err))
 		}
@@ -274,8 +299,12 @@ func (q *queue) enter(ctx context.Context, in mergeInput) (*call, Answer, error)
 	if len(q.st.Line) >= maxLine {
 		return nil, Answer{}, service.Errorf(service.Unavailable, "the line is full: %d branches", maxLine)
 	}
-	q.st.Line = append(q.st.Line, &entry{Branch: in.Branch, Commit: full, Message: in.Message, Author: in.Author,
-		HostChecked: in.HostChecked, Queued: time.Now().UTC()})
+	e := &entry{Branch: in.Branch, Commit: full, Message: in.Message, Author: in.Author,
+		HostChecked: in.HostChecked, Queued: time.Now().UTC()}
+	if passed != nil {
+		e.Base, e.Joined, e.Passed, e.Flaky = passed.Main, passed.Joined, true, passed.Flaky
+	}
+	q.st.Line = append(q.st.Line, e)
 	if err := q.save(); err != nil {
 		q.st.Line = q.st.Line[:len(q.st.Line)-1]
 		return nil, Answer{}, service.Errorf(service.Unavailable, "the queue cannot write its state: %v", err)
@@ -452,13 +481,6 @@ func (q *queue) landed(e *entry, main string) *Answer {
 	return &Answer{Result: merged, Main: main, Flaky: e.Flaky}
 }
 
-// uncovered says whether the queue leaves the file to a check on a host.
-func uncovered(file string) bool {
-	flake, _ := path.Match("flake.*", path.Base(file))
-	return flake || slices.ContainsFunc([]string{"tether/", "bridge/", "nix/", "internal/runner/"},
-		func(dir string) bool { return strings.HasPrefix(file, dir) })
-}
-
 // join makes the commit that lands when the gate passes it: the commit of e
 // when it holds main, and else a merge commit. An answer says why there is
 // none.
@@ -470,18 +492,6 @@ func (q *queue) join(ctx context.Context, e *entry, main string) (*Answer, error
 	}
 	if len(bases) == 0 {
 		return &Answer{Result: conflict, Main: main}, nil
-	}
-	q.mu.Lock()
-	checked := e.HostChecked
-	q.mu.Unlock()
-	if !checked {
-		files, err := q.git.changed(ctx, main, e.Commit)
-		if err != nil {
-			return nil, fault{err}
-		}
-		if files = slices.DeleteFunc(files, func(f string) bool { return !uncovered(f) }); len(files) > 0 {
-			return &Answer{Result: needsHost, Main: main, Files: files}, nil
-		}
 	}
 	joined := e.Commit
 	if forward, err := q.git.holds(ctx, e.Commit, main); err != nil {
@@ -515,7 +525,8 @@ func (q *queue) join(ctx context.Context, e *entry, main string) (*Answer, error
 }
 
 // ask puts the joined commit on the working branch and asks the gate for its
-// result. A commit that passed has no answer yet.
+// result. A commit that passed, and that nothing holds for the host, has no
+// answer yet.
 func (q *queue) ask(ctx context.Context, e *entry) (*Answer, error) {
 	q.step(e, stepGate)
 	if err := q.git.push(ctx, e.Joined, q.cfg.Try, true); err != nil {
@@ -538,8 +549,27 @@ func (q *queue) ask(ctx context.Context, e *entry) (*Answer, error) {
 	for _, f := range res.Flaky {
 		flaky = append(flaky, f.Package+" "+f.Test)
 	}
+	q.mu.Lock()
+	checked := e.HostChecked
+	q.mu.Unlock()
+	if !checked {
+		held := &Answer{Result: needsHost, Main: e.Base, Flaky: flaky}
+		// A list that the queue cannot read is not an empty one.
+		switch {
+		case res.Covers == nil || res.Covers.Host == nil:
+			held.Why = noHost
+			return held, nil
+		case len(res.Covers.Host) > 0:
+			held.HostChecks = res.Covers.Host
+			return held, nil
+		}
+	}
 	return nil, q.set(e, func() { e.Passed, e.Flaky = true, flaky })
 }
+
+// noHost is why a passed commit needs the host when the gate says nothing of
+// it.
+const noHost = "the result of the gate has no covers.host, as from an older gate, so the queue cannot tell what stays for the host"
 
 // move pushes the commit that the gate passed to main. main only goes forward:
 // the push has no force, so it lands only while the commit holds the tip that
@@ -599,7 +629,7 @@ func (q *queue) tip(ctx context.Context) (string, error) {
 }
 
 // keep adds a to the answers. The caller holds q.mu.
-func (q *queue) keep(a Answer) {
+func (q *queue) keep(a record) {
 	q.st.Answers = append(q.st.Answers, a)
 	q.st.Answers = q.st.Answers[max(len(q.st.Answers)-maxAnswers, 0):]
 }
@@ -627,7 +657,11 @@ func (q *queue) remove(e *entry, a *Answer, err error) {
 		if !e.Started.IsZero() {
 			a.Seconds = seconds(e.Started, time.Now())
 		}
-		q.keep(*a)
+		r := record{Answer: *a}
+		if a.Result == needsHost {
+			r.Joined, r.Made = e.Joined, made(e.Message, e.Author)
+		}
+		q.keep(r)
 		kept = *a
 		q.logger.Info("the try ends", slog.String("commit", e.Commit), slog.String("result", a.Result))
 	}

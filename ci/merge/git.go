@@ -144,13 +144,6 @@ func (m *mirror) bases(ctx context.Context, a, b string) ([]string, error) {
 	return strings.Fields(out), err
 }
 
-// changed are the files that commit changed since its merge base with main. A
-// file that moved is both of its names.
-func (m *mirror) changed(ctx context.Context, main, commit string) ([]string, error) {
-	out, err := m.run(ctx, "", "diff", "--name-only", "--no-renames", "-z", main+"..."+commit)
-	return nulls(out), err
-}
-
 // nulls are the parts of out, each of which ends with a NUL.
 func nulls(out string) []string {
 	if out == "" {

@@ -710,7 +710,7 @@ The gate removes the task at the end of each try.
 ## The merge queue
 
 `ci/merge` is a service that brings a finished branch to `main`. It is a tool for developing sealab itself.
-It joins the branch with the latest `main`, asks the gate for the result of the joined commit, and pushes that commit to `main` when the gate passes.
+It joins the branch with the latest `main`, asks the gate for the result of the joined commit, and pushes that commit to `main` when the gate passes and no check stays for a host.
 It is a program and calls no model.
 It serves one name with three endpoints. Run `sealab service describe` on the name to see what each endpoint does.
 
@@ -733,7 +733,7 @@ An answer of `Merge` has the branch, its full commit, `result`, `main`, the seco
 | `merged` | The gate passed, and `main` is the ID of the commit that landed. When the gate passed with flaky tests, `flaky` names them. For a commit that `main` already held, no gate runs, and `main` is the tip of `main` | moved, or the same when it already held the commit |
 | `failed` | The gate failed. `failures` has what the gate said | the same |
 | `conflict` | git cannot join the branch. `files` names the files, and is absent when git names none | the same |
-| `needs_host` | The branch changes a file that the queue leaves to a check on a host: one below `tether/`, `bridge/`, `nix/`, or `internal/runner/`, or one named `flake.*`. `files` names them. Check them on a host, and call again with `host_checked=true` | the same |
+| `needs_host` | The gate passed the joined commit, and the call did not give `host_checked=true`. `host_checks` has each entry of `covers.host` of the gate's result, word for word. A result with no `covers.host`, as from an older gate, gives `why` instead. Do the checks on a host, and call again with `host_checked=true` | the same |
 | `dropped` | A call of `Drop` took the branch out | the same |
 
 ### What a try does
@@ -742,6 +742,12 @@ The queue tries one branch at a time, in the order requested, with no batches. C
 Ending a call does not stop the try.
 To learn the answer after a call broke, call `Merge` again with the same commit.
 You get the kept answer while `main` is where that answer left it, and else the queue tries the commit anew.
+
+A `needs_host` answer is the one exception, for a call with `host_checked=true`.
+While `main` is where that answer left it, the queue pushes the commit that the gate passed, and the gate runs nothing.
+A merge commit keeps its `message` and `author`, so a call that gives another one makes a new merge commit, and the gate runs it.
+When `main` has moved, the queue joins the branch with the new `main`, and the gate runs that commit.
+`host_checked=true` then holds for the new commit too: the queue does not show you what its result leaves for the host.
 
 The queue takes the commit that the caller names, also when the branch moved since. The commit must be on a branch of the remote.
 `Merge` takes the full ID of the commit alone, and refuses a shorter one before it fetches.
@@ -763,7 +769,9 @@ The queue joins commits in a bare copy of the remote, so it runs no code of a br
 The queue pushes the joined commit to the working branch, `queue/try`, and calls `Check` of the gate with its ID.
 Each realm of a team may push `dev/*`.
 The working branch is outside `dev/*`, so that no such realm can move it from under the gate and stall the queue.
-When the gate passes, it fetches again, and pushes that commit to `main` with no force and no lease.
+The queue reads `covers.host` of a result that passed.
+When it names something, or the result has none, and no call gave `host_checked=true`, the try ends with `needs_host`.
+Else the queue fetches again, and pushes that commit to `main` with no force and no lease.
 `main` only goes forward: git refuses a push that is no fast-forward. When `main` moved in the meantime, the try starts again from the new `main`, and the branch keeps its place.
 A push that fails tells nothing by itself, so the queue fetches. When the fetch fails, the remote does not answer, and the queue waits. When the tip of `main` is not the one that the queue joined with, `main` moved.
 The queue does not see a move of `main` to a commit that the joined commit holds, when it comes after that last fetch and before git reads the remote for the push.

@@ -16,7 +16,7 @@ type mergeInput struct {
 	Commit      string `json:"commit" jsonschema:"The full id of the finished commit: 40 of 0-9 and a-f."`
 	Message     string `json:"message,omitempty" jsonschema:"The message of the merge commit. Needed when the commit does not hold the tip of main."`
 	Author      string `json:"author,omitempty" jsonschema:"The author of the merge commit: a name, a space and an address in angle brackets. Else that of the commit."`
-	HostChecked bool   `json:"host_checked,omitempty" jsonschema:"The caller has checked on a host the files that the queue leaves to a check there."`
+	HostChecked bool   `json:"host_checked,omitempty" jsonschema:"The caller has checked on a host what the gate leaves to a check there."`
 }
 
 type commitInput struct {
@@ -66,7 +66,7 @@ func (q *queue) list(context.Context, none) (listOutput, error) {
 		if len(out.Answers) == lastAnswers {
 			break
 		}
-		out.Answers = append(out.Answers, a)
+		out.Answers = append(out.Answers, a.Answer)
 	}
 	return out, nil
 }
@@ -79,7 +79,7 @@ func (q *queue) services() []service.Service {
 	return []service.Service{{
 		Name: q.cfg.Name,
 		Description: "Brings finished branches to " + q.cfg.Main + ": it joins a branch with the latest " + q.cfg.Main + ", asks the gate " + q.cfg.Gate +
-			" for the result of the joined commit, and pushes that commit when the gate passes. It tries one branch at a time, first come, first served. " +
+			" for the result of the joined commit, and pushes that commit when the gate passes and no check stays for a host. It tries one branch at a time, first come, first served. " +
 			"A caller of this name can move " + q.cfg.Main + ".",
 		Endpoints: []service.Endpoint{
 			{
@@ -87,7 +87,8 @@ func (q *queue) services() []service.Service {
 				Description: "Brings the commit, which is on a branch of the remote, to " + q.cfg.Main + ". It joins the line, and holds the call until there is an answer, with no bound of time. " +
 					"commit is its full id: a branch can come to hold another commit with the same first digits, which the caller never read. " +
 					"The end of the call ends no try: ask again with the same commit, which joins the try or gets the kept answer while " + q.cfg.Main + " is where that answer left it. " +
-					"result is merged, failed (the gate failed: failures), conflict (git cannot join: files, when git names any), needs_host (files below tether/, bridge/, nix/ or internal/runner/, or named flake.*, changed: ask again with host_checked), or dropped. " +
+					"result is merged, failed (the gate failed: failures), conflict (git cannot join: files, when git names any), needs_host (the gate passed the joined commit: host_checks has what it leaves to a check on a host, or why says that its result does not tell; check there, and ask again with host_checked), or dropped. " +
+					"After needs_host, a call with host_checked pushes the commit that the gate passed, with no new run, while " + q.cfg.Main + " is where that answer left it and, for a merge commit, message and author are the same. Else the queue tries the commit anew. " +
 					"A commit that holds the tip of " + q.cfg.Main + " lands as it is. Else a merge commit with message lands. When git finds a conflict in CHANGES.md alone, the entries that the branch adds go above those of " + q.cfg.Main + ". " +
 					"invalid_argument: an input has no valid form, as a commit that is not a full id, or a merge commit is needed and message is empty. " +
 					"not_found: no branch of the remote has the commit. " +

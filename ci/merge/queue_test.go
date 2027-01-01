@@ -35,7 +35,7 @@ type standin struct {
 }
 
 func pass(w http.ResponseWriter, commit string) {
-	fmt.Fprintf(w, `{"commit":%q,"result":"passed","failures":[],"flaky":[]}`, commit)
+	fmt.Fprintf(w, `{"commit":%q,"result":"passed","failures":[],"flaky":[],"covers":{"host":[]}}`, commit)
 }
 
 func (s *standin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -395,7 +395,7 @@ func TestAStopAtEachStepLandsTheCommitOnce(t *testing.T) {
 			h := newHarness(t)
 			id, _ := h.diverged()
 			h.gate.answer = func(_ int, commit string, w http.ResponseWriter) {
-				fmt.Fprintf(w, `{"commit":%q,"result":"passed","flaky":[{"package":"p","test":"TestA"}]}`, commit)
+				fmt.Fprintf(w, `{"commit":%q,"result":"passed","flaky":[{"package":"p","test":"TestA"}],"covers":{"host":[]}}`, commit)
 			}
 			hold, before := make(chan struct{}), len(h.pushes())
 			switch step {
@@ -542,29 +542,140 @@ func TestAConflictGoesBackToTheCaller(t *testing.T) {
 	}
 }
 
-func TestAPathThatTheGateDoesNotCoverNeedsTheHost(t *testing.T) {
+// leaves is an answer of a gate that passes each commit, with covers as the
+// member of that name. An empty covers leaves the member out.
+func leaves(covers string) func(int, string, http.ResponseWriter) {
+	if covers != "" {
+		covers = `,"covers":` + covers
+	}
+	return func(_ int, commit string, w http.ResponseWriter) {
+		fmt.Fprintf(w, `{"commit":%q,"result":"passed","flaky":[{"package":"p","test":"TestA"}]%s}`, commit, covers)
+	}
+}
+
+// hostWords are two entries of covers.host.
+var hostWords = []string{"`nix build` of the checks `runsc` & <co>", "bridge/try.sh"}
+
+const hostCovers = `{"host":["` + "`nix build` of the checks `runsc` & <co>" + `","bridge/try.sh"]}`
+
+func TestWhatTheGateLeavesForTheHostNeedsTheHost(t *testing.T) {
 	h := newHarness(t)
-	h.commit("main", map[string]string{"nix/old.nix": "{}\n", "nix/stays.nix": "2"})
-	id := h.commit("dev/x", map[string]string{
-		"tether/a": "1", "bridge/a": "1", "internal/runner/a": "1", "flake.lock": "1", "sub/flake.nix": "1",
-		"nix/old.nix": "-", "moved.nix": "{}\n", "internal/runnerx/a": "1", "docs/nix/a": "1",
-	})
-	// What main changed since the merge base is not the branch's.
-	h.commit("main", map[string]string{"nix/other.nix": "1"})
+	h.gate.answer = leaves(hostCovers)
+	id, main := h.diverged()
 	in := mergeInput{Commit: id, Message: "x"}
-	a := h.merge(in)
-	want := []string{"bridge/a", "flake.lock", "internal/runner/a", "nix/old.nix", "sub/flake.nix", "tether/a"}
-	if a.Result != needsHost || !slices.Equal(a.Files, want) || len(h.gate.calls()) != 0 {
-		t.Fatalf("%+v", a)
+	for range 2 {
+		a := h.merge(in)
+		if a.Result != needsHost || a.Main != main || !slices.Equal(a.HostChecks, hostWords) || a.Why != "" || a.Files != nil ||
+			!slices.Equal(a.Flaky, []string{"p TestA"}) || h.tip("main") != main || len(h.gate.calls()) != 1 {
+			t.Fatalf("%+v, main %s, ran %v", a, h.tip("main"), h.gate.calls())
+		}
 	}
+	// The queue keeps what the gate passed, also over a new start.
+	h.stop()
+	h.start()
 	in.HostChecked = true
-	if a = h.merge(in); a.Result != merged {
-		t.Errorf("after the host check: %+v", a)
+	a := h.merge(in)
+	calls := h.gate.calls()
+	if a.Result != merged || len(calls) != 1 || a.Main != calls[0] || h.tip("main") != calls[0] || !slices.Equal(a.Flaky, []string{"p TestA"}) {
+		t.Errorf("after the host check: %+v, ran %v", a, calls)
 	}
-	// Also on the first call for a commit.
-	in.Commit = h.commit("dev/y", map[string]string{"nix/b.nix": "1"})
-	if a = h.merge(in); a.Result != merged {
-		t.Errorf("on the first call: %+v", a)
+}
+
+// The gate alone says what stays for the host: no path of a file does.
+func TestWhatTheGateLeavesNothingOfLands(t *testing.T) {
+	h := newHarness(t)
+	id := h.commit("dev/x", map[string]string{"tether/a": "1", "bridge/a": "1", "nix/a": "1", "internal/runner/a": "1", "flake.lock": "1"})
+	if a := h.merge(mergeInput{Commit: id}); a.Result != merged || h.tip("main") != id {
+		t.Errorf("%+v, main %s", a, h.tip("main"))
+	}
+}
+
+// A first call with host_checked lands what the gate leaves for the host.
+func TestAHostThatWasCheckedLandsAtOnce(t *testing.T) {
+	h := newHarness(t)
+	h.gate.answer = leaves(hostCovers)
+	id, _ := h.diverged()
+	if a := h.merge(mergeInput{Commit: id, Message: "x", HostChecked: true}); a.Result != merged || a.HostChecks != nil {
+		t.Errorf("%+v", a)
+	}
+}
+
+func TestAGateThatDoesNotSayWhatStaysForTheHost(t *testing.T) {
+	for name, covers := range map[string]string{"no covers": "", "null": "null", "no host": `{"whole":true}`, "a null host": `{"host":null}`} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.gate.answer = leaves(covers)
+			id, main := h.diverged()
+			in := mergeInput{Commit: id, Message: "x"}
+			a := h.merge(in)
+			if a.Result != needsHost || a.HostChecks != nil || !strings.Contains(a.Why, "covers.host") || h.tip("main") != main {
+				t.Fatalf("%+v, main %s", a, h.tip("main"))
+			}
+			in.HostChecked = true
+			if a = h.merge(in); a.Result != merged || len(h.gate.calls()) != 1 {
+				t.Errorf("after the host check: %+v, ran %v", a, h.gate.calls())
+			}
+		})
+	}
+}
+
+// The queue uses what the gate passed only for the same main, and for a merge
+// commit of the same message and author.
+func TestWhatNeedsANewRunAfterTheHostCheck(t *testing.T) {
+	for name, change := range map[string]func(*harness, *mergeInput){
+		"main moved":      func(h *harness, _ *mergeInput) { h.commit("main", map[string]string{"z.go": "package a\n"}) },
+		"another message": func(_ *harness, in *mergeInput) { in.Message = "y" },
+		"another author":  func(_ *harness, in *mergeInput) { in.Author = "Grace <grace@example.test>" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.gate.answer = leaves(hostCovers)
+			id, _ := h.diverged()
+			in := mergeInput{Commit: id, Message: "x"}
+			h.merge(in)
+			change(h, &in)
+			main := h.tip("main")
+			in.HostChecked = true
+			a := h.merge(in)
+			calls := h.gate.calls()
+			if a.Result != merged || len(calls) != 2 || calls[0] == calls[1] || h.tip("main") != calls[1] {
+				t.Fatalf("%+v, ran %v, main %s", a, calls, h.tip("main"))
+			}
+			want := main + " " + id + "|" + in.Message
+			if got := h.in(h.remote, "log", "-1", "--format=%P|%s", "main"); got != want {
+				t.Errorf("the commit: %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// A commit that lands as it is has no message of a caller: another message and
+// author ask for no new run.
+func TestAForwardCommitKeepsWhatTheGatePassedForAnyMessage(t *testing.T) {
+	h := newHarness(t)
+	h.gate.answer = leaves(hostCovers)
+	id := h.commit("dev/x", map[string]string{"x.txt": "x"})
+	in := mergeInput{Commit: id, Message: "x"}
+	h.merge(in)
+	in.Message, in.Author, in.HostChecked = "y", "Grace <grace@example.test>", true
+	if a := h.merge(in); a.Result != merged || len(h.gate.calls()) != 1 || h.tip("main") != id {
+		t.Errorf("%+v, ran %v, main %s", a, h.gate.calls(), h.tip("main"))
+	}
+}
+
+// A kept needs_host with no commit that the gate passed, as a state file can
+// hold, is not an answer: the queue asks the gate.
+func TestAKeptNeedsHostThatNoGateGaveIsTriedAnew(t *testing.T) {
+	h := newHarness(t)
+	id, main := h.diverged()
+	h.stop()
+	old := fmt.Sprintf(`{"line":null,"answers":[{"branch":"dev/x","commit":%q,"result":"needs_host","main":%q,"files":["nix/a"],"waited":0,"seconds":0}]}`, id, main)
+	if err := os.WriteFile(h.q.stateFile(), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.start()
+	if a := h.merge(mergeInput{Commit: id, Message: "x"}); a.Result != merged || len(h.gate.calls()) != 1 {
+		t.Errorf("%+v, ran %v", a, h.gate.calls())
 	}
 }
 
@@ -793,7 +904,7 @@ func TestAPushThatIsRefusedIsMadeAgainAndCanBeDropped(t *testing.T) {
 func TestTheFlakyTestsAreNamed(t *testing.T) {
 	h := newHarness(t)
 	h.gate.answer = func(_ int, commit string, w http.ResponseWriter) {
-		fmt.Fprintf(w, `{"commit":%q,"result":"passed","failures":[],"flaky":[{"package":"p","test":"TestA","text":"no"}]}`, commit)
+		fmt.Fprintf(w, `{"commit":%q,"result":"passed","failures":[],"flaky":[{"package":"p","test":"TestA","text":"no"}],"covers":{"host":[]}}`, commit)
 	}
 	id, _ := h.diverged()
 	if a := h.merge(mergeInput{Commit: id, Message: "x"}); !slices.Equal(a.Flaky, []string{"p TestA"}) {
@@ -806,7 +917,7 @@ func TestTheLineAndTheAnswersHaveABound(t *testing.T) {
 	h.stop()
 	for i := range maxAnswers + 5 {
 		h.q.mu.Lock()
-		h.q.keep(Answer{Commit: fmt.Sprintf("%040x", i)})
+		h.q.keep(record{Answer: Answer{Commit: fmt.Sprintf("%040x", i)}})
 		h.q.mu.Unlock()
 	}
 	if n := len(h.q.st.Answers); n != maxAnswers || h.q.st.Answers[0].Commit != fmt.Sprintf("%040x", 5) {
@@ -915,9 +1026,16 @@ func TestDropBeforeTheCallOfTheGateHasNoNote(t *testing.T) {
 func TestASecondCallerChecksTheHostForABranchThatWaits(t *testing.T) {
 	h := newHarness(t)
 	first := h.commit("dev/a", map[string]string{"a.txt": "a"})
-	id := h.commit("dev/x", map[string]string{"nix/b.nix": "1"})
+	id := h.commit("dev/x", map[string]string{"x.txt": "x"})
 	hold := make(chan struct{})
 	h.gate.hold = hold
+	h.gate.answer = func(n int, commit string, w http.ResponseWriter) {
+		if n == 1 {
+			pass(w, commit)
+			return
+		}
+		leaves(hostCovers)(n, commit, w)
+	}
 	a := h.ask(mergeInput{Commit: first})
 	await(t, "call", func() bool { return len(h.gate.calls()) == 1 })
 	in := mergeInput{Commit: id, Message: "x"}

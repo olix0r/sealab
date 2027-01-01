@@ -18,8 +18,11 @@ type Answer struct {
 	Waited   int       `json:"waited" jsonschema:"The time in the line, in seconds."`
 	Seconds  int       `json:"seconds" jsonschema:"The time of the try, in seconds."`
 	Failures []Failure `json:"failures,omitempty" jsonschema:"For failed, the failures of the gate."`
-	Files    []string  `json:"files,omitempty" jsonschema:"For conflict, the files that git cannot join; absent when git names none. For needs_host, the files that the queue leaves to a check on a host."`
-	Flaky    []string  `json:"flaky,omitempty" jsonschema:"The tests with which the gate passed although they failed once, each as its package and its name."`
+	Files    []string  `json:"files,omitempty" jsonschema:"For conflict, the files that git cannot join; absent when git names none."`
+	// HostChecks and Why say what holds a needs_host.
+	HostChecks []string `json:"host_checks,omitempty" jsonschema:"For needs_host, what the gate leaves to a check on a host: each entry of covers.host of its result, as the gate gives it."`
+	Why        string   `json:"why,omitempty" jsonschema:"For needs_host with no host_checks, why: the result of the gate does not say what stays for the host."`
+	Flaky      []string `json:"flaky,omitempty" jsonschema:"The tests with which the gate passed although they failed once, each as its package and its name."`
 }
 
 // The values of Answer.Result.
