@@ -56,6 +56,16 @@ func DecodeError(answer []byte) *service.Error {
 // servicePath is the name of the service of discovery.
 const servicePath = "/sys/service"
 
+type keepAbsentKey struct{}
+
+// KeepAbsent returns ctx whose calls take the Client's last not_found of the
+// ask of /sys/service as their own: they do not ask again. It is for the reads
+// of one command or of one start, which take place at one time. A caller that
+// runs on, such as a view, must see a later bind, so it calls without it.
+func KeepAbsent(ctx context.Context) context.Context {
+	return context.WithValue(ctx, keepAbsentKey{}, true)
+}
+
 // Client asks on one realm socket, and keeps its connections to each service
 // that it calls.
 //
@@ -105,6 +115,9 @@ type held struct {
 	first chan *Conn
 	// asking is the ask under way, or nil.
 	asking *asking
+	// absent is the not_found of the last ask of /sys/service, for the calls
+	// of KeepAbsent, or nil. No other failure says that the realm lacks it.
+	absent error
 }
 
 // asking is an ask that calls wait for.
@@ -357,6 +370,9 @@ func (c *Client) transport(ctx context.Context, path string) (http.RoundTripper,
 		if rt := h.reserve(); rt != nil {
 			return rt, nil
 		}
+		if h.absent != nil && ctx.Value(keepAbsentKey{}) != nil {
+			return nil, h.absent
+		}
 		a := h.asking
 		if a == nil {
 			a = c.start(ctx, path, h)
@@ -420,6 +436,11 @@ func (c *Client) start(ctx context.Context, path string, h *held) *asking {
 			return
 		}
 		h.asking = nil
+		h.absent = nil
+		var refused *Refusal
+		if path == servicePath && errors.As(err, &refused) && refused.Err.Code == service.NotFound {
+			h.absent = err
+		}
 		switch {
 		case cc != nil:
 			h.conns = append(h.conns, cc)

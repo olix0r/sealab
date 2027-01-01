@@ -303,6 +303,7 @@ podman build --build-arg BASE=localhost/sealab-work-lower:dev -t localhost/seala
 ```
 
 Rebuild each image after rebuilding the image it builds on, and after each build of the base image, whose binary it contains.
+After you build an image whose word the root holds, bind the word again (see "The words of the images").
 
 `localhost/sealab:dev` contains the static binary `sealab`, its links `sealab-proxy`, `git-remote-sealab`, `claude`, `codex`, `agy`, and `sealab-claude-inbox`, the module `python/sealab.py`, and the program `sealab-agy-login`.
 Every model service image except `llama` contains the service's static binary and the certificate authorities from the host that built it.
@@ -334,7 +335,8 @@ bin/sealab realm show
 
 The second command prints the root's words and their sources.
 Examples in the other documents use these words, as in `sealab realm new dev --image base`.
-These words persist across restarts and reboots, and rebuilding an image under the same name does not require running the command again.
+These words persist across restarts and reboots.
+A task runs the build that the word had at its last bind, so after you rebuild an image, run the command for its word again.
 `docs/reference/realms.md`, "The words of the root", explains how to change a word's source and how to remove a word.
 
 ## Install with Nix
@@ -772,7 +774,7 @@ On a machine without a network, each start of the Linker and the Runner waits ab
   It does not compare anything else.
 - If a declared realm name already exists and the module did not create it, `sealab-apply` ends with an error.
   The module keeps the ID of each realm it created in the `sealab-nix` directory inside your state directory (by default `~/.local/state`).
-- An image with a declared name is replaced.
+- An image with a declared name is replaced, and the unit binds its word of the root again, so the next task of the word runs the new image.
 - A switch never removes a realm, a daemon, or a volume.
   A realm removed from the description stays, along with its daemons.
 - If the Linker refuses a call for another reason, `sealab-apply` ends with an error and does not run the remaining calls.
@@ -790,12 +792,13 @@ The module cannot use it because the host does not have a text for its root.
 - Rolling back to an older generation works the same way: it restores that generation's image for both units, reloading it from the store if it was removed.
   It does not remove any realm that a newer description created.
 - The switch does not stop or start daemons, so a running daemon's task keeps the image it started with unless the Linker replaces the task when restarting ("Update an install").
-- A new image takes over the old image's name, and `sealab-apply` removes the old image after telemetry, the Linker, and the Runner have restarted.
-  It removes only an unnamed image replaced by its own load, and no other image.
+- A new image takes over the old image's name, and `sealab-apply` removes the old image after telemetry, the Linker, and the Runner have restarted and the image words of the root are bound again.
+  It removes only an image replaced by its own load that has no name, and no other image.
 - podman refuses to remove an image used by a container, such as a daemon task that started before the load.
   In that case, the image stays, the unit's journal notes it, and each later run of `sealab-apply` tries again.
-- If an old image still has a name when `sealab-apply` checks, the unit forgets it even if that name is removed later, and removing it becomes your responsibility.
-  A declared image whose name changes with each build behaves this way.
+- If an old image still has a name other than the Runner's `localhost/sealab-bound:ID` when `sealab-apply` checks, the unit forgets it even if that name is removed later, and removing it becomes your responsibility.
+  An image with the Runner's name alone stays on the unit's list, and a later run removes it once no word leads to it.
+  The unit never removes an old build of a declared image whose name changes with each build: that build keeps its name, and removing it is your responsibility.
 - If the flake sets `inputs.sealab.inputs.nixpkgs.follows`, that nixpkgs must contain the version of Go that `go.mod` names.
 - The module never removes a named image.
 
@@ -875,7 +878,8 @@ Keep FILE and OLD: "A step back" in the upgrade topic starts with them, before a
 
 - Restarting the Linker does not end any realm or task, except a task that an earlier version started with `task run` without `--detach`, which can end with its call.
 - Restarting the Runner does not stop any task or end any `task run` call, but it cuts every active output follow (`docs/reference/tasks.md`, "A task's end").
-- A running task keeps the image it started with, and a task started later uses the new image under the same word.
+- A running task keeps the image it started with.
+  A task started later uses the new image of a word once you bind the word of the root again ("The words of the images").
 - A running daemon task behaves the same way.
   "The daemons" in the upgrade topic explains which daemons to restart and how.
   It leaves a waiting daemon with `--cron` unchanged: its next task uses the new image.

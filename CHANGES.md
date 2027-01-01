@@ -43,6 +43,78 @@ Then run `sealab secret set NAME`, and `sealab secret recovery`, and keep the re
 An older sealab gives no task a `/secrets`, and locks no realm.
 Before you go back, remove each daemon that has a secret.
 
+## 2027-01-01: a server under gVisor no longer loses its refusals
+
+### New
+
+A server that runs under `--sandbox` now gets its refusal of a connection to the client.
+Before, the client got an empty reply, and `sealab` printed `unavailable: cannot reach the socket`.
+A server now keeps the client's connection after it refuses it, until the Linker ends the delivery or 2 seconds pass.
+
+The change is in each server: the Go package `service`, the Python module `sealab.serve`, `sealab-bridge` and `sealab-tether`.
+A server has it when it runs with the new version of its part.
+
+### Do
+
+Build each image of a server that uses one of these parts again, bind its word again on the host, and restart each daemon that runs it.
+A task takes the new `sealab-tether` when it starts after the update.
+
+## 2027-01-01: one command of `sealab` asks `/sys/service` once
+
+### New
+
+In a realm that does not hold `/sys/service`, one command of `sealab`, and one start of its proxy, asks for `/sys/service` at most once.
+A trace of a task in such a realm shows fewer asks that are refused with `not_found`.
+A view that stays on the screen, such as `sealab top`, does not keep the answer, so it sees a later bind.
+
+## 2027-01-01: a server keeps a connection that the Linker delivers
+
+### New
+
+Sometimes a server closed a good connection at its delivery, and the caller saw it break with no answer.
+The server logged `the delivery ended with no SWITCHED: EOF`.
+Rarely, a caller also got `unavailable: the server does not answer` in place of the server's refusal.
+Both are repaired.
+A server of your own that reads a delivery with a non-blocking read needs the same repair: `docs/reference/connect.md`, "The server's side".
+
+## 2026-12-31: the root checks an image once, and a task runs it by digest
+
+### New
+
+When the host binds an image word of the root, the Runner resolves the full image name to the id of the image, the digest of its config, and reads the config once.
+Each task of the word runs the image of that id, and a start asks podman nothing about the config of the image.
+A bind of a word whose image the host does not hold, whose image has no layer or whose config is larger than 256 KiB is refused, and the word keeps its old image.
+The Runner gives each bound image a name of its own, `localhost/sealab-bound:ID`, so that `podman image prune` and `podman untag` of your tags leave the image in place.
+The Runner removes that name when no word leads to the image; for a full image name that the record of a realm held, it does so at the next start of the Linker after no realm holds that name.
+`podman image prune --all` and `podman rmi --force` can still remove a bound image.
+A start of a task of such a word is then refused, or the task fails, until you bind the word again.
+A bind of the same name waits for no running task, because it changes no realm.
+
+At its first start after the update, the Linker reads the image of each word of the root, so each word keeps the image that its name has then.
+
+With the Nix module, a switch binds each image word of the description again, and removes an image that it replaced only when no word leads to it.
+
+### Do
+
+After you build or pull an image, bind its word again on the host with `sealab realm bind --image WORD=FULL_NAME`, for example `sealab realm bind --image dev=localhost/sealab-dev:dev`.
+Until you do, each task of the word runs the image of the last bind.
+
+A realm directly below the root whose record holds a full image name, from before the root held words, keeps the image that the name had at the first start after the update.
+To give it new builds, bind a word of the root to that name, and then give the realm that word once with `sealab realm bind REALM --image WORD=ROOT_WORD`.
+
+### Going back
+
+The older Linker runs the image that a name has at each start, and it needs no bind.
+It leaves the names `localhost/sealab-bound:ID`, which then keep images that you no longer use.
+After the step back, this removes each such name and no other:
+
+```
+podman images --format '{{.Repository}}:{{.Tag}}' | grep '^localhost/sealab-bound:' | xargs -r -I{} podman untag {} {}
+```
+
+The command of "The daemons" in `sealab skill upgrade` needs the names that the newer Runner gives.
+After the step back, restart each daemon whose task started before it.
+
 ## 2026-12-31: the span of a connection says what was asked and what it reached
 
 ### New

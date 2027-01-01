@@ -254,6 +254,62 @@ func TestAServerRefusesWhatItDoesNotServe(t *testing.T) {
 	}
 }
 
+// A server keeps the connection that it refuses until the Linker ends the
+// delivery. The Linker answers on its own descriptor of the connection, and
+// under gVisor a close by the server shuts the connection down for the Linker
+// too.
+func TestARefusedConnectionStaysOpenUntilTheDeliveryEnds(t *testing.T) {
+	socket, _ := serveConnect(t, service.Handler(messages()))
+	for _, d := range []servicetest.Delivery{
+		{Caller: "/a", Name: "messages", Rest: "/far"},
+		{Caller: "/a", Name: "other"},
+	} {
+		client, server := servicetest.Pair(t)
+		delivery := servicetest.Send(t, socket, d.Message(), server)
+		refusal(t, servicetest.Reply(t, delivery))
+		client.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		if n, err := client.Read(make([]byte, 1)); n != 0 || !os.IsTimeout(err) {
+			t.Errorf("%s%s: with the delivery open, a read gives %d bytes and %v, want a connection that is open", d.Name, d.Rest, n, err)
+		}
+		delivery.Close()
+		// The end of the delivery closes the connection, long before the
+		// bound on the wait.
+		client.SetReadDeadline(time.Now().Add(time.Second))
+		if n, err := client.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+			t.Errorf("%s%s: after the delivery, a read gives %d bytes and %v, want the end", d.Name, d.Rest, n, err)
+		}
+	}
+}
+
+// A refused connection that the server still keeps holds no place of the bound,
+// so it takes none from the next connection. The count is the live one.
+func TestARefusedConnectionThatWaitsHoldsNoPlace(t *testing.T) {
+	socket, _ := serveConnect(t, service.Handler(messages()))
+	d := servicetest.Delivery{Caller: "/a", Name: "messages"}
+	first := servicetest.Delivered(t, socket, d)
+	for range 1023 {
+		servicetest.Delivered(t, socket, d)
+	}
+	_, above := servicetest.Pair(t)
+	// This delivery stays open, so the server keeps its connection.
+	if code, _ := refusal(t, servicetest.Reply(t, servicetest.Send(t, socket, d.Message(), above))); code != "unavailable" {
+		t.Fatalf("above the bound of 1024: %s", code)
+	}
+	first.Close()
+	// The server learns of the end of first in a moment, well within the
+	// time that it keeps a refused connection.
+	for end := time.Now().Add(time.Second); ; time.Sleep(10 * time.Millisecond) {
+		_, server := servicetest.Pair(t)
+		reply := servicetest.Reply(t, servicetest.Send(t, socket, d.Message(), server))
+		if len(reply) > 0 && reply[0] == 2 {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("a refused connection holds a place")
+		}
+	}
+}
+
 // refusal reads a REFUSE.
 func refusal(t *testing.T, b []byte) (code, message string) {
 	t.Helper()

@@ -25,7 +25,11 @@ import (
 type startedRunner struct{ linker.RunnerClient }
 
 func (startedRunner) Start(context.Context, service.RealmPath, runner.StartInput) error { return nil }
-func (startedRunner) Make(context.Context, service.RealmPath, runner.MakeInput) error   { return nil }
+func (startedRunner) CheckImage(_ context.Context, name string) (runner.ImageConfig, error) {
+	return runner.ImageConfig{Name: name, ID: strings.Repeat("a", 64), Layers: 1}, nil
+}
+func (startedRunner) KeepImages(context.Context, []string) error                      { return nil }
+func (startedRunner) Make(context.Context, service.RealmPath, runner.MakeInput) error { return nil }
 func (startedRunner) Limit(context.Context, service.RealmPath, runner.LimitInput) error {
 	return nil
 }

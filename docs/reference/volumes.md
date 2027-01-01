@@ -87,13 +87,12 @@ podman's systemd mode, which programs such as `/sbin/init` enable, adds extra mo
 An image with no layers contains no files, and starting a task from it returns `invalid_argument`.
 
 Checking the image and starting the task are two separate steps.
-Without the Runner's `--sealab-image` flag, both steps look up the image by name, so an image assigned that name between the two steps is not checked.
-With the flag, both steps refer to the image by the ID that the Runner read, so the image that runs is the one that was checked.
+Both steps refer to the image by the ID that the root read at the bind of its word, so the image that runs is the one that was checked.
 The check does not inspect device mounts, and it does not check an image's `WORKDIR` if it traverses a symbolic link inside a volume that the task can write to.
 Because the check mounts the image while running, starting a task with a check takes longer.
-With `--sealab-image`, the Runner caches the link check result for an image ID, mount set, and working directory until the Runner restarts.
+The Runner caches the link check result for an image ID, mount set, and working directory until the Runner restarts.
 When the cache reaches 1024 entries, the Runner clears all of them before storing another.
-Each of the Runner's two queries to podman times out after one minute, or ends if the caller disconnects, causing the task start to fail.
+The check times out after one minute, or ends if the caller disconnects, causing the task start to fail.
 A signal that interrupts the check unmounts the image, but a signal that interrupts the mount itself, or a `SIGKILL`, can leave the image mounted.
 
 ## A volume of the root

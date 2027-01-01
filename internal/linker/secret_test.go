@@ -112,7 +112,7 @@ func wantFiles(t *testing.T, got, want map[string]string) {
 	}
 }
 
-func lastStart(fr *fakeRunner) runner.StartInput {
+func lastInput(fr *fakeRunner) runner.StartInput {
 	s := fr.started()
 	return s[len(s)-1]
 }
@@ -120,7 +120,7 @@ func lastStart(fr *fakeRunner) runner.StartInput {
 func TestASecretAndADirectoryReachTheTaskAsFiles(t *testing.T) {
 	d := secretTest(t)
 	id := spawnIn(t, d.root, `{"realm":"a","image":"img","secrets":["one=sealab/git/main","git=sealab/git"]}`)
-	if !lastStart(d.fr).Secrets {
+	if !lastInput(d.fr).Secrets {
 		t.Fatal("the Runner was not asked for /secrets")
 	}
 	wantFiles(t, filesOf(t, d.dir, id), map[string]string{
@@ -138,7 +138,7 @@ func TestATaskWithNoSecretHasNoneAlsoBesideADaemonThatHasOne(t *testing.T) {
 	d.make("git", `,"secrets":["git=sealab/git/main"]`)
 	ids := d.starts(1)
 	id := spawnIn(t, d.root, `{"realm":"a","image":"img"}`)
-	if lastStart(d.fr).Secrets {
+	if lastInput(d.fr).Secrets {
 		t.Fatal("the task was started with /secrets")
 	}
 	wantFiles(t, filesOf(t, d.dir, id), nil)

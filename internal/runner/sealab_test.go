@@ -309,7 +309,7 @@ func TestTheKeptAnswersOfTheCheckOfLinksHaveABound(t *testing.T) {
 	m := newMounted(t)
 	ask := func(i, asks int) {
 		t.Helper()
-		if _, err := m.r.checkLinks(context.Background(), []string{imageID, strconv.Itoa(i)}); err != nil {
+		if _, err := m.r.checkLinks(context.Background(), true, []string{imageID, strconv.Itoa(i)}); err != nil {
 			t.Fatal(err)
 		}
 		if got := m.linkAsks(); asks != 0 && got != asks {

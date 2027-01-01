@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -45,10 +46,16 @@ const (
 // waits this long for the answer to CONNECT.
 var deliveryTimeout = 30 * time.Second
 
+// refusedWait bounds how long the server keeps a connection that it refused,
+// for the Linker to end the delivery. It is the time that the Linker takes at
+// most for its answer.
+const refusedWait = 2 * time.Second
+
 // maxConns bounds the connections of the callers of one server, with the
 // deliveries that are not yet connections: each holds a descriptor. It bounds
 // those of the caller / apart, in places of their own, so that callers that
-// take every place do not shut the root out.
+// take every place do not shut the root out. A refused connection that the
+// server still keeps has none of these places.
 var maxConns int64 = 1024
 
 // maxSpeakerConns bounds in the same way the connections on which the Linker sends
@@ -314,7 +321,10 @@ func (l *deliveries) take(d *net.UnixConn) {
 
 // deliver takes the steps of a delivery up to SWITCHED. It returns no
 // connection, and has closed the client's, for a delivery that it refuses or
-// that is void.
+// that is void. It closes a refused one only after the Linker ends the
+// delivery, or after refusedWait: the Linker answers the client on its own
+// descriptor of the connection, and under gVisor a close here shuts the
+// connection down for the Linker too.
 func (l *deliveries) deliver(d *net.UnixConn) (c *delivered, err error) {
 	if err := d.SetDeadline(time.Now().Add(deliveryTimeout)); err != nil {
 		return nil, err
@@ -351,7 +361,10 @@ func (l *deliveries) deliver(d *net.UnixConn) (c *delivered, err error) {
 		refusal = &Error{Unavailable, fmt.Sprintf("the server holds %d connections, the most that it takes", bound)}
 	}
 	if refusal != nil {
-		client.Close()
+		// The connection gives up its place before the wait, so it takes
+		// none from the next one.
+		release()
+		defer client.Close()
 		b := []byte{msgRefuse}
 		for _, s := range []string{refusal.Code, refusal.Message} {
 			b = binary.BigEndian.AppendUint16(b, uint16(len(s)))
@@ -360,6 +373,9 @@ func (l *deliveries) deliver(d *net.UnixConn) (c *delivered, err error) {
 		if _, err := d.Write(b); err != nil {
 			return nil, err
 		}
+		// The read ends with the delivery, or at the deadline.
+		d.SetReadDeadline(time.Now().Add(refusedWait))
+		d.Read(make([]byte, 1))
 		return nil, refusal
 	}
 	// No task: the string is empty.
@@ -369,7 +385,7 @@ func (l *deliveries) deliver(d *net.UnixConn) (c *delivered, err error) {
 	}
 	// One byte more than SWITCHED has, so that a longer message is seen.
 	var b [2]byte
-	if n, err := d.Read(b[:]); err != nil || n != 1 || b[0] != msgSwitched {
+	if n, err := readSwitched(d, b[:]); err != nil || n != 1 || b[0] != msgSwitched {
 		client.Close()
 		if err != nil {
 			return nil, fmt.Errorf("the delivery ended with no SWITCHED: %w", err)
@@ -377,6 +393,19 @@ func (l *deliveries) deliver(d *net.UnixConn) (c *delivered, err error) {
 		return nil, fmt.Errorf("the type %d came in place of SWITCHED", b[0])
 	}
 	return &delivered{Conn: client, record: record, early: early, release: release}, nil
+}
+
+// readSwitched reads the record that follows ACCEPT. The Linker closes the
+// delivery as soon as it has sent SWITCHED. Linux can then give a read that
+// does not block the end of the delivery before it gives that record: the read
+// finds no record, the send and the close come, and the read then sees the
+// close. A second read finds each record that the peer sent before it closed.
+func readSwitched(d io.Reader, b []byte) (int, error) {
+	n, err := d.Read(b)
+	if err == io.EOF {
+		n, err = d.Read(b)
+	}
+	return n, err
 }
 
 // delivered is a client's connection, with what CONNECT stated of it. A read

@@ -76,7 +76,7 @@ In the checkout.
 6. When ` + "`git diff --stat OLD HEAD -- tether`" + ` prints a line, build ` + "`sealab-tether`" + ` again: ` + "`cargo install --locked --path tether`" + ` (` + "`docs/reference/install.md`" + `, "Install").
 7. Build again each image that you built, in the order of ` + "`install.md`" + `, "The images", with all its commands there or in a document that it names, ` + "`go build`" + ` and ` + "`cp`" + ` too, or it gets old files. ` + "`bin/sealab realm show`" + ` prints the images of the root's words, and ` + "`grep -h ^Image= ~/.config/containers/systemd/*.container`" + ` those of the units. An image that you pulled is not yours to build.
 8. Copy ` + "`units/sealab-telemetry.container`" + `, ` + "`units/sealab-runner.container`" + ` and ` + "`units/sealab-linker.container`" + ` to ` + "`~/.config/containers/systemd/`" + `, with what you changed, such as a flag or ` + "`MemoryMax=`" + `.
-9. Run ` + "`systemctl --user daemon-reload`" + `, then ` + "`systemctl --user restart sealab-telemetry sealab-runner sealab-linker`" + `. Compare ` + "`bin/sealab version`" + ` with ` + "`bin/sealab service call /sys/version/Get`" + `.
+9. Run ` + "`systemctl --user daemon-reload`" + `, then ` + "`systemctl --user restart sealab-telemetry sealab-runner sealab-linker`" + `. Compare ` + "`bin/sealab version`" + ` with ` + "`bin/sealab service call /sys/version/Get`" + `. Then bind each image word that ` + "`bin/sealab realm show`" + ` prints again: ` + "`bin/sealab realm bind --image WORD=SOURCE`" + `.
 10. Do "The daemons", below.
 11. Do the rest of the Do parts. ` + "`sealab realm list`" + ` and ` + "`sealab daemon list`" + ` change only as the Do parts say.
 
@@ -92,10 +92,10 @@ In the checkout.
 
 ## The daemons
 
-A task keeps its old image. This prints those tasks' ids:
+A task keeps its old image. This prints the ids of the tasks whose image no word has:
 
 ` + "```" + `
-podman ps -q --filter name=sealab-task- | xargs -r podman container inspect --format '{{.Name}} {{.Image}} {{.ImageName}}' | while read -r name id image; do [ "$(podman image inspect --format '{{.Id}}' "$image")" = "$id" ] || echo "${name#sealab-task-}"; done
+podman ps -q --filter name=sealab-task- | xargs -r podman container inspect --format '{{.Name}} {{.Image}}' | while read -r name id; do podman image exists "localhost/sealab-bound:$id" || echo "${name#sealab-task-}"; done
 ` + "```" + `
 
 ` + "`sealab task list`" + ` shows a daemon's task below it. Restart each daemon of such a task, and no other, one that serves others first: ` + "`sealab daemon stop NAME --realm REALM`" + `, then ` + "`sealab daemon start NAME --realm REALM`" + `. Leave a ` + "`--cron`" + ` daemon that waits: its next task takes the new image. To run such a daemon at once, stop it first, then start it with ` + "`--now`" + `.

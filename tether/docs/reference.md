@@ -170,7 +170,8 @@ The Runner binds the socket, listens on it, and passes it to the tether; the tet
 
 1. The tether accepts a delivery and reads its `CONNECT` message, which passes the caller's connection as its sole file descriptor.
 2. If a delivery's message is not `CONNECT`, the tether closes that delivery and accepts the next one.
-   If `name` is not `task` or `rest` is not `/Run`, the tether replies with `REFUSE` and `not_found` and accepts the next delivery.
+   If `name` is not `task` or `rest` is not `/Run`, the tether replies with `REFUSE` and `not_found`.
+   It keeps the caller's connection until that delivery ends, or for 2 seconds at most, and then accepts the next delivery (`docs/reference/connect.md`, "The server's side").
 3. It replies with `ACCEPT` for frames, using the ID from `SEALAB_TETHER_TASK`.
 4. It waits for `SWITCHED`.
    If the delivery closes before `SWITCHED` arrives, startup fails and the caller's connection closes without sending any bytes.

@@ -14,6 +14,7 @@ use std::{
     io::{self, Cursor},
     os::fd::OwnedFd,
     path::Path,
+    time::Duration,
 };
 
 use iroh::endpoint::{RecvStream, SendStream};
@@ -58,6 +59,18 @@ const MAX_BODY: usize = 16 << 20;
 /// The bytes of the client that the lending bridge keeps beside those that it
 /// sends to its Linker, for a set that it serves after a refusal.
 const MAX_KEPT: usize = 64 << 10;
+
+/// How long at most the bridge keeps the client of a delivery that it refused,
+/// for the Linker to end the delivery.
+const REFUSED_WAIT: Duration = Duration::from_secs(2);
+
+/// Returns when the Linker ends a refused delivery, or after REFUSED_WAIT. The
+/// caller holds the client until then: the Linker answers the client on a
+/// descriptor of its own, and under gVisor a close here shuts the connection
+/// down for the Linker too.
+async fn refused(delivery: &Socket) {
+    let _ = tokio::time::timeout(REFUSED_WAIT, delivery.recv(&mut [0])).await;
+}
 
 /// Why a connection ended before its end: a line for the log, or nothing for
 /// an end that a client or the peer made.
@@ -261,6 +274,7 @@ pub async fn deliver(
             let _ = delivery
                 .send(&Answer::refuse("unavailable", why).encode())
                 .await;
+            refused(&delivery).await;
             return Ok(());
         }
     };
@@ -269,6 +283,7 @@ pub async fn deliver(
         string(&mut header, field);
     }
     let (mut from, mut to) = client.split();
+    let mut refusal = None;
     let up = async {
         send.write_all(&header).await.map_err(|_| None)?;
         forward(&mut from, &mut send, None).await
@@ -289,6 +304,9 @@ pub async fn deliver(
         });
         delivery.send(&answer.encode()).await.map_err(|_| None)?;
         if matches!(answer, Answer::Refuse { .. }) {
+            // The wait comes when the stream has ended: a refused connection
+            // holds no stream of the link.
+            refusal = Some(delivery);
             return Err(None);
         }
         let mut kind = [0];
@@ -309,6 +327,9 @@ pub async fn deliver(
     if let Err(cut) = ended {
         let _ = send.reset(1u32.into());
         let _ = recv.stop(1u32.into());
+        if let Some(delivery) = refusal {
+            refused(&delivery).await;
+        }
         if let Some(line) = cut {
             return Err(line);
         }

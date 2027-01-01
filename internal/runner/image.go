@@ -67,35 +67,44 @@ type taskImage struct {
 	ID                      string
 	User, Label, StopSignal string
 	Env, Entrypoint, Cmd    []string
+	// byID says that the start names the image by ID and not by its name.
+	byID bool
 }
 
 // idRE is the form of the id of an image.
 var idRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// readImage reads the image name from podman's service. For an image that the
-// host does not have it returns nil without the mount of sealab, and podman
-// says so at the start. With the mount, the start needs the config: it gets
-// invalid_argument for such an image, and unavailable when podman gives no
-// config.
+// readImage reads the image name from podman's service, for a start that brings
+// no config of it. For an image that the host does not have it returns nil
+// without the mount of sealab, and podman says so at the start. With the mount,
+// the start needs the config: see imageOf.
 func (r *Runner) readImage(ctx context.Context, name string) (*taskImage, error) {
+	return r.imageOf(ctx, name, r.SealabImage != "")
+}
+
+// imageOf reads the image name from podman's service. With must, it answers
+// invalid_argument for an image that the host does not have, and unavailable
+// when podman gives no config. Without it, it returns nil for such an image.
+func (r *Runner) imageOf(ctx context.Context, name string, must bool) (*taskImage, error) {
 	image, err := r.inspect(ctx, name)
 	refusal := service.Errorf(service.Internal, "podman did not answer what the image %s holds", name)
-	if r.SealabImage != "" {
+	if must {
 		refusal = service.Errorf(service.Unavailable, "podman gave no config of the image %s", name)
 	}
 	down := (*service.Error)(nil)
 	switch {
-	case errors.Is(err, errNotThere) && r.SealabImage == "":
+	case errors.Is(err, errNotThere) && !must:
 		return nil, nil
 	case errors.Is(err, errNotThere):
 		return nil, service.Errorf(service.InvalidArgument, "the host has no image %s", name)
 	case errors.As(err, &down):
 		return nil, down
-	case err != nil || r.SealabImage != "" && !idRE.MatchString(image.ID):
+	case err != nil || must && !idRE.MatchString(image.ID):
 		return nil, refusal
 	case image.Layers == 0:
 		return nil, service.Errorf(service.InvalidArgument, "the image %s has no layer, so it holds no file: give an image with a program", name)
 	}
+	image.byID = r.SealabImage != ""
 	return image, nil
 }
 
@@ -125,10 +134,10 @@ func (r *Runner) readImage(ctx context.Context, name string) (*taskImage, error)
 // one at the start when the image's config names it, and refuses when
 // --workdir names it.
 //
-// The check and the run are two steps. With the mount of sealab, each names the
-// image by the id that the read gave, so the image that runs is the one that was
-// checked, and the answer of imageScript for that id and those paths is kept.
-// Without the mount, each names the image, and a new image under the same name
+// The check and the run are two steps. With the config of the start, or with the
+// mount of sealab, each names the image by its id, so the image that runs is the
+// one that was checked, and the answer of imageScript for that id and those
+// paths is kept. Else each names the image, and a new image under the same name
 // between them is not checked.
 func (r *Runner) checkImage(ctx context.Context, in StartInput, image *taskImage, dirs map[string]string, certs bool) error {
 	if image == nil {
@@ -149,8 +158,11 @@ func (r *Runner) checkImage(ctx context.Context, in StartInput, image *taskImage
 	}
 	kept := map[string]string{realmMount: r.realmDir(in.ID)}
 	paths := []string{in.Image, realmMount, serveMount}
+	if image.byID {
+		paths[0] = image.ID
+	}
 	if r.SealabImage != "" {
-		paths = []string{image.ID, realmMount, serveMount, sealabMount}
+		paths = append(paths, sealabMount)
 	}
 	if certs {
 		paths = append(paths, CAPath)
@@ -165,12 +177,14 @@ func (r *Runner) checkImage(ctx context.Context, in StartInput, image *taskImage
 		}
 	}
 	paths = append(append(paths, podmanMounts...), workdir)
-	out, err := r.checkLinks(ctx, paths)
+	out, err := r.checkLinks(ctx, image.byID, paths)
 	// Each word of the answer ends by a NUL, so the last element is empty.
 	got := strings.Split(string(out), "\x00")
 	switch {
 	case err == nil && len(got) == 4 && got[0] == "link":
 		return service.Errorf(service.InvalidArgument, "the image %s has a link at %q, which leads to %q, on the path of a mount or of the working directory of the task: no part of such a path may be a link", in.Image, got[1], got[2])
+	case err != nil && in.Config != nil && r.isGone(ctx, image.ID):
+		return service.Errorf(service.InvalidArgument, "the host no longer has the image %s with the id %s, which its word is bound to: bind its word again", in.Image, image.ID)
 	case err != nil || string(out) != "ok\x00":
 		return service.Errorf(service.Internal, "podman did not answer what the image %s holds", in.Image)
 	case in.Workdir != "":
@@ -199,11 +213,17 @@ func (r *Runner) checkImage(ctx context.Context, in StartInput, image *taskImage
 	return nil
 }
 
-// checkLinks answers imageScript for the image and the paths of args. With the
-// mount of sealab the image is an id, which names one content, so an answer of
+// isGone says that the host holds no image of the id.
+func (r *Runner) isGone(ctx context.Context, id string) bool {
+	_, err := r.inspect(ctx, id)
+	return errors.Is(err, errNotThere)
+}
+
+// checkLinks answers imageScript for the image and the paths of args. With
+// byID the image is an id, which names one content, so an answer of
 // the script is kept for it. No failure is kept. When maxLinkAnswers answers
 // are kept, the next one takes the place of them all.
-func (r *Runner) checkLinks(ctx context.Context, args []string) ([]byte, error) {
+func (r *Runner) checkLinks(ctx context.Context, byID bool, args []string) ([]byte, error) {
 	key := strings.Join(args, "\x00")
 	r.linkMu.Lock()
 	kept, ok := r.linkAnswers[key]
@@ -213,7 +233,7 @@ func (r *Runner) checkLinks(ctx context.Context, args []string) ([]byte, error) 
 	}
 	out, err := r.askImage(ctx, imageScript, args...)
 	answered := string(out) == "ok\x00" || strings.HasPrefix(string(out), "link\x00") && strings.Count(string(out), "\x00") == 3
-	if err == nil && answered && r.SealabImage != "" {
+	if err == nil && answered && byID {
 		r.linkMu.Lock()
 		defer r.linkMu.Unlock()
 		if r.linkAnswers == nil || len(r.linkAnswers) >= maxLinkAnswers {

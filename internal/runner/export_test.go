@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -298,4 +299,87 @@ func (h *TestHost) Containers() ([]string, error) {
 		}
 	}
 	return names, nil
+}
+
+// FakeHost is a Runner on a fake manager and a stand-in of podman's service,
+// which serves on a socket. A test that a host has no part of joins the Linker
+// to it.
+type FakeHost struct {
+	f *fakeManager
+	// m guards the units that f holds.
+	m *lockedManager
+	// tags holds the id of the image of each name, under f.mu.
+	tags map[string]string
+}
+
+// Start and StartSlice of lockedManager take its lock too, for a Linker, whose
+// calls come at the same time.
+func (m *lockedManager) StartSlice(ctx context.Context, name string, s Slice) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.fakeManager.StartSlice(ctx, name, s)
+}
+
+func (m *lockedManager) Start(ctx context.Context, unit, slice, description string, cmd Command) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.fakeManager.Start(ctx, unit, slice, description, cmd)
+}
+
+// NewFakeHost serves a FakeHost on socket, with the realms directory realms,
+// until the end of the test.
+func NewFakeHost(t *testing.T, socket, realms string) *FakeHost {
+	t.Helper()
+	h := &FakeHost{f: newFake(), tags: map[string]string{}}
+	h.f.realms = realms
+	h.m = &lockedManager{fakeManager: h.f}
+	h.f.inspect = func(name string) (int, string) {
+		id, ok := h.tags[name]
+		if !ok {
+			return http.StatusNotFound, `{"cause":"image not known"}`
+		}
+		return http.StatusOK, `{"Id":"` + id + `","RootFS":{"Layers":["sha256:1"]}}`
+	}
+	r := &Runner{PodmanSocket: h.f.service(t), Manager: h.m, Podman: "/usr/bin/podman", Realms: realms, Output: t.TempDir()}
+	serveAt(t, socket, service.Handler(r.Services()...))
+	return h
+}
+
+// Tag moves the name to the image of id. An empty id takes the image away.
+func (h *FakeHost) Tag(name, id string) {
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	if id == "" {
+		delete(h.tags, name)
+		return
+	}
+	h.tags[name] = id
+}
+
+// ImageQueries returns each query of the service for an image, and forgets
+// every query.
+func (h *FakeHost) ImageQueries() (out []string) {
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	for _, q := range h.f.queries {
+		if strings.HasPrefix(q, "/images/") && q != "/images/json" {
+			out = append(out, q)
+		}
+	}
+	h.f.queries = nil
+	return out
+}
+
+// Image returns the image that the unit of the task id ran.
+func (h *FakeHost) Image(t *testing.T, id string) string {
+	t.Helper()
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	for unit, cmd := range h.f.started {
+		if i := slices.Index(cmd.Argv, "--"); i >= 0 && strings.Contains(unit, id) {
+			return cmd.Argv[i+1]
+		}
+	}
+	t.Fatalf("no unit of the task %s started", id)
+	return ""
 }

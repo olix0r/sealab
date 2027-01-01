@@ -294,10 +294,13 @@ type Linker struct {
 	log   *slog.Logger
 	root  *Realm
 	// rootRec is the record of the root, which holds its inward names in Own,
-	// its words in Images, Networks and Devices, its tethers in Tethers, and
-	// nothing else. It is guarded by mu. All are in root.held too, each name with its token, where a
+	// its words in Images, Networks and Devices, what was read of the images in
+	// Checked, its tethers in Tethers, and nothing else. It is guarded by mu. All are in root.held too, each name with its token, where a
 	// call reads them with no lock.
 	rootRec record
+	// imagesMu orders the reads of images with the writes of rootRec.Checked:
+	// see image.go.
+	imagesMu sync.Mutex
 	// rootHeld says that the record of the root did not restore: it stays, and
 	// only a Bind that repairs it writes over it. restoreRoot alone sets it, and
 	// commitOwn clears it. rootBad is then the record, when it parsed and

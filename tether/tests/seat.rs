@@ -1675,7 +1675,16 @@ fn a_delivery_that_the_tether_does_not_take_leaves_the_next_one() {
         let (delivery, mut client) = deliver(&bound, &connect_record(name, rest, b""));
         let answer = delivery.answer();
         assert_eq!(&answer[..12], b"\x03\x00\x09not_found", "{name} {rest}");
-        assert_eq!(delivery.answer(), b"", "the delivery stays open");
+        // The client stays open while the delivery does: the Linker answers it
+        // on a descriptor of its own.
+        let wait = Some(Duration::from_millis(300));
+        client.0.set_read_timeout(wait).unwrap();
+        // read_exact takes the read up again after the signal of another
+        // test's child.
+        let early = client.0.read_exact(&mut [0]).map_err(|error| error.kind());
+        assert_eq!(early, Err(io::ErrorKind::WouldBlock), "{name} {rest}");
+        client.0.set_read_timeout(Some(WAIT)).unwrap();
+        drop(delivery);
         assert_eq!(client.frame(), None);
     }
     // A record that breaks the page gets no answer.

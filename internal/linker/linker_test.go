@@ -2,7 +2,9 @@ package linker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,6 +38,15 @@ type fakeRunner struct {
 	stops      []string
 	checks     [][]string
 	checkFault func(text string) error
+	// images holds the id of each image that a CheckImage read, by its full
+	// name, and tags the ids that tag gave. A name of neither has an id of
+	// its own. gone holds the names of images that the host does not have.
+	// kept holds the ids of each KeepImages, and imageChecks the names of each
+	// CheckImage.
+	tags        map[string]string
+	gone        map[string]bool
+	kept        [][]string
+	imageChecks []string
 	// makes holds what Make was given, and makeErr, when set, is its
 	// answer.
 	makes   []runner.MakeInput
@@ -121,6 +132,8 @@ type fakeRunner struct {
 	// stand-in for the tether of each attached task took, by the task's id.
 	dir   string
 	pipes map[string]net.Conn
+	// imageEnv is the ENV of each image that CheckImage answers.
+	imageEnv []string
 }
 
 // tether binds the socket of the attached task id, as the Runner does, unless a
@@ -1198,7 +1211,7 @@ func TestSpawnGivesTheRunnerTheInputAndNoMount(t *testing.T) {
 	if _, ok := service.ParseTraceParent([]string{trace}); !ok {
 		t.Fatalf("the Runner received %s %q, want a trace context", service.TraceEnv, trace)
 	}
-	want := runner.StartInput{ID: id, Image: "localhost/img", Args: []string{"sh", "-c", "x"}, Env: map[string]string{"K": "V", service.TraceEnv: trace}, Label: ptr("one"), TetherFor: "a one"}
+	want := runner.StartInput{ID: id, Image: "localhost/img", Args: []string{"sh", "-c", "x"}, Env: map[string]string{"K": "V", service.TraceEnv: trace}, Label: ptr("one"), TetherFor: "a one", Config: &runner.ImageConfig{Name: "localhost/img", ID: idOf("localhost/img"), Layers: 1}}
 	if !reflect.DeepEqual(got[0], want) {
 		t.Fatalf("the Runner received %+v, want %+v", got[0], want)
 	}
@@ -2123,4 +2136,55 @@ func outputStandIn() http.Handler {
 		w.Header().Set(runner.OutputDroppedHeader, "0")
 		fmt.Fprintf(w, "%s %s %s", r.URL.Path, r.Header.Get(service.ScopeHeader), body)
 	})
+}
+
+// idOf is the id that the fake gives the image of name before any tag.
+func idOf(name string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(name))) }
+
+// tag moves the name to the image of id.
+func (f *fakeRunner) tag(name, id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.tags == nil {
+		f.tags = map[string]string{}
+	}
+	f.tags[name] = id
+}
+
+// hold gives the host the image of name, and with there false takes it
+// away.
+func (f *fakeRunner) hold(name string, there bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gone == nil {
+		f.gone = map[string]bool{}
+	}
+	f.gone[name] = !there
+}
+
+func (f *fakeRunner) CheckImage(_ context.Context, name string) (runner.ImageConfig, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.imageChecks = append(f.imageChecks, name)
+	if f.gone[name] {
+		return runner.ImageConfig{}, service.Errorf(service.InvalidArgument, "the host has no image %s", name)
+	}
+	return runner.ImageConfig{Name: name, ID: cmp.Or(f.tags[name], idOf(name)), Layers: 1, Env: f.imageEnv}, nil
+}
+
+func (f *fakeRunner) KeepImages(_ context.Context, ids []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.kept = append(f.kept, slices.Clone(ids))
+	return nil
+}
+
+// lastKept is the ids of the last KeepImages, sorted.
+func (f *fakeRunner) lastKept() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.kept) == 0 {
+		return nil
+	}
+	return slices.Sorted(slices.Values(f.kept[len(f.kept)-1]))
 }

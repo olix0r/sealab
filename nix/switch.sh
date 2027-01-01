@@ -5,7 +5,9 @@
 # marks. A message goes to standard error, and so to the journal of the unit.
 #
 # Each function makes a thing that the host lacks. A realm, a daemon, a
-# volume, a word and a service that is there stays as it is. A function
+# volume, a word and a service that is there stays as it is. A word of an
+# image of the root is bound again from the same source, so that the root
+# takes the build that the unit loaded. A function
 # compares the source of a word of the root or of a realm directly below it,
 # of a volume of a directory and of a service from below, the rules of a
 # tether of the root, and the network of a daemon, and says when it differs; it compares nothing else. A realm that
@@ -102,11 +104,13 @@ sealab_load() {
 # those are not this module's. `--no-prune` keeps a parent of the image
 # that has no name. An image that has a name leaves the list: it is the
 # image of a load again, as after a step back or a load that failed, or a
-# person gave it a name. podman refuses an image that a container uses,
+# person gave it a name. The Runner's name is no such name: an image with that
+# one alone stays on the list, and the unit does not remove it. podman refuses an image that a container uses,
 # such as the task of a daemon that started before the load. That is no
 # error: the image stays on the list, and a later run tries again. The
-# unit calls this after telemetry, the Linker and the Runner started again, so
-# that a later call that fails does not keep the old images.
+# unit calls this after telemetry, the Linker and the Runner started again, and
+# after the words of the images, so that a later call that fails does not keep
+# the old images.
 sealab_old_images() {
   local list ids id names reason status kept=()
   list=$(sealab_mark old-images)
@@ -118,8 +122,14 @@ sealab_old_images() {
     # 1 says that podman holds no such image. Another error says nothing
     # of the image, so it stays on the list.
     [ "$status" != 1 ] || continue
-    if [ "$status" = 0 ] && names=$("$sealabPodman" image inspect --format '{{len .RepoTags}}' "$id" 2>/dev/null); then
-      [ "$names" = 0 ] || continue
+    if [ "$status" = 0 ] && names=$("$sealabPodman" image inspect --format '{{range .RepoTags}}{{println .}}{{end}}' "$id" 2>/dev/null); then
+      # The Runner's name keeps an image that a word of the root leads to
+      # (localhost/sealab-bound). Such an image stays on the list.
+      [ -z "$(grep -v -e '^localhost/sealab-bound:' -e '^$' <<<"$names")" ] || continue
+      if [[ $names == *localhost/sealab-bound:* ]]; then
+        kept+=("$id")
+        continue
+      fi
       if reason=$("$sealabPodman" image rm --no-prune "$id" 2>&1 >/dev/null); then
         continue
       fi
@@ -286,6 +296,10 @@ sealab_word() {
     "$sealab" realm bind "--$kind=$word=$source" >/dev/null
   elif [ "$held" != "$source" ]; then
     echo "sealab: the root holds the $kind $word from $held, and the description states $source; it stays" >&2
+  elif [ "$kind" = image ]; then
+    # A task of the word runs the image of the last bind, and the unit may
+    # have loaded another build under the name.
+    "$sealab" realm bind "--$kind=$word=$source" >/dev/null
   fi
 }
 

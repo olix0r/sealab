@@ -185,9 +185,10 @@ let
         [ "no_unit sealab-telemetry${lib.optionalString place " ${quadlet}"}" ]
     )
     ++ [ "units ${esc (fullName cfg.image)} ${unitsKey}" ]
-    # Here, so that a later call that fails does not keep the old images.
-    ++ [ "old_images" ]
     ++ lib.mapAttrsToList (word: image: "word image ${esc word} ${esc (fullName image)}") cfg.images
+    # After the words, which let go of the images that the loads replaced, and
+    # here, so that a later call that fails does not keep the old images.
+    ++ [ "old_images" ]
     ++ lib.mapAttrsToList (word: source: "word network ${esc word} ${esc source}") cfg.networks
     ++ lib.mapAttrsToList (word: source: "word device ${esc word} ${esc source}") cfg.devices
     ++ lib.mapAttrsToList (path: text: "tether ${esc (given path)} ${esc (rules text)}") cfg.tethers

@@ -142,14 +142,16 @@ clone
 uncalled "git clone"
 called "jj git init --colocate"
 
-# A host that has all of it changes nothing but the tag.
+# A host that has all of it changes nothing but the tag, and binds the word of
+# the root again, so that the root reads the tag.
 touch "$dir/loaded" "$dir/volume" "$dir/track"
 echo "{\"images\":[{\"image\":\"dev\",\"source\":\"localhost/sealab-dev:dev\"}]}" >"$dir/root.json"
 echo "{\"images\":[{\"image\":\"dev\",\"source\":\"localhost/sealab-dev:dev\",\"given\":\"dev\"}]}" >"$dir/sealab.json"
 run demo
 test "$status" = 0 || fail "a second run: status $status: $(cat "$dir/err")"
 uncalled "podman load"
-uncalled "realm bind"
+called "sealab realm bind --image dev=localhost/sealab-dev:dev"
+uncalled "realm bind sealab"
 uncalled "volume new"
 uncalled "realm new"
 
@@ -185,10 +187,10 @@ rm "$dir/noapply"
 
 # A word that the Linker does not move leaves the rest to be done.
 touch "$dir/refuse"
-echo '{"images":[{"image":"dev","source":"localhost/sealab-dev:old"}]}' >"$dir/root.json"
 run demo
 test "$status" = 3 || fail "a refused word: status $status"
 grep -qF "a task runs" "$dir/err" || fail "the refusal is not written"
+grep -qF "the root did not bind the word dev" "$dir/err" || fail "the root's word is not named: $(cat "$dir/err")"
 called "sealab task run -i --realm sealab dev -- sealab realm apply --json -"
 
 # An existing realm that could not take the word starts no task for the clone.

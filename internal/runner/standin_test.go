@@ -73,6 +73,10 @@ func TestTheEndsOfTheTestsWithPodmanSpeakToTheLinker(t *testing.T) {
 type openRunner struct{ linker.RunnerClient }
 
 func (openRunner) Start(context.Context, service.RealmPath, runner.StartInput) error { return nil }
+func (openRunner) CheckImage(_ context.Context, name string) (runner.ImageConfig, error) {
+	return runner.ImageConfig{Name: name, ID: strings.Repeat("a", 64), Layers: 1}, nil
+}
+func (openRunner) KeepImages(context.Context, []string) error                        { return nil }
 func (openRunner) Make(context.Context, service.RealmPath, runner.MakeInput) error   { return nil }
 func (openRunner) Limit(context.Context, service.RealmPath, runner.LimitInput) error { return nil }
 func (openRunner) Get(_ context.Context, _ service.RealmPath, id string, _ bool) (runner.Task, error) {

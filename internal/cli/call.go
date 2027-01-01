@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/find"
 )
 
@@ -183,7 +184,7 @@ func (c *client) get(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return doContext(c.ctx, 0, sock, http.MethodGet, path, nil)
+	return doContext(connectclient.KeepAbsent(c.ctx), 0, sock, http.MethodGet, path, nil)
 }
 
 // call calls an endpoint of one of the system's services with in as its body,

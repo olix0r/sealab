@@ -182,6 +182,12 @@ fn code(message: &[u8]) -> String {
     String::from_utf8(message[3..3 + len].to_vec()).unwrap()
 }
 
+/// The client of a refused delivery stays open while the delivery does.
+async fn stays_open(client: &mut UnixStream) {
+    let early = tokio::time::timeout(Duration::from_millis(300), client.read_u8()).await;
+    assert!(early.is_err(), "the client of a refusal ended: {early:?}");
+}
+
 /// A head of HTTP, with its empty line, read byte by byte: nothing after it
 /// is taken.
 pub(crate) async fn head(conn: &mut UnixStream) -> String {
@@ -302,7 +308,7 @@ async fn the_wire_and_the_task_id_of_the_far_answer_reach_the_accept() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refusal_of_the_far_linker_reaches_the_delivery() {
     let p = pair().await;
-    let (delivery, _client) = delivery(&p.serve, &connect_message(CALLER, "/cider", b"")).await;
+    let (delivery, mut client) = delivery(&p.serve, &connect_message(CALLER, "/cider", b"")).await;
     let (conn, _) = ask(&p.linker).await;
     refuse(
         conn,
@@ -315,11 +321,11 @@ async fn a_refusal_of_the_far_linker_reaches_the_delivery() {
         message(&delivery).await,
         refusal("already_exists", "the label \"x\" is taken")
     );
-    assert_eq!(
-        message(&delivery).await,
-        b"",
-        "the delivery ends after REFUSE"
-    );
+    // The Linker answers the client on its own descriptor, and then ends the
+    // delivery.
+    stays_open(&mut client).await;
+    drop(delivery);
+    assert_eq!(to_end(&mut client).await, b"");
     p.close().await;
 }
 
@@ -334,12 +340,16 @@ async fn a_delivery_with_no_link_is_refused_as_unavailable() {
         None,
     )
     .await;
-    let (delivery, _client) = delivery(&serve, &connect_message(CALLER, "/cider", b"")).await;
+    let (delivery, mut client) = delivery(&serve, &connect_message(CALLER, "/cider", b"")).await;
     let want = refusal(
         "unavailable",
         "the bridge has no link to its peer: the peer has not connected",
     );
     assert_eq!(message(&delivery).await, want);
+    stays_open(&mut client).await;
+    // A Linker that does not end the delivery keeps the client open to a
+    // bound alone.
+    assert_eq!(to_end(&mut client).await, b"");
     a.close().await;
 }
 
@@ -807,6 +817,28 @@ async fn a_delivery_above_the_limit_of_the_link_waits_until_others_end_or_it_end
     open.truncate(limit - limit / 4);
     let (_conn, got) = ask(&p.linker).await;
     assert!(got.starts_with("GET /waiting HTTP/1.1\r\n"), "{got}");
+    p.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_connection_that_waits_holds_no_stream_of_the_link() {
+    let p = pair().await;
+    let cider = connect_message(CALLER, "/cider", b"");
+    let mut kept = Vec::new();
+    let first = std::time::Instant::now();
+    for _ in 0..MAX_CALLS {
+        let (delivery, client) = delivery(&p.serve, &cider).await;
+        let (conn, _) = ask(&p.linker).await;
+        refuse(conn, "409 Conflict", "already_exists", "taken").await;
+        assert_eq!(code(&message(&delivery).await), "already_exists");
+        kept.push((delivery, client));
+    }
+    let _next = delivery(&p.serve, &cider).await;
+    ask(&p.linker).await;
+    // The bridge keeps a refused client for 2 s: an ask that waits for a stream
+    // of one comes later than that.
+    let took = first.elapsed();
+    assert!(took < Duration::from_secs(2), "the next ask took {took:?}");
     p.close().await;
 }
 

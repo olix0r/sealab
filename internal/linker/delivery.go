@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"slices"
@@ -134,10 +135,16 @@ func (r refusal) Error() string { return r.e.Error() }
 
 func (r refusal) Unwrap() error { return r.e }
 
+// packetConn is what deliver needs of a delivery, a *net.UnixConn.
+type packetConn interface {
+	WriteMsgUnix(b, oob []byte, addr *net.UnixAddr) (n, oobn int, err error)
+	ReadMsgUnix(b, oob []byte) (n, oobn, flags int, addr *net.UnixAddr, err error)
+}
+
 // deliver sends m on the delivery conn, with the descriptor of client, and
 // returns the server's ACCEPT. A REFUSE is the error with the server's code and
 // message. The caller bounds the time by the deadline of conn.
-func deliver(conn *net.UnixConn, m connectMsg, client net.Conn) (accepted, error) {
+func deliver(conn packetConn, m connectMsg, client net.Conn) (accepted, error) {
 	var sendErr error
 	err := withFD(client, func(fd int) {
 		_, _, sendErr = conn.WriteMsgUnix(m.encode(), unix.UnixRights(fd), nil)
@@ -149,6 +156,12 @@ func deliver(conn *net.UnixConn, m connectMsg, client net.Conn) (accepted, error
 	// kernel closes what a server sends.
 	b := make([]byte, maxReply+1)
 	n, _, flags, _, err := conn.ReadMsgUnix(b, nil)
+	// A server closes the delivery as soon as it has sent REFUSE. Linux can
+	// then give a read that does not block the end of the delivery before it
+	// gives that message, and a second read finds it.
+	if err == io.EOF {
+		n, _, flags, _, err = conn.ReadMsgUnix(b, nil)
+	}
 	if err != nil || n == 0 {
 		return accepted{}, errNoReply
 	}

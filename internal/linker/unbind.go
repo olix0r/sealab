@@ -343,6 +343,11 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 	if x != nil && (len(in.Images) > 0 || len(in.Networks) > 0 || len(in.Devices) > 0 || len(in.Tethers) > 0) {
 		return nil, service.Errorf(service.InvalidArgument, "a removal with no realm takes only bind in a realm: images, networks, devices and tethers go from a realm that is named, or on the host from the root")
 	}
+	if x == nil {
+		l.imagesMu.Lock()
+		defer l.imagesMu.Unlock()
+		defer l.keepImages(l.cascadeCtx)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	switch {
@@ -421,6 +426,7 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 		before = rec.Tethers
 		w = heldWords{without(rec.Images, t.images), without(rec.Networks, t.networks), without(rec.Devices, t.devices), without(rec.Tethers, t.tethers)}
 		rec.Images, rec.Networks, rec.Devices, rec.Tethers = w.images, w.networks, w.devices, w.tethers
+		rec.Checked = keptChecks(rec.Checked, w.images, nil)
 		if l.rootHeld {
 			if err := stillHeld(rec); err != nil {
 				return nil, err

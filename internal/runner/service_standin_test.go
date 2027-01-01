@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"encoding/json"
 	"io"
 	"net"
@@ -78,6 +79,7 @@ func (f *fakeManager) podmanAPI() http.Handler {
 		arrived := f.arrived
 		f.mu.Unlock()
 		name, isImage := strings.CutPrefix(strings.TrimSuffix(path, "/json"), "/images/")
+		isImage = isImage && path != "/images/json"
 		if arrived != nil {
 			kind := ""
 			switch {
@@ -108,6 +110,8 @@ func (f *fakeManager) podmanAPI() http.Handler {
 				return !has
 			})
 			json.NewEncoder(w).Encode(slices.Concat([]podmanVolume{}, all))
+		case path == "/images/json":
+			io.WriteString(w, cmp.Or(f.imageList, "[]"))
 		case path == "/containers/json" && req.URL.Query().Get("all") == "true":
 			if f.containers == "" {
 				io.WriteString(w, "[]")

@@ -484,7 +484,9 @@ func TestARecordFromBeforeTheRootHadOneRestoresUnchanged(t *testing.T) {
 		t.Errorf("Show of the realm gives %v", e)
 	}
 	entries, err := os.ReadDir(state)
-	if err != nil || len(entries) != len(records) {
+	// The root has a record now: it holds the checks of the images that the
+	// records of the realms name.
+	if err != nil || len(entries) != len(records)+1 {
 		t.Errorf("the state directory holds %v, %v", entries, err)
 	}
 	for id, data := range records {

@@ -85,7 +85,7 @@ type record struct {
 	// name apart from Services: a source of its maker from above never replaces
 	// it, and an exact Bind may give it another target. A record of an earlier
 	// Linker has none. The record of the root holds these names, its Images,
-	// Networks, Devices and Tethers, and its ID alone.
+	// Checked, Networks, Devices and Tethers, and its ID alone.
 	Own ownNames `json:"own,omitempty"`
 	// Serve are the names that a daemon or a task serves, each a name of the realm that
 	// the daemon is in. The realm holds them apart from Services. A record of
@@ -109,6 +109,10 @@ type record struct {
 	// and a realm whose image fails is held, as for Volumes. A record of an
 	// earlier Linker can have none.
 	Images map[string]string `json:"images,omitempty"`
+	// Checked holds, in the record of the root alone, what the Runner read of
+	// the image of each word, by the word, and of each full name that a record
+	// from before the root held words has, by the name: see image.go.
+	Checked map[string]runner.ImageConfig `json:"checked,omitempty"`
 	// Networks are a realm's networks, as Images, with a network of the host
 	// in place of a full name. A record of an earlier Linker has none.
 	Networks map[string]string `json:"networks,omitempty"`
@@ -567,6 +571,8 @@ func (l *Linker) restore() error {
 	} else {
 		runs = l.tryList()
 	}
+	// The Runner has answered, so it can read an image.
+	l.restoreImages(l.cascadeCtx, recs)
 
 	children := map[string][]record{}
 	for _, id := range slices.Sorted(maps.Keys(recs)) {
