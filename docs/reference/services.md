@@ -176,6 +176,7 @@ It also closes a connection if no call runs on it for 2 minutes, unless the prog
 `service.Scope` returns the `CONNECT` caller regardless of any request header, and `service.ConnectionOf` returns everything else the Linker states.
 The server sends a span to its realm's `/telemetry/write` for each `POST` request to one of its endpoints.
 It does not send a span for any other request, or for a service with `Unrecorded` set.
+After an ask for `/telemetry/write` is answered `not_found`, the server drops its spans with no ask for 10 minutes, and then asks again.
 A handler states a fact about a call with `service.FactsOf`, and that fact goes only into the call's span.
 A program without a realm does not send spans.
 `Admit` on an `Endpoint` accepts or refuses each call before anything reads the request body, and refused calls also get a span.

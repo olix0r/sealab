@@ -20,9 +20,10 @@ import (
 
 // The bounds of a spanSender: the spans that wait, the spans of one export, the
 // tries of one export with the waits between them, one try, the wait of Close,
-// the least time between two lines that count the dropped spans, and the bytes
-// of an answer that a try reads to keep its connection. An export of spanBatch
-// spans is below telemetry.MaxExport, also with the most facts in each.
+// the least time between two lines that count the dropped spans, the bytes of
+// an answer that a try reads to keep its connection, and the pause after an ask
+// that is answered not_found. An export of spanBatch spans is below
+// telemetry.MaxExport, also with the most facts in each.
 const (
 	spanQueue     = 256
 	spanBatch     = 64
@@ -30,6 +31,7 @@ const (
 	spanTimeout   = 5 * time.Second
 	spanDrain     = 2 * time.Second
 	spanAnswerMax = 64 << 10
+	spanPause     = 10 * time.Minute
 )
 
 var spanWaits = [...]time.Duration{200 * time.Millisecond, time.Second}
@@ -50,7 +52,8 @@ const ConnectionLinkAttr = "sealab.connection"
 // takes what the queue holds, up to spanBatch spans, and sends them in one
 // export. It does not wait to fill an export. A span that finds the queue full
 // is dropped and counted. A span whose export fails is lost, and a line of the
-// log says so.
+// log says so. A realm that holds no /telemetry/write is not asked for it again
+// for spanPause, and the spans of that time are dropped with no line.
 type spanSender struct {
 	log    *slog.Logger
 	client *http.Client
@@ -68,6 +71,10 @@ type spanSender struct {
 	cancel context.CancelFunc
 	// unheld logs once that the realm holds no telemetry service.
 	unheld sync.Once
+	// until is the end of the pause, which the sender's goroutine alone reads
+	// and writes. now is its clock, which a test sets before the first span.
+	until time.Time
+	now   func() time.Time
 }
 
 // newSpanSender returns a sender of a server of connect/v1: it asks the
@@ -85,6 +92,7 @@ func newSpanSender(socket string, log *slog.Logger) *spanSender {
 		queue: make(chan callSpan, spanQueue),
 		stop:  make(chan struct{}), done: make(chan struct{}),
 		ctx: ctx, cancel: cancel,
+		now: time.Now,
 	}
 	go s.run()
 	return s
@@ -197,8 +205,14 @@ func (s *spanSender) batch(first callSpan) []callSpan {
 
 // report writes the line that counts the dropped spans, when there are any: at
 // most one in spanReport, and always when last is set. A count that waits for
-// that time goes with a later export, or with the stop.
+// that time goes with a later export, or with the stop. In a pause it writes no
+// line, and forgets the count.
 func (s *spanSender) report(last bool) {
+	if s.now().Before(s.until) {
+		// The pause has no line for what it drops.
+		s.dropped.Store(0)
+		return
+	}
 	n := s.dropped.Load()
 	if n == 0 || !last && time.Since(s.said) < spanReport {
 		return
@@ -210,8 +224,11 @@ func (s *spanSender) report(last bool) {
 
 // post sends the spans in one export, and sends it again, as it is, after a
 // failure that can pass. The telemetry service counts the call of a span once,
-// however often the span comes.
+// however often the span comes. In a pause it drops the spans with no ask.
 func (s *spanSender) post(spans []callSpan) {
+	if s.now().Before(s.until) {
+		return
+	}
 	body := exportOf(spans)
 	for try := 0; ; try++ {
 		again, err := s.try(body)
@@ -227,6 +244,7 @@ func (s *spanSender) post(spans []callSpan) {
 		}
 		var refused *Error
 		if errors.As(err, &refused) && refused.Code == NotFound {
+			s.until = s.now().Add(spanPause)
 			s.unheld.Do(func() {
 				s.log.Warn("no span is sent: the realm holds no /telemetry/write", "error", err)
 			})

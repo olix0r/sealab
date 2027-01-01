@@ -32,6 +32,9 @@ type telemetryStub struct {
 	bodies   []string
 	// asks counts the connections of the realm socket, each with its ask.
 	asks atomic.Int64
+	// refusal, when it is not "", is the code with which the socket refuses an
+	// ask, or "broken" for an end of the connection with no answer.
+	refusal string
 	// hold, when it is not nil, keeps each answer until it closes.
 	hold chan struct{}
 }
@@ -60,7 +63,7 @@ func newTelemetryStub(t *testing.T, statuses ...int) *telemetryStub {
 		w.WriteHeader(status)
 		io.WriteString(w, "{}\n")
 	})}
-	go srv.Serve(askedListener{ln, &s.asks})
+	go srv.Serve(askedListener{ln, s})
 	t.Cleanup(func() { srv.Close() })
 	return s
 }
@@ -69,7 +72,7 @@ func newTelemetryStub(t *testing.T, statuses ...int) *telemetryStub {
 // /telemetry/write on it, and refuses any other request.
 type askedListener struct {
 	net.Listener
-	asks *atomic.Int64
+	stub *telemetryStub
 }
 
 func (l askedListener) Accept() (net.Conn, error) {
@@ -77,16 +80,34 @@ func (l askedListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	l.asks.Add(1)
+	l.stub.asks.Add(1)
 	br := bufio.NewReader(c)
 	r, err := http.ReadRequest(br)
-	if err != nil || r.URL.Path != "/telemetry/write" || r.Header.Get("Upgrade") != upgrade {
+	refusal := l.stub.refused()
+	if err != nil || r.URL.Path != "/telemetry/write" || r.Header.Get("Upgrade") != upgrade || refusal != "" {
+		if refusal != "" && refusal != "broken" {
+			body := `{"code":"` + refusal + `","message":"refused"}`
+			fmt.Fprintf(c, "HTTP/1.1 %d Refused\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", statuses[refusal], len(body), body)
+		}
 		// The server reads the end of the connection.
 		c.Close()
 		return c, nil
 	}
 	io.WriteString(c, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: "+upgrade+"\r\nSealab-Wire: h2c\r\n\r\n")
 	return &switched{Conn: c, r: br}, nil
+}
+
+// refuse sets the refusal of the asks that follow.
+func (s *telemetryStub) refuse(refusal string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refusal = refusal
+}
+
+func (s *telemetryStub) refused() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refusal
 }
 
 func (s *telemetryStub) got() []string {
@@ -621,4 +642,71 @@ func statedAnswers(t *testing.T, bodies []string) []string {
 		}
 	}
 	return got
+}
+
+// oneSpan is an export of one span, which a test gives to post itself while
+// the queue of the sender is empty.
+var oneSpan = []callSpan{{spannedCall: spannedCall{service: "model", connection: testConnection}, endpoint: "Ask"}}
+
+// After an ask that is answered not_found, the sender makes no ask for
+// spanPause, says once that the realm holds no /telemetry/write, and writes no
+// line for the spans that it drops. The ask that follows sees a later bind.
+func TestARealmWithNoTelemetryIsAskedAgainAfterThePause(t *testing.T) {
+	stub := newTelemetryStub(t)
+	stub.refuse(string(NotFound))
+	log := &lockedLog{}
+	spans := newSpanSender(stub.socket, slog.New(slog.NewTextHandler(log, nil)))
+	defer spans.Close()
+	at := time.Unix(0, 0)
+	spans.now = func() time.Time { return at }
+	post := func(after time.Duration, asks int64) {
+		t.Helper()
+		at = at.Add(after)
+		spans.post(oneSpan)
+		if n := stub.asks.Load(); n != asks {
+			t.Fatalf("%v later there are %d asks, want %d", after, n, asks)
+		}
+	}
+	post(0, 1)
+	post(0, 1)
+	post(spanPause-time.Nanosecond, 1)
+	// A queue that is full in the pause has no line either.
+	spans.dropped.Add(3)
+	spans.report(true)
+	post(time.Nanosecond, 2)
+	stub.refuse("")
+	post(spanPause-time.Nanosecond, 2)
+	post(time.Nanosecond, 3)
+	if got := stub.got(); len(got) != 1 {
+		t.Errorf("the service got %q, want the one export after the bind", got)
+	}
+	if n := strings.Count(log.String(), "\n"); n != 1 || !strings.Contains(log.String(), "holds no /telemetry/write") {
+		t.Errorf("the log is %q, want the one line of the missing service", log.String())
+	}
+}
+
+// An ask that fails for another reason than not_found is tried again, and the
+// next export asks again. So does an export after a 404 of the telemetry
+// service itself.
+func TestOnlyNotFoundStartsThePause(t *testing.T) {
+	for _, refusal := range []string{string(Unavailable), "broken"} {
+		stub := newTelemetryStub(t)
+		stub.refuse(refusal)
+		spans := newSpanSender(stub.socket, slog.New(slog.DiscardHandler))
+		for i := 1; i <= 2; i++ {
+			spans.post(oneSpan)
+			if n, want := stub.asks.Load(), int64(i*(len(spanWaits)+1)); n != want {
+				t.Errorf("%s: %d exports made %d asks, want %d", refusal, i, n, want)
+			}
+		}
+		spans.Close()
+	}
+	stub := newTelemetryStub(t, http.StatusNotFound)
+	spans := newSpanSender(stub.socket, slog.New(slog.DiscardHandler))
+	defer spans.Close()
+	spans.post(oneSpan)
+	spans.post(oneSpan)
+	if n := len(stub.got()); n != 2 {
+		t.Errorf("the service got %d exports, want 2", n)
+	}
 }

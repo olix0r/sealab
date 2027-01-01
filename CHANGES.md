@@ -10,6 +10,21 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: a server with no `/telemetry/write` asks for it less often
+
+### New
+
+A server in Go of package `service`, in a realm that does not hold `/telemetry/write`, no longer asks the Linker for it for each batch of spans.
+Each such ask was a span of the Linker and a row in the store.
+After an ask is answered `not_found`, the server drops its spans with no ask for 10 minutes, and then asks again.
+It says once that the realm holds no `/telemetry/write`, and writes no line for the spans that it drops in that time.
+A bind of `/telemetry/write` that comes later takes effect at the next ask, so the spans of up to 10 minutes after the bind are lost.
+Any other failure is tried again as before.
+
+### Do
+
+Build each program that uses package `service` again, and start it again.
+
 ## 2027-01-01: the gate runs the Nix checks
 
 ### New
