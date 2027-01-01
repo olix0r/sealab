@@ -24,6 +24,26 @@ var fiveNames = map[string]string{
 
 // A caller's name of before is a name like any other: a daemon serves it, a bind
 // holds it, no path of the system answers under it, and it stays after a start.
+// A name of before that a caller gives to the root as an inward name stays a
+// name like any other across restarts. readRoot() reads the root's record
+// apart from rewriteBefore(), so this holds that reader: were it to read the
+// name as a path, the Linker would not start.
+func TestANameOfBeforeThatACallerGivesTheRootStaysAcrossARestart(t *testing.T) {
+	for name := range fiveNames {
+		t.Run(name, func(t *testing.T) {
+			f := newServeFixture(t)
+			f.realms(t, "svc")
+			f.daemonIn(t, "svc", "srv", "x")
+			callOK(t, rootCaller(f.l), "/sys/realm/Bind", `{"bind":{"/`+name+`":"./svc/x"}}`)
+			newNamed(t, rootCaller(f.l), `{"name":"u","bind":["/`+name+`"]}`)
+			for range 2 {
+				f.restart(t, nil)
+				reaches(t, f.taskIn(t, "u"), "/"+name+"/Call", "svc /x/Call")
+			}
+		})
+	}
+}
+
 func TestANameOfBeforeThatACallerGivesIsANameLikeAnyOther(t *testing.T) {
 	for name := range fiveNames {
 		t.Run(name, func(t *testing.T) {
