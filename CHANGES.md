@@ -28,7 +28,7 @@ At the root, bind each name below `/s` that the host offers and `sealab realm sh
 ```
 sealab realm bind --bind /s/telemetry=./sys/telemetry/write
 ```
-`sealab realm show` then lists `/s/telemetry`, and a realm takes it with `--bind /s/telemetry`; without it, no realm takes that short form, and a server whose realm lacks the name sends no span: one of package `service` writes one line in its log.
+`sealab realm show` then lists `/s/telemetry`, and a realm takes it with `--bind /s/telemetry`; without it, no realm directly below the root takes that short form, and a server whose realm lacks the name sends no span: one of package `service` writes one line in its log.
 Then install, build the images again, and make each daemon again whose arguments name an old path.
 In a Nix description, state the new names: its fragments bind only their servers' realms, and give the root `/svc/NAME`.
 

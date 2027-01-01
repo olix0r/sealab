@@ -106,7 +106,7 @@ sealab realm bind --bind /s/messages=./anthropic/anthropic
 - ` + "`/s/git`" + ` and ` + "`/s/items`" + `: the git of the gate and the merge queue, and the gate's open items. Where ` + "`/git`" + ` or ` + "`/items`" + ` is a set, a realm takes one server in it: ` + "`--bind /s/git=/git/NAME`" + `. With the ` + "`git`" + ` fragment of the Nix module, it takes ` + "`--bind /s/git=/svc/git`" + `.
 With a fragment, the source of a model is ` + "`./svc/NAME/NAME`" + `, such as ` + "`/s/messages=./svc/anthropic/anthropic`" + `.
 
-A realm takes a name of the root with ` + "`--bind /s/NAME`" + `. A server's realm needs ` + "`/s/telemetry`" + ` too. Without the root's line, no realm takes that short form. A server whose realm lacks the name sends no span: one of package ` + "`service`" + ` writes one line in its log.
+A realm takes a name of the root with ` + "`--bind /s/NAME`" + `. A server's realm needs ` + "`/s/telemetry`" + ` too. Without the root's line, no realm directly below the root takes that short form. A server whose realm lacks the name sends no span: one of package ` + "`service`" + ` writes one line in its log.
 To see that it works, ` + "`sealab realm explain /s/telemetry`" + ` ends at the server ` + "`write`" + ` of ` + "`sys/telemetry`" + `, and ` + "`sealab realm show REALM`" + ` lists the name.
 
 ## The daemons

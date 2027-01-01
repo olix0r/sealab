@@ -596,6 +596,9 @@ func TestTheViewOfTheIntakeSaysWhyItShowsNoCalls(t *testing.T) {
 		toIntake = `{"steps":[],"end":"server","realm":"sys/telemetry","name":"write"}`
 		toOther  = `{"steps":[],"end":"server","realm":"team/collector","name":"intake"}`
 		above    = `{"steps":[{"from":"/x"}],"end":"above"}`
+		// A realm below the task's realm binds the name to the intake that
+		// the task's realm holds.
+		heldAbove = `{"steps":[{"from":"/s/telemetry","path":"/sys/telemetry/write"},{"from":"/sys/telemetry/write"}],"end":"above"}`
 	)
 	for _, c := range []struct {
 		what, name, end string
@@ -606,6 +609,7 @@ func TestTheViewOfTheIntakeSaysWhyItShowsNoCalls(t *testing.T) {
 		{"the Linker's own name", "telemetry/write", toIntake, false, true},
 		{"the path below /sys in a task", "sys/telemetry/write", above, false, true},
 		{"the job in a task", "s/telemetry", above, false, false},
+		{"the job below a task that holds the intake", "s/telemetry", heldAbove, false, true},
 		{"the job to another server", "s/telemetry", toOther, false, false},
 		{"the job to another server with calls", "s/telemetry", toOther, true, false},
 		{"the intake with calls", "s/telemetry", toIntake, true, false},
@@ -616,9 +620,12 @@ func TestTheViewOfTheIntakeSaysWhyItShowsNoCalls(t *testing.T) {
 				return 200, `{"id":"` + id + `","name":"team","services":[{"name":"` + c.name + `","protocol":"o/v1","to":"` + c.name + `"}]}`
 			}
 			h.explain = func(string, string) string { return c.end }
-			if c.end == above {
+			if c.end == above || c.end == heldAbove {
 				// The socket of a task, which lists the name.
 				h.self, h.listed = "tttt0001", `,{"service":"/`+c.name+`"}`
+				if c.end == heldAbove {
+					h.listed += `,{"service":"/sys/telemetry/write"}`
+				}
 			}
 			if c.calls {
 				h.byPath = map[string][]string{callRealmPath: {

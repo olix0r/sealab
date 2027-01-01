@@ -224,7 +224,7 @@ sealab realm bind --bind /s/messages=./anthropic/anthropic
 
 A bind with no realm takes a local path, so the source starts with `./`.
 With a fragment of the Nix module, the source of a model is `./svc/NAME/NAME`, such as `/s/messages=./svc/anthropic/anthropic`.
-A realm below the root that binds the intake itself states `/s/telemetry=/sys/telemetry/write`.
+A realm directly below the root that binds the intake itself states `/s/telemetry=/sys/telemetry/write`.
 
 | Name | What it is for |
 |---|---|
@@ -234,7 +234,7 @@ A realm below the root that binds the intake itself states `/s/telemetry=/sys/te
 
 A realm takes a name of the root with `--bind /s/NAME`.
 A realm that runs a server needs `/s/telemetry` too: `sealab realm bind REALM --bind /s/telemetry`.
-Without the root's line, no realm takes `/s/telemetry` by its short form.
+Without the root's line, no realm directly below the root takes `/s/telemetry` by its short form.
 A server whose realm lacks the name sends no span.
 A server of package `service` then writes one line in its log, and a server of `sealab.serve` writes none.
 

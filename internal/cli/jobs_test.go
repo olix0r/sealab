@@ -38,10 +38,12 @@ func TestTheCommandsThatBindTheNewNames(t *testing.T) {
 	run("daemon", "new", "git", "--realm", "svc/git", "--serve", "git", "runs")
 	run("realm", "bind", "--bind", "/git/sealab=./svc/git/git")
 
-	// Without the root's bind, no realm takes the short form.
+	// Without the root's bind, no realm directly below the root takes the short form.
 	refused("not_found", "realm", "new", "early", "--bind", "/s/telemetry")
 	// A realm below the root needs no bind of the root for the long form.
 	run("realm", "new", "server", "--bind", "/s/telemetry=/sys/telemetry/write")
+	// A realm whose maker holds the name takes the short form.
+	run("realm", "new", "server/sub", "--bind", "/s/telemetry")
 
 	run("realm", "new", "team", "--bind", "/telemetry/write", "--bind", "/telemetry/read")
 	run("realm", "new", "team/sub", "--bind", "/telemetry/write")

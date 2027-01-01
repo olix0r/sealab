@@ -450,7 +450,7 @@ At path `/`, the view matches server-reported calls by the service's name in the
 For system paths, the attribute stores the path without a leading `/`, such as `sys/task`.
 Because the Linker does not emit spans for calls to `/sys/realm`, `/sys/service`, `/sys/version`, `/sys/volume`, or `/sys/telemetry/write` (see `telemetry.md`, "The Linker's spans"), the view for those names, and for a `/s/telemetry` that leads to `/sys/telemetry/write`, does not show calls and notes this in the upper part.
 A view that holds calls has no such note.
-In a task, `Explain` stops above the task's realm, so there the view notes this for `/sys/telemetry/write` and for no other name of the intake.
+In a task, `Explain` stops above the task's realm, so there the view notes this for a name of the intake only when the name leads to the `/sys/telemetry/write` that the task's realm holds.
 The telemetry service also does not emit spans for calls it serves, so the view for `/sys/telemetry/read` does not show calls.
 For a Linker-reported call, the endpoint, status, and byte counts come from `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up`, and `sealab.bytes_down`, displaying `-` for any missing attribute.
 The view keeps the newest 200 calls and shows `newest 200 of N calls` in the status line when more exist.
