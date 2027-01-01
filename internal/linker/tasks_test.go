@@ -86,13 +86,13 @@ func TestListAnswersATree(t *testing.T) {
 	}
 }
 
-// A task that holds sealab.task reads itself by its id with Show, and its own
+// A task that holds /sys/task reads itself by its id with Show, and its own
 // List omits it. The descriptions of both calls say so. The task holds
-// sealab.task alone: the read of itself asks for no other name.
+// /sys/task alone: the read of itself asks for no other name.
 func TestATaskReadsItselfWithShowAndItsListOmitsIt(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	newImgs(t, root, `{"name":"top","bind":["/sealab.task"]}`)
+	newImgs(t, root, `{"name":"top","bind":["/sys/task"]}`)
 	a := spawnIn(t, root, `{"realm":"top","image":"img"}`)
 	inside := socketCaller(socketOf(dir, a))
 	b := spawnIn(t, inside, `{"image":"img"}`)
@@ -287,7 +287,7 @@ func TestOutputPassesTheRunnersAnswerInTheCallersScope(t *testing.T) {
 	wantCodeOf(t, mustCall(t, inside, "POST", taskSvc+"/Output", `{"task":"zzzzzzzz"}`), http.StatusNotFound, service.NotFound)
 }
 
-// A task inside a realm that holds sealab.task runs a task with no realm
+// A task inside a realm that holds /sys/task runs a task with no realm
 // named: it holds the caller's names, is in the caller's realm, and the host
 // refuses the same.
 func TestATaskWithNoRealmNamedRunsInTheCallersOwnRealm(t *testing.T) {

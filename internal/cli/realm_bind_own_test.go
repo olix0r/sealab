@@ -11,7 +11,7 @@ import (
 // name that a daemon of a realm below serves.
 func TestRealmBindWithNoRealmBindsTheCallersOwnRealm(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "daftpunk", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/sys/realm", "--bind", "/sys/task", "--image", "runs")
 	h.must(t, "realm", "new", "daftpunk/nest", "--image", "runs=runs")
 	h.must(t, "daemon", "new", "inbox", "--realm", "daftpunk/nest", "--serve", "inbox", "runs", "--", "serve")
 	id := h.task(t, "daftpunk")
@@ -41,7 +41,7 @@ func TestRealmBindWithNoRealmBindsTheCallersOwnRealm(t *testing.T) {
 // does: a task line, and no column SOURCE.
 func TestRealmBindWithNoRealmPrintsTheCallersOwnRealm(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "daftpunk", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/sys/realm", "--bind", "/sys/task", "--image", "runs")
 	h.must(t, "realm", "new", "daftpunk/nest", "--image", "runs=runs")
 	h.must(t, "daemon", "new", "inbox", "--realm", "daftpunk/nest", "--serve", "inbox", "runs", "--", "serve")
 	id := h.task(t, "daftpunk")
@@ -60,8 +60,8 @@ func TestRealmBindWithNoRealmPrintsTheCallersOwnRealm(t *testing.T) {
 // between is refused with the path to give, and the root takes that path.
 func TestRealmBindBringsANameUpThroughTheRealmBetween(t *testing.T) {
 	h, _ := servedHost(t)
-	h.must(t, "realm", "new", "svc", "--image", "runs", "--bind", "/sealab.task")
-	h.must(t, "realm", "new", "svc/team", "--image", "runs", "--bind", "/sealab.task")
+	h.must(t, "realm", "new", "svc", "--image", "runs", "--bind", "/sys/task")
+	h.must(t, "realm", "new", "svc/team", "--image", "runs", "--bind", "/sys/task")
 	h.must(t, "daemon", "new", "mail", "--realm", "svc/team", "--serve", "inbox", "runs")
 	wantLines(t, "realm bind svc", h.must(t, "realm", "bind", "svc", "--bind", "/up=./team/inbox"), `/up +.* +\./team/inbox`)
 	code, _, errb := h.sealab("realm", "bind", "--bind", "/top=./svc/up")

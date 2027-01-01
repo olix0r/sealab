@@ -530,7 +530,7 @@ func (sv *serviceView) leadsToIntake() bool {
 // spanless reports whether name is a service of the system of whose calls the
 // Linker makes no span, other than the intake of telemetry.
 func spanless(name string) bool {
-	key := strings.TrimPrefix(linker.PathOfToday(name), "/")
+	key := strings.TrimPrefix(name, "/")
 	return key != linker.TelemetryWritePath && linker.NoSpan(key)
 }
 

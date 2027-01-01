@@ -71,9 +71,9 @@ func TestNewAndSpawnWriteARecordThatOnlyTheHostUserReads(t *testing.T) {
 	taskID := spawnIn(t, root, `{"realm":"a","image":"img","label":"one"}`)
 	grandID := spawnIn(t, socketCaller(socketOf(dir, taskID)), `{"image":"img2"}`)
 	for id, want := range map[string]map[string]any{
-		realm:   {"id": realm, "parent": RootRealm, "name": "a", "no_run": true, "services": map[string]any{sysRealm: sysRealm, sysTask: sysTask}, "memory_max": float64(runner.DefaultMemoryMax), "processes_max": float64(defaultProcesses), "images": map[string]any{"img": "@root:img", "img2": "@root:img2"}},
-		taskID:  {"id": taskID, "parent": realm, "label": "one", "image": "localhost/img", "word": "img", "inherits": true, "services": nil, "trace_by": service.TraceByLinker},
-		grandID: {"id": grandID, "parent": taskID, "image": "localhost/img2", "word": "img2", "inherits": true, "services": nil, "trace_by": service.TraceByLinker},
+		realm:   {"id": realm, "parent": RootRealm, "name": "a", "no_run": true, "paths": true, "services": map[string]any{sysRealm: sysRealm, sysTask: sysTask}, "memory_max": float64(runner.DefaultMemoryMax), "processes_max": float64(defaultProcesses), "images": map[string]any{"img": "@root:img", "img2": "@root:img2"}},
+		taskID:  {"id": taskID, "parent": realm, "label": "one", "image": "localhost/img", "word": "img", "inherits": true, "paths": true, "services": nil, "trace_by": service.TraceByLinker},
+		grandID: {"id": grandID, "parent": taskID, "image": "localhost/img2", "word": "img2", "inherits": true, "paths": true, "services": nil, "trace_by": service.TraceByLinker},
 	} {
 		got := readRecordMap(t, l, id)
 		if _, ok := got["started_at"]; ok != (id != realm) {
@@ -973,7 +973,7 @@ func TestARestoreTrimsTheEndedTasksOfARealm(t *testing.T) {
 
 // A record that an older Linker wrote holds the member answer. It restores
 // whole, and the task gives no answer: Show and Wait have no member answer,
-// their output schemas have no property answer, sealab.task has no endpoint
+// their output schemas have no property answer, /sys/task has no endpoint
 // Answer, and a call of it is not_found. A record that the restore writes
 // again, because it finds the end of the task, holds no member answer.
 func TestARecordThatHoldsAnAnswerRestoresAndGivesNoAnswer(t *testing.T) {

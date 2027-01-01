@@ -56,7 +56,7 @@ func makerActsOnABareRealm(t *testing.T, h *testHost, who string, sealab func(..
 	must("task", "remove", "--realm", bare, "sleeper")
 	must("task", "remove", ended)
 	wantLines(t, who+": realm list", must("realm", "list"), bare+` +[a-z0-9]{8} +- +0 +0`)
-	wantLines(t, who+": realm bind", must("realm", "bind", bare, "--bind", "/sealab.task"), `/sys/task +sealab\.olix0r\.net/task/v1 +/sys/task`)
+	wantLines(t, who+": realm bind", must("realm", "bind", bare, "--bind", "/sys/task"), `/sys/task +sealab\.olix0r\.net/task/v1 +/sys/task`)
 	must("realm", "remove", bare)
 }
 
@@ -64,7 +64,7 @@ func TestTheHostActsOnTheTasksOfARealmThatHoldsNoName(t *testing.T) {
 	h := newTestHost(t)
 	h.runner.plan["localhost/refused:dev"] = memPlan{out: "refused\n", exit: exitCode(1)}
 	h.must(t, "realm", "bind", "--image", "refused=localhost/refused:dev")
-	h.must(t, "realm", "new", "proj", "--bind", "/sealab.task", "--image", "runs", "--image", "refused")
+	h.must(t, "realm", "new", "proj", "--bind", "/sys/task", "--image", "runs", "--image", "refused")
 	makerActsOnABareRealm(t, h, "the host", h.sealab, "proj")
 }
 
@@ -73,10 +73,10 @@ func TestATaskActsOnTheTasksOfARealmThatItMadeThatHoldsNoName(t *testing.T) {
 	h := newTestHost(t)
 	h.runner.plan["localhost/refused:dev"] = memPlan{out: "refused\n", exit: exitCode(1)}
 	h.must(t, "realm", "bind", "--image", "refused=localhost/refused:dev")
-	h.must(t, "realm", "new", "outer", "--bind", "/sealab.task", "--bind", "/sealab.realm", "--image", "runs", "--image", "refused")
+	h.must(t, "realm", "new", "outer", "--bind", "/sys/task", "--bind", "/sys/realm", "--image", "runs", "--image", "refused")
 	maker := h.task(t, "outer")
 	inside := func(args ...string) (int, string, string) { return h.in(maker, args...) }
-	if code, _, errb := inside("realm", "new", "proj", "--bind", "/sealab.task", "--image", "runs", "--image", "refused"); code != 0 {
+	if code, _, errb := inside("realm", "new", "proj", "--bind", "/sys/task", "--image", "runs", "--image", "refused"); code != 0 {
 		t.Fatalf("realm new inside: %s", errb)
 	}
 	makerActsOnABareRealm(t, h, "a task", inside, "proj")

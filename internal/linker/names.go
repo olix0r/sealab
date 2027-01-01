@@ -72,8 +72,7 @@ func noPath(to string) bool {
 	return strings.Contains(to, "/") && !validKey(strings.TrimPrefix(to, localPrefix))
 }
 
-// keyOf returns the key of the left side as a client or a record writes it. A
-// name of today stays the name: boundNames.read reads it as its path.
+// keyOf returns the key of the left side as a client or a record writes it.
 func keyOf(left string) string {
 	if rest, ok := strings.CutPrefix(left, "/"); ok && validKey(rest) {
 		return rest
@@ -98,88 +97,6 @@ func sideOf(right string) string {
 		return localPrefix + right
 	}
 	return right
-}
-
-// read returns b with each name of today read as its path: see systemPaths.
-// A body and a record give b as UnmarshalJSON reads it, and each is read here
-// before any check.
-//
-// The name is no path of its own, but in a realm that holds a bind of that
-// very name: there it is a path as any other. So a left side stays the name
-// where holds says that the realm of b holds it, and a right side stays the
-// name where lends says so of the realm that lends. Only a record from before
-// gives a realm such a bind: see record.readServices.
-//
-// Two left sides that are read as one are refused.
-func (b boundNames) read(holds, lends func(name string) bool) (boundNames, error) {
-	today := false
-	for left, to := range b {
-		today = today || todayKey(left) != left || todayKey(to) != to
-	}
-	if !today {
-		return b, nil
-	}
-	out := make(boundNames, len(b))
-	for _, left := range b.names() {
-		key, to := left, b[left]
-		if path := todayKey(left); path != left && !holds(left) {
-			key = path
-		}
-		if path := todayKey(to); path != to && !lends(to) {
-			to = path
-		}
-		if _, twice := out[key]; twice {
-			return nil, service.Errorf(service.InvalidArgument, "bind gives /%s twice: a name of before is read as that path", key)
-		}
-		out[key] = to
-	}
-	return out, nil
-}
-
-// noName says that a realm holds no name of today as a path of its own. A
-// realm that a New makes holds none, and a local right side is no name.
-func noName(string) bool { return false }
-
-// readServices returns the binds of the record of a realm with each name of
-// today read as its path, where lends reports whether the realm above holds a
-// bind of that very name. served holds the names that the realm's daemons and
-// tasks serve.
-//
-// A record from before can hold a name of today beside its path, a path below
-// it or a path above it: the two were apart, and each led to its own service.
-// A left side of that kind stays the name, so each leads where it led, and a
-// realm below that binds either reaches what it reached. Do not read both as
-// the path: the realm would lose one of the two, or its record would not
-// restore. A name and its path with one right side are one bind, of the path.
-func (r record) readServices(served []string, lends func(name string) bool) (boundNames, error) {
-	side := func(to string) string {
-		if path := todayKey(to); !lends(to) {
-			return path
-		}
-		return to
-	}
-	b, apart := maps.Clone(r.Services), []string{}
-	for _, s := range systemPaths {
-		to, ok := b[s.name]
-		// A name that is its own key is no name of today: there is one bind.
-		if !ok || s.name == s.key {
-			continue
-		}
-		if same, both := b[s.key]; both && side(same) == side(to) {
-			delete(b, s.name)
-			continue
-		}
-		lefts := slices.Concat(slices.Collect(maps.Keys(r.Own)), served)
-		for left := range b {
-			if left != s.name {
-				lefts = append(lefts, left)
-			}
-		}
-		if _, meets := meeting(lefts, s.key); meets {
-			apart = append(apart, s.name)
-		}
-	}
-	return b.read(func(name string) bool { return slices.Contains(apart, name) }, lends)
 }
 
 // written returns the value to as a client writes a path: a given path with
@@ -222,8 +139,7 @@ func (o ownNames) MarshalJSON() ([]byte, error) {
 }
 
 // UnmarshalJSON reads what MarshalJSON writes, and the form NAME to
-// REALM/.../NAME2 of a record from before. A name of today is read as its
-// path.
+// REALM/.../NAME2 of a record from before.
 func (o *ownNames) UnmarshalJSON(data []byte) error {
 	var m map[string]string
 	if err := json.Unmarshal(data, &m); err != nil {
@@ -236,7 +152,7 @@ func (o *ownNames) UnmarshalJSON(data []byte) error {
 		if to != "" && !isLocal(to) && !strings.Contains(to, "/") {
 			to = "!" + to
 		}
-		out[todayKey(keyOf(key))] = strings.TrimPrefix(to, localPrefix)
+		out[keyOf(key)] = strings.TrimPrefix(to, localPrefix)
 	}
 	*o = out
 	return nil

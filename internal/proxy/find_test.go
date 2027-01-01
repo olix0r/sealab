@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"cmp"
 	"context"
 	"io"
 	"net/http"
@@ -12,8 +11,8 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 )
 
-// The proxy takes a model from the set /s, and the intake of telemetry at
-// its path alone. With the paths it reads no GET /.
+// The proxy reads a model and the intake of telemetry at their paths alone, and
+// reads no set. With the paths it reads no GET /.
 func TestTheProxyFindsItsServicesByTheirPathsAlone(t *testing.T) {
 	for _, c := range []struct {
 		says                   string
@@ -22,7 +21,7 @@ func TestTheProxyFindsItsServicesByTheirPathsAlone(t *testing.T) {
 	}{
 		{says: "paths", layout: findtest.Paths, model: "/s/messages", telemetry: "/s/telemetry"},
 		{says: "another protocol", layout: findtest.Other, fail: "this realm's name /s/messages is held by a service of another protocol (the protocol example.com/other/v1), and the kind anthropic speaks anthropic.com/messages/v1: " +
-			"the maker of this realm binds a service of the protocol anthropic.com/messages/v1 under another name of the set, with sealab realm bind REALM --bind /s/OTHER=SOURCE, and sets SEALAB_PROXY_ANTHROPIC_SERVICE to OTHER"},
+			"the maker of this realm binds a service of the protocol anthropic.com/messages/v1 under another path, with sealab realm bind REALM --bind /s/OTHER=SOURCE, and sets SEALAB_PROXY_ANTHROPIC_SERVICE to /s/OTHER"},
 	} {
 		t.Run(c.says, func(t *testing.T) {
 			s := &findtest.Stand{Layout: c.layout, Refuse: c.layout == findtest.Paths}
@@ -55,7 +54,7 @@ func TestTheProxyFindsItsServicesByTheirPathsAlone(t *testing.T) {
 			if s.Count("POST "+c.model+"/Messages") != 1 || s.Count("POST "+c.telemetry+"/Traces") != 1 {
 				t.Errorf("saw %v, want a call of %s and of %s", s.Seen(), c.model, c.telemetry)
 			}
-			if s.Count("GET /s") != 1 || s.Count("GET /s/telemetry") != 1 {
+			if s.Count("GET /s") != 0 || s.Count("GET /s/messages") != 1 || s.Count("GET /s/telemetry") != 1 {
 				t.Errorf("saw %v, want one GET of each path", s.Seen())
 			}
 			if c.layout == findtest.Paths && s.Count("GET /") != 0 {
@@ -65,16 +64,16 @@ func TestTheProxyFindsItsServicesByTheirPathsAlone(t *testing.T) {
 	}
 }
 
-// A socket that serves the intake by today's name alone, or serves another
+// A socket that serves the intake by an earlier Linker's name alone, or another
 // protocol at its path, gives no address of OTLP, and the proxy asks for no
 // list to find one.
 func TestTheProxyTakesNoIntakeFromTheList(t *testing.T) {
 	for says, layout := range map[string]findtest.Layout{"names": findtest.Names, "another protocol": findtest.Other} {
 		t.Run(says, func(t *testing.T) {
 			s := &findtest.Stand{Layout: layout}
-			h, err := holds(context.Background(), standIn(t, s), ReadTimeout)
-			if err != nil || h.Telemetry != "" || s.Count("GET /s/telemetry") != 1 {
-				t.Errorf("Telemetry = %q, %v, want none; saw %v", h.Telemetry, err, s.Seen())
+			h := holds(context.Background(), standIn(t, s), nil, ReadTimeout)
+			if h.Telemetry != "" || s.Count("GET /s/telemetry") != 1 {
+				t.Errorf("Telemetry = %q, want none; saw %v", h.Telemetry, s.Seen())
 			}
 		})
 	}
@@ -107,9 +106,10 @@ func TestTheVariableOfAKindTakesAPath(t *testing.T) {
 	}
 	for value, wants := range map[string][]string{
 		"/guard/none":  {"holds no name /guard/none"},
-		"/guard/other": {"this realm's name /guard/other is held by a service of another protocol (the protocol example.com/other/v1)", "--bind /OTHER=SOURCE", "to that path"},
-		"/guard//x":    {"does not hold a path of the realm or a valid name of a service"},
-		"./guard":      {"does not hold a path of the realm or a valid name of a service"},
+		"/guard/other": {"this realm's name /guard/other is held by a service of another protocol (the protocol example.com/other/v1)", "--bind /guard/OTHER=SOURCE", "to /guard/OTHER"},
+		"guard/none":   {"holds no name /guard/none"},
+		"/guard//x":    {"does not hold a path of the realm"},
+		"./guard":      {"does not hold a path of the realm"},
 	} {
 		r := newRun(t, standIn(t, s), `: > "$DIR/ran"`)
 		r.c.Environ = append(r.c.Environ, variable+value)
@@ -122,13 +122,12 @@ func TestTheVariableOfAKindTakesAPath(t *testing.T) {
 	}
 }
 
-// A failed read of the set /s fails the kinds that the proxy looks for in
-// the set alone: a kind whose variable gives a path is served, and so is the
-// address of telemetry.
-func TestAPathIsServedWhenTheReadOfTheSetFails(t *testing.T) {
+// A failed read of one path fails the kind of that path alone: a kind whose
+// variable gives another path is served, and so is the address of telemetry.
+func TestAPathIsServedWhenTheReadOfAnotherFails(t *testing.T) {
 	s := &findtest.Stand{Layout: findtest.Paths, Described: map[string]string{"/guard/budget": "anthropic.com/messages/v1"}}
 	down := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/s" {
+		if r.URL.Path == "/s/responses" {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
@@ -160,17 +159,17 @@ func TestAPathIsServedWhenTheReadOfTheSetFails(t *testing.T) {
 	if s.Count("POST /guard/budget/Messages") != 1 {
 		t.Errorf("saw %v, want one call of /guard/budget", s.Seen())
 	}
-	if e := r.errput(); !strings.Contains(e, "no kind that the proxy looks for in the set is served") || !strings.Contains(e, "status 503") {
+	if e := r.errput(); !strings.Contains(e, "a kind is not served, because the proxy cannot read its path") || !strings.Contains(e, "the description of /s/responses with status 503") {
 		t.Errorf("standard error: %q", e)
 	}
 }
 
-// A required kind that the set /s does not hold is named by its path, in
+// A required kind whose path the realm does not hold is named by that path, in
 // the words of bindLine with the realm's name.
-func TestAKindThatTheSetLacksIsNamedByItsPath(t *testing.T) {
+func TestAKindThatTheRealmLacksIsNamedByItsPath(t *testing.T) {
 	s := &findtest.Stand{Layout: findtest.Paths}
 	r := newRun(t, standIn(t, s), `: > "$DIR/ran"`)
-	r.c.Environ = append(r.c.Environ, "SEALAB_PROXY_ANTHROPIC_SERVICE=llama")
+	r.c.Environ = append(r.c.Environ, "SEALAB_PROXY_ANTHROPIC_SERVICE=/s/llama")
 	status, err := r.runBounded(t)
 	for _, want := range []string{"holds no name /s/llama", "--bind /s/llama=SOURCE", "the realm work,"} {
 		if status != 1 || err == nil || !strings.Contains(err.Error(), want) {
@@ -179,27 +178,25 @@ func TestAKindThatTheSetLacksIsNamedByItsPath(t *testing.T) {
 	}
 }
 
-// The proxy takes a model from the set /s alone. A realm that holds the
+// The proxy takes a model from its path alone. A realm that holds the
 // service in its list, at /anthropic, holds no model, and the line says to bind
-// /s/messages. A set at /model is no set of models.
+// /s/messages. A set at /s or at /model changes nothing.
 func TestAModelThatOnlyTheListHoldsIsNotServed(t *testing.T) {
 	const variable = "SEALAB_PROXY_ANTHROPIC_SERVICE="
 	for says, c := range map[string]struct {
-		status       int
-		body, env    string
-		at           string
-		model, wants string
+		body, env string
+		at        string
+		model     string
 	}{
-		"no set":             {env: "", model: "/s/messages"},
-		"no set, a variable": {env: "messages", model: "/s/messages"},
-		"a server named s":   {status: http.StatusOK, body: `{"service":"/s","description":"A server.","endpoints":[]}`, model: "/s/messages"},
-		"a model at /model":  {at: "/model", status: http.StatusOK, body: `{"entries":[{"service":"/model/anthropic","protocol":"anthropic.com/messages/v1"}]}`, model: "/s/messages"},
+		"no set":             {model: "/s/messages"},
+		"no set, a variable": {env: "/s/messages", model: "/s/messages"},
+		"a set at /s":        {at: "/s", body: `{"entries":[{"service":"/s/messages","protocol":"anthropic.com/messages/v1"}]}`, model: "/s/messages"},
+		"a model at /model":  {at: "/model", body: `{"entries":[{"service":"/model/anthropic","protocol":"anthropic.com/messages/v1"}]}`, model: "/s/messages"},
 	} {
 		t.Run(says, func(t *testing.T) {
 			s := &findtest.Stand{Layout: findtest.Names}
 			odd := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == cmp.Or(c.at, "/s") && c.status != 0 {
-					w.WriteHeader(c.status)
+				if c.at != "" && r.URL.Path == c.at {
 					io.WriteString(w, c.body)
 					return
 				}
@@ -221,20 +218,20 @@ func TestAModelThatOnlyTheListHoldsIsNotServed(t *testing.T) {
 	}
 }
 
-// An answer of GET /s that is neither not_found nor JSON is the failure
-// that the line gives: it says nothing of the models that the realm holds.
-func TestAFailedReadOfTheModelsIsTheError(t *testing.T) {
+// An answer of GET of a kind's path that is neither not_found nor JSON is the
+// failure that the line gives: it says nothing of what the realm holds there.
+func TestAFailedReadOfAModelIsTheError(t *testing.T) {
 	for says, c := range map[string]struct {
 		status     int
 		body, want string
 	}{
-		"unavailable": {http.StatusServiceUnavailable, `{"code":"unavailable","message":"down"}`, "the description of /s with status 503"},
-		"no JSON":     {http.StatusOK, `broken`, "answered GET /s with no JSON"},
+		"unavailable": {http.StatusServiceUnavailable, ``, "the description of /s/messages with status 503"},
+		"no JSON":     {http.StatusOK, `broken`, "answered GET /s/messages with no JSON"},
 	} {
 		t.Run(says, func(t *testing.T) {
 			s := &findtest.Stand{Layout: findtest.Names}
 			odd := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/s" {
+				if r.URL.Path == "/s/messages" {
 					w.WriteHeader(c.status)
 					io.WriteString(w, c.body)
 					return
@@ -255,8 +252,8 @@ func TestAFailedReadOfTheModelsIsTheError(t *testing.T) {
 // /s/telemetry, gives no address of OTLP.
 func TestTheProxyTakesNoIntakeAtAnOtherPath(t *testing.T) {
 	s := &findtest.Stand{Layout: findtest.Names, Described: map[string]string{"/telemetry/write": otlp.Protocol}}
-	h, err := holds(context.Background(), standIn(t, s), ReadTimeout)
-	if err != nil || h.Telemetry != "" {
-		t.Errorf("Telemetry = %q, %v, want none; saw %v", h.Telemetry, err, s.Seen())
+	h := holds(context.Background(), standIn(t, s), nil, ReadTimeout)
+	if h.Telemetry != "" {
+		t.Errorf("Telemetry = %q, want none; saw %v", h.Telemetry, s.Seen())
 	}
 }

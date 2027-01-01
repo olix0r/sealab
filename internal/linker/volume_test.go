@@ -95,7 +95,7 @@ func TestARealmBelowGetsAVolumeByItsNameAbove(t *testing.T) {
 	fr := volumeRunner("team.src", "team.cache")
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"dev","bind":["/sealab.realm","/sealab.task"],"volumes":["team.src:work","team.cache:gocache:ro"]}`)
+	newNamed(t, root, `{"name":"dev","bind":["/sys/realm","/sys/task"],"volumes":["team.src:work","team.cache:gocache:ro"]}`)
 	task := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"dev","image":"img"}`)))
 	newBelow(t, task, `{"name":"build","volumes":["work:src:ro","gocache:cache"]}`)
 	spawnIn(t, task, `{"realm":"build","image":"img"}`)
@@ -136,7 +136,7 @@ func TestAVolumeIsCheckedAtNew(t *testing.T) {
 		{Name: "work", Path: "/vol/work", Mode: "rw", Source: "team.src", Given: "team.src:work:rw"},
 	})
 	newNamed(t, root, `{"name":"long","volumes":["team.src:`+strings.Repeat("w", 63)+`"]}`)
-	for _, vs := range []string{`"team.gone:work"`, `"sealab.other:work"`, `"sealab.task:work"`} {
+	for _, vs := range []string{`"team.gone:work"`, `"sealab.gone:work"`} {
 		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"dev","volumes":[`+vs+`]}`), http.StatusNotFound, service.NotFound)
 	}
 }
@@ -169,7 +169,7 @@ func TestSealabVolumeIsNoSourceOfAVolume(t *testing.T) {
 	fr := volumeRunner("team.src")
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"dev","bind":["/sealab.realm","/sealab.task"],"volumes":["team.src:work"]}`)
+	newNamed(t, root, `{"name":"dev","bind":["/sys/realm","/sys/task"],"volumes":["team.src:work"]}`)
 	task := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"dev","image":"img"}`)))
 	newBelow(t, task, `{"name":"rw","volumes":["work:work"]}`)
 	newBelow(t, task, `{"name":"ro","volumes":["work:notes:ro"]}`)
@@ -224,12 +224,13 @@ func TestARecordOfAVolumeByAPathIsHeld(t *testing.T) {
 }
 
 // The host's GET / lists the volumes that the host offers, apart from its
-// services. A name that is no service name, or that is the system's, is not
-// offered.
+// services. A name that is no service name is not offered, and a name that
+// starts with "sealab" is a name like any other.
 func TestTheHostListsTheVolumesThatItOffers(t *testing.T) {
 	l, _ := newTestLinker(t, volumeRunner("team.src", "sealab.x", "not a name"), nil)
 	root := rootCaller(l)
 	wantVolumes(t, "GET / of the host", volumesOfRoot(t, root), []volumeEntry{
+		{Source: "sealab.x"},
 		{Source: "team.src"},
 	})
 	if got := heldNames(t, root); slices.Contains(got, "team.src") {
@@ -370,18 +371,18 @@ func TestTheHostListsTheVolumeServiceWithItsProtocolAndARealmBindsItWithTheRealm
 	if err := json.Unmarshal(readRoot(t, mustCall(t, root, "GET", "/", "")).entry(t, sysVolume)["protocol"], &proto); err != nil || proto != VolumeProtocol {
 		t.Fatalf("the protocol is %q, %v", proto, err)
 	}
-	for _, bind := range []string{`["/sealab.volume"]`, `["/sealab.task","/sealab.volume"]`, `{"/vol":"/sealab.volume"}`, `{"/vol":"/sealab.volume","/sealab.realm":"/test.A"}`} {
+	for _, bind := range []string{`["/sys/volume"]`, `["/sys/task","/sys/volume"]`, `{"/vol":"/sys/volume"}`, `{"/vol":"/sys/volume","/sys/realm":"/test.A"}`} {
 		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a","bind":`+bind+`}`), 400, "invalid_argument")
 	}
 	if m := fr.made(); len(m) != 0 {
 		t.Fatalf("the Runner made %+v for a refused New", m)
 	}
-	newI(t, root, `{"name":"a","bind":{"/vol":"/sealab.volume","/realms":"/sealab.realm"}}`)
+	newI(t, root, `{"name":"a","bind":{"/vol":"/sys/volume","/realms":"/sys/realm"}}`)
 	newI(t, root, `{"name":"b"}`)
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"b","bind":["/sealab.volume"]}`), 400, "invalid_argument")
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"b","bind":["/sealab.volume","/sealab.realm"]}`)
-	newI(t, root, `{"name":"c","bind":["/sealab.realm"]}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"c","bind":["/sealab.volume"]}`)
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"b","bind":["/sys/volume"]}`), 400, "invalid_argument")
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"b","bind":["/sys/volume","/sys/realm"]}`)
+	newI(t, root, `{"name":"c","bind":["/sys/realm"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"c","bind":["/sys/volume"]}`)
 	if got := namesIn(callOK(t, root, realmSvc+"/Show", `{"realm":"c"}`), "services", "name"); !slices.Equal(got, []string{sysRealm, sysVolume}) {
 		t.Fatalf("c holds %v", got)
 	}
@@ -393,13 +394,14 @@ func TestARecordWithTheVolumeServiceAndNoRealmServiceRestores(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	dev := newNamed(t, root, `{"name":"dev","bind":["/sealab.realm","/sealab.volume"]}`)
+	dev := newNamed(t, root, `{"name":"dev","bind":["/sys/realm","/sys/volume"]}`)
 	task := spawnIn(t, root, `{"realm":"dev","image":"img"}`)
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
 	rec := readRecordMap(t, l, dev)
 	rec["services"] = map[string]any{"sealab.volume": "sealab.volume"}
+	delete(rec, "paths")
 	raw, _ := json.Marshal(rec)
 	if err := os.WriteFile(recordFile(l, dev), raw, 0o600); err != nil {
 		t.Fatal(err)
@@ -416,7 +418,7 @@ func TestARecordWithTheVolumeServiceAndNoRealmServiceRestores(t *testing.T) {
 // and a task in it. It returns the realm's id and the task as a caller.
 func ownerRealm(t *testing.T, l *Linker, dir, volumes string) (string, caller) {
 	t.Helper()
-	body := `{"name":"dev","bind":["/sealab.realm","/sealab.task","/sealab.volume"]`
+	body := `{"name":"dev","bind":["/sys/realm","/sys/task","/sys/volume"]`
 	if volumes != "" {
 		body += `,"volumes":` + volumes
 	}
@@ -483,7 +485,7 @@ func TestATaskMakesAVolumeThatItsRealmOwns(t *testing.T) {
 	if got := fr.callLog(); len(got) != before {
 		t.Fatalf("a read or a refusal called the Runner: %q", got[before:])
 	}
-	for _, bad := range []string{"", "a-b", "Sealab", "sealab.x", "9a", strings.Repeat("a", 49)} {
+	for _, bad := range []string{"", "a-b", "9a", strings.Repeat("a", 49)} {
 		wantCodeOf(t, mustCall(t, task, "POST", volumeSvc+"/New", `{"name":"`+bad+`"}`), 400, "invalid_argument")
 	}
 }
@@ -522,7 +524,7 @@ func TestTheHostBoundsTheVolumesThatRealmsOwn(t *testing.T) {
 	_, a := ownerRealm(t, l, dir, "")
 	volumeOf(t, a, "New", `{"name":"one"}`)
 	volumeOf(t, a, "New", `{"name":"two"}`)
-	other := newNamed(t, root, `{"name":"other","bind":["/sealab.realm","/sealab.task","/sealab.volume"]}`)
+	other := newNamed(t, root, `{"name":"other","bind":["/sys/realm","/sys/task","/sys/volume"]}`)
 	b := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"other","image":"img"}`)))
 	volumeOf(t, b, "New", `{"name":"one"}`)
 	a1 := mustCall(t, a, "POST", volumeSvc+"/New", `{"name":"three"}`)
@@ -546,7 +548,7 @@ func TestAVolumeThatARealmOwnsIsLentBelowAndToNoTaskOfTheOwner(t *testing.T) {
 	l, dir := newTestLinker(t, fr, nil)
 	dev, task := ownerRealm(t, l, dir, "")
 	volumeOf(t, task, "New", `{"name":"main.src"}`)
-	newBelow(t, task, `{"name":"sub","bind":["/sealab.realm","/sealab.task"],"volumes":["main.src:work","main.src:notes:ro"]}`)
+	newBelow(t, task, `{"name":"sub","bind":["/sys/realm","/sys/task"],"volumes":["main.src:work","main.src:notes:ro"]}`)
 	wantCodeOf(t, mustCall(t, task, "POST", realmSvc+"/New", `{"name":"bad","volumes":["nothing:work"]}`), 404, "not_found")
 	sub := socketCaller(socketOf(dir, spawnIn(t, task, `{"realm":"sub","image":"img"}`)))
 	starts := fr.started()
@@ -805,7 +807,7 @@ func tree(t *testing.T, fr *fakeRunner, l *Linker, dir string) (host, dev, aa, s
 	t.Helper()
 	host = rootCaller(l)
 	_, dev = ownerRealm(t, l, dir, "")
-	all := `"bind":["/sealab.realm","/sealab.task","/sealab.volume"]`
+	all := `"bind":["/sys/realm","/sys/task","/sys/volume"]`
 	volumeOf(t, dev, "New", `{"name":"src"}`)
 	newBelow(t, dev, `{"name":"sub",`+all+`}`)
 	newBelow(t, dev, `{"name":"aa",`+all+`}`)
@@ -989,7 +991,7 @@ func TestNewMakesAVolumeForARealmThatHoldsNoVolumeService(t *testing.T) {
 	fr := volumeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	host := rootCaller(l)
-	newNamed(t, host, `{"name":"ecto","bind":["/sealab.realm","/sealab.task"]}`)
+	newNamed(t, host, `{"name":"ecto","bind":["/sys/realm","/sys/task"]}`)
 	if got := volumeOf(t, host, "New", `{"name":"scratch","realm":"ecto"}`); got.Name != "scratch" || got.Owner != "ecto" {
 		t.Fatalf("New with realm ecto gave %+v", got)
 	}
@@ -1018,7 +1020,7 @@ func TestAPartOfAVolumeReachesTheRunnerFromTheHostAHeldVolumeAndAnOwnedOne(t *te
 	fr := volumeRunner("team.src")
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	dev := newNamed(t, root, `{"name":"dev","bind":["/sealab.realm","/sealab.task","/sealab.volume"],"volumes":["team.src/ws/a:work","team.src:whole"]}`)
+	dev := newNamed(t, root, `{"name":"dev","bind":["/sys/realm","/sys/task","/sys/volume"],"volumes":["team.src/ws/a:work","team.src:whole"]}`)
 	task := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"dev","image":"img"}`)))
 	volumeOf(t, task, "New", `{"name":"notes"}`)
 	newBelow(t, task, `{"name":"held","volumes":["whole/x.y:src","work:nest"]}`)
@@ -1055,7 +1057,7 @@ func TestAPartOfAPartIsComposedBelowThePartThatTheRealmHolds(t *testing.T) {
 	fr := volumeRunner("team.src")
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"dev","bind":["/sealab.realm","/sealab.task"],"volumes":["team.src/ws:work"]}`)
+	newNamed(t, root, `{"name":"dev","bind":["/sys/realm","/sys/task"],"volumes":["team.src/ws:work"]}`)
 	task := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"dev","image":"img"}`)))
 	newBelow(t, task, `{"name":"build","volumes":["work:src:ro"]}`)
 	newBelow(t, task, `{"name":"deeper","volumes":["work/a:src"]}`)
@@ -1093,7 +1095,7 @@ func TestARealmHoldsAtMostMaxPartsAndAWholeVolumeIsNoPart(t *testing.T) {
 	list := strings.Join(parts, ",")
 	newNamed(t, root, `{"name":"many","volumes":[`+list+`,"team.src:whole"]}`)
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"toomany","volumes":[`+list+`,"team.src/p8:p8"]}`), http.StatusBadRequest, service.InvalidArgument)
-	newNamed(t, root, `{"name":"dev","bind":["/sealab.realm","/sealab.task","/sealab.volume"],"volumes":[`+list+`]}`)
+	newNamed(t, root, `{"name":"dev","bind":["/sys/realm","/sys/task","/sys/volume"],"volumes":[`+list+`]}`)
 	task := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"dev","image":"img"}`)))
 	volumeOf(t, task, "New", `{"name":"notes"}`)
 	var lent []string
@@ -1137,7 +1139,7 @@ func TestABadPartIsInvalidArgumentAndASourceWithNoVolumeIsNotFound(t *testing.T)
 	fr := volumeRunner("team.src")
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"dev","bind":["/sealab.realm","/sealab.task"],"volumes":["team.src:work"]}`)
+	newNamed(t, root, `{"name":"dev","bind":["/sys/realm","/sys/task"],"volumes":["team.src:work"]}`)
 	task := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"dev","image":"img"}`)))
 	for _, p := range []string{"", "/a", "a/", "a//b", ".", "..", "a/../b", "a,b", "a:b", "a b"} {
 		for _, c := range []struct {
@@ -1162,7 +1164,7 @@ func TestAVolumeShowsThePartOfEachHolderAndRemoveIsRefusedWhileAPartIsHeld(t *te
 	fr := volumeRunner("src")
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"dev","bind":["/sealab.realm","/sealab.task","/sealab.volume"],"volumes":["src/a:one","src/b:two:ro","src:whole"]}`)
+	newNamed(t, root, `{"name":"dev","bind":["/sys/realm","/sys/task","/sys/volume"],"volumes":["src/a:one","src/b:two:ro","src:whole"]}`)
 	got := volumeOf(t, root, "Show", `{"name":"src"}`)
 	var held []string
 	for _, h := range got.Realms {
@@ -1261,7 +1263,7 @@ func TestNoRealmTakesAVolumeWhilePodmanRemovesIt(t *testing.T) {
 	l, dir := newTestLinker(t, fr, nil)
 	_, task := ownerRealm(t, l, dir, "")
 	volumeOf(t, task, "New", `{"name":"src"}`)
-	newBelow(t, task, `{"name":"other","bind":["/sealab.task"]}`)
+	newBelow(t, task, `{"name":"other","bind":["/sys/task"]}`)
 	inRemove := make(chan struct{})
 	release := make(chan struct{})
 	fr.mu.Lock()
@@ -1277,7 +1279,7 @@ func TestNoRealmTakesAVolumeWhilePodmanRemovesIt(t *testing.T) {
 	}()
 	<-inRemove
 	wantCodeOf(t, mustCall(t, task, "POST", realmSvc+"/New", `{"name":"sub","images":{"img":"img"},"volumes":["src:work"]}`), 404, "not_found")
-	wantCodeOf(t, mustCall(t, task, "POST", realmSvc+"/Bind", `{"realm":"other","bind":["/sealab.task"],"volumes":["src:work"]}`), 404, "not_found")
+	wantCodeOf(t, mustCall(t, task, "POST", realmSvc+"/Bind", `{"realm":"other","bind":["/sys/task"],"volumes":["src:work"]}`), 404, "not_found")
 	close(release)
 	if a := <-done; a.status != 200 {
 		t.Fatalf("Remove answered %d %s", a.status, a.body)
@@ -1339,13 +1341,14 @@ func TestARealmBelowThatHoldsTheVolumeServiceAloneRefusesNoChangeAbove(t *testin
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"dev","bind":["/sealab.realm","/sealab.volume"]}`)
-	low := newNamed(t, root, `{"name":"dev/low","bind":["/sealab.realm","/sealab.volume"]}`)
+	newNamed(t, root, `{"name":"dev","bind":["/sys/realm","/sys/volume"]}`)
+	low := newNamed(t, root, `{"name":"dev/low","bind":["/sys/realm","/sys/volume"]}`)
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
 	rec := readRecordMap(t, l, low)
 	rec["services"] = map[string]any{"sealab.volume": "sealab.volume"}
+	delete(rec, "paths")
 	raw, _ := json.Marshal(rec)
 	if err := os.WriteFile(recordFile(l, low), raw, 0o600); err != nil {
 		t.Fatal(err)

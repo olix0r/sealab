@@ -111,7 +111,7 @@ func TestARootBindRefusesWhatAnOwnBindRefuses(t *testing.T) {
 		{`{}`, http.StatusBadRequest, "invalid_argument", "no name"},
 		{`{"bind":{"/x":"./svc/inbox"},"cpu_max":1000}`, http.StatusBadRequest, "invalid_argument", "cpu_max"},
 		{`{"bind":{"/x":"/inbox"}}`, http.StatusBadRequest, "invalid_argument", "REALM/.../NAME2"},
-		{`{"bind":{"/sealab.task":"./svc/inbox"}}`, http.StatusConflict, "already_exists", "/sys/task meets /sys, which the root holds for the system"},
+		{`{"bind":{"/sys/task":"./svc/inbox"}}`, http.StatusConflict, "already_exists", "/sys/task meets /sys, which the root holds for the system"},
 		{`{"bind":{"/x":"./none/inbox"}}`, http.StatusNotFound, "not_found", "no realm none below"},
 		{`{"bind":{"/x":"./svc/missing"}}`, http.StatusNotFound, "not_found", "no served name missing"},
 		{`{"bind":{"/x":"./b/inbox"}}`, http.StatusNotFound, "not_found", "no realm b below"},
@@ -138,7 +138,7 @@ func TestTheRootLendsANameThatItBound(t *testing.T) {
 	root := rootCaller(f.l)
 	f.bind(t, f.server, "inbox", stating("inbox", proto))
 	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/bot":"./svc/inbox"}}`)
-	newNamed(t, root, `{"name":"x","bind":["/bot","/sealab.realm"]}`)
+	newNamed(t, root, `{"name":"x","bind":["/bot","/sys/realm"]}`)
 	newNamed(t, root, `{"name":"y","bind":{"/mail":"/bot"}}`)
 	newNamed(t, root, `{"name":"x/z","bind":{"/deep":"/bot"}}`)
 	for _, c := range []struct{ realm, name string }{{"x", "bot"}, {"y", "mail"}, {"x/z", "deep"}} {
@@ -437,7 +437,7 @@ func TestARecordOfTheRootThatDoesNotReadIsHeld(t *testing.T) {
 // stays as it is: the path would lead a realm that holds it from the root to
 // the wrong service.
 func TestARecordOfTheRootThatBindsAPathOfTheSystemsFailsTheStart(t *testing.T) {
-	const data = `{"id":"root-realm","own":{"/sealab.task":"svc/inbox"}}`
+	const data = `{"id":"root-realm","own":{"/sys/task":"svc/inbox"}}`
 	f := newRootFixture(t)
 	path := recordFile(f.l, "root-realm")
 	if err := f.l.Close(); err != nil {
@@ -460,7 +460,7 @@ func TestARecordOfTheRootThatBindsAPathOfTheSystemsFailsTheStart(t *testing.T) {
 func TestARecordFromBeforeTheRootHadOneRestoresUnchanged(t *testing.T) {
 	const id, below = "h2n6c4vr", "k3v9x2ma"
 	records := map[string]string{
-		id:    `{"id":"h2n6c4vr","parent":"root","name":"daftpunk","services":{"m":"/test.B","sealab.realm":"sealab.realm"},"own":{"bot":"nest/inbox"},"images":{"img":"localhost/img"},"memory_max":2147483648,"processes_max":512,"no_run":true}`,
+		id:    `{"id":"h2n6c4vr","parent":"root","name":"daftpunk","services":{"m":"/test.B","/sys/realm":"/sys/realm"},"own":{"bot":"nest/inbox"},"images":{"img":"localhost/img"},"memory_max":2147483648,"processes_max":512,"no_run":true}`,
 		below: `{"id":"k3v9x2ma","parent":"h2n6c4vr","name":"nest","services":{"up":"m"},"no_run":true}`,
 	}
 	state := filepath.Join(shortDir(t), "state")

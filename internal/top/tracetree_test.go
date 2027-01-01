@@ -28,12 +28,12 @@ func sid(n int) string { return fmt.Sprintf("%016x", n) }
 func driverTrace() []readapi.Span {
 	d, w1, w2 := "/r/d", "/r/d/w1", "/r/d/w2"
 	out := []readapi.Span{
-		sp("/", "system", sid(1), "", "sealab.task/Spawn", 0, 200),
+		sp("/", "system", sid(1), "", "sys/task/Spawn", 0, 200),
 		sp(d, "system", sid(2), sid(1), otlp.TaskSpanName, 0, 2000),
 		sp(d, "task", sid(3), sid(2), "session", 10, 1900),
 		sp(d, "task", sid(4), sid(3), "turn", 20, 1800),
-		sp(d, "system", sid(5), sid(4), "sealab.task/Spawn", 30, 10),
-		sp(d, "system", sid(6), sid(4), "sealab.task/Spawn", 40, 10),
+		sp(d, "system", sid(5), sid(4), "sys/task/Spawn", 30, 10),
+		sp(d, "system", sid(6), sid(4), "sys/task/Spawn", 40, 10),
 	}
 	for i, w := range []string{w1, w2} {
 		b := 10 * (i + 1)

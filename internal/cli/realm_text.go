@@ -377,7 +377,7 @@ func (t *realmText) check() error {
 			return fmt.Errorf("%s: %q is a mount, and the top lists the names of the volumes that the realm owns", at1("volumes", i), v)
 		}
 		if !host.ValidVolumeName(v) {
-			return fmt.Errorf("%s: %q is not the name of a volume: one or more parts joined by \".\", each an ASCII letter, then ASCII letters, digits or \"_\", at most %d bytes in all, and no start with sealab in any case", at1("volumes", i), v, host.MaxVolumeName)
+			return fmt.Errorf("%s: %q is not the name of a volume: one or more parts joined by \".\", each an ASCII letter, then ASCII letters, digits or \"_\", at most %d bytes in all", at1("volumes", i), v, host.MaxVolumeName)
 		}
 	}
 	if err := once("volumes", t.Volumes); err != nil {

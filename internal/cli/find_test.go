@@ -23,7 +23,7 @@ func findListen(t *testing.T, h http.Handler) string {
 }
 
 // A verb of realm, task or volume calls its service by its path, also at a
-// socket that serves today's name alone, and asks for no description first.
+// socket that serves an earlier Linker's name alone, and asks for no description first.
 func TestAVerbCallsItsServiceByItsPathAlone(t *testing.T) {
 	for _, l := range findtest.Layouts {
 		for _, c := range []struct {

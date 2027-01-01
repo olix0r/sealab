@@ -173,7 +173,7 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
 - `serve` binds `directory/NAME.sock` with mode 0666.
   `directory` is a keyword argument that defaults to `/run/sealab/serve`.
   The socket has mode 0666 from the moment it appears at its target name: the module binds under another name, sets the mode, starts listening, and renames it into place.
-- Before binding, `serve` raises `ValueError` for a name that is not a served name (`docs/realm-contract.md`, "Names"), a name longer than 84 bytes, a name interpreted as a system path (such as `sealab.task`), an endpoint name that is not a single part, or a `protocol` that is not a reference ("Requests" in the contract).
+- Before binding, `serve` raises `ValueError` for a name that is not a served name (`docs/realm-contract.md`, "Names"), a name longer than 84 bytes, an endpoint name that is not a single part, or a `protocol` that is not a reference ("Requests" in the contract).
 - `GET /` on a connection to the name returns the description, even when the ask had a rest naming an endpoint: `service`, `description`, and `endpoints`, each with `name` and `description` plus `inputSchema`, `outputSchema`, and `examples` on endpoints with schemas.
   The description includes `protocol` only when `serve` receives the `protocol` keyword argument.
 - `POST /ENDPOINT` calls the function with the body as a `dict`.
@@ -311,7 +311,6 @@ If that directory is absent, there is no inbox, the front says nothing about it,
 The served name is the value of `SEALAB_INBOX`, or `inbox` when the variable is unset or empty.
 If the value is not a valid daemon served name, the front exits with status 1 before starting the harness and prints one line naming the variable, even when `/run/sealab/serve` is absent.
 Such a name is a served name (`docs/realm-contract.md`, "Names") of at most 84 bytes.
-The Linker rejects serving a name that is read as a system path, such as `sealab.task`.
 If a socket already exists at the local address, the front does not read the variable.
 The front serves two sockets, and both are ready before the harness starts:
 
@@ -733,11 +732,11 @@ It wraps a container's entry point for programs that need a provider address: it
 With the Runner's `--sealab-image` flag, it serves as the entry point of every task (`docs/reference/images.md`).
 Omitting a command or giving an unknown kind is a usage error.
 
-A realm has a model's service at `/s/NAME`, such as `/s/messages`, where NAME is the default name of a kind from the table below.
+A realm has a model's service at `/s/NAME`, such as `/s/messages`: the table below gives the default path of each kind.
 The name says what the client needs, the API that it speaks, and not who serves it.
 So the maker of a realm binds it to the API of a provider, to a local model or to a model of another host, and the task does not change.
 
-A kind is an entry in `Kinds` in `internal/proxy`: a name, protocol, calls, default realm service name, local address, provider-specific details, and address handler.
+A kind is an entry in `Kinds` in `internal/proxy`: a name, protocol, calls, default realm path, local address, provider-specific details, and address handler.
 Each kind has one or more calls, mapping a provider path to an endpoint on the realm's service.
 Each call uses POST unless its entry specifies another method.
 A call with a `Part` ends its path in `/`, and the rest of the request path is an ID: the call reaches the endpoint with the query `Part=ID`, followed by the request's own query.
@@ -748,12 +747,12 @@ The generic code reads these from the entry: it does not name any provider, and 
 Adding a new kind takes one entry; a custom handler is needed only when its wire format is not a method-and-path call described by an entry.
 The table lists the four kinds:
 
-| Kind | Protocol | Calls: path, endpoint | Default name | Variable | Address |
+| Kind | Protocol | Calls: path, endpoint | Default path | Variable | Address |
 | --- | --- | --- | --- | --- | --- |
-| `anthropic` | `anthropic.com/messages/v1` | `/v1/messages`, `Messages` | `messages` | `SEALAB_PROXY_ANTHROPIC_SERVICE` | the unix socket `/tmp/sealab-proxy/anthropic.sock` |
-| `openai` | `openai.com/responses/v1` | `/v1/responses`, `Responses` | `responses` | `SEALAB_PROXY_OPENAI_SERVICE` | the port `127.0.0.1:11811` |
-| `antigravity` | `google.com/antigravity/v1` | `/v1internal:loadCodeAssist`, `LoadCodeAssist`; `/v1internal:fetchAvailableModels`, `FetchAvailableModels`; `/v1internal:fetchAdminControls`, `FetchAdminControls`; `/v1internal:fetchUserInfo`, `FetchUserInfo`; `/v1internal:streamGenerateContent`, `StreamGenerateContent`; `/v1internal:generateContent`, `GenerateContent` | `agy` | `SEALAB_PROXY_ANTIGRAVITY_SERVICE` | the port `127.0.0.1:11812` |
-| `tinker` | `thinkingmachines.dev/tinker/v1` | `/api/v1/` and the path of each endpoint of the service below its base, to the endpoint of that name, such as `/api/v1/client/config`, `ClientConfig`; `GET /api/v1/get_server_capabilities`, `GetServerCapabilities`; `GET /api/v1/samplers/ID`, `Samplers` with the query `id=ID` | `tinker` | `SEALAB_PROXY_TINKER_SERVICE` | the port `127.0.0.1:11813` |
+| `anthropic` | `anthropic.com/messages/v1` | `/v1/messages`, `Messages` | `/s/messages` | `SEALAB_PROXY_ANTHROPIC_SERVICE` | the unix socket `/tmp/sealab-proxy/anthropic.sock` |
+| `openai` | `openai.com/responses/v1` | `/v1/responses`, `Responses` | `/s/responses` | `SEALAB_PROXY_OPENAI_SERVICE` | the port `127.0.0.1:11811` |
+| `antigravity` | `google.com/antigravity/v1` | `/v1internal:loadCodeAssist`, `LoadCodeAssist`; `/v1internal:fetchAvailableModels`, `FetchAvailableModels`; `/v1internal:fetchAdminControls`, `FetchAdminControls`; `/v1internal:fetchUserInfo`, `FetchUserInfo`; `/v1internal:streamGenerateContent`, `StreamGenerateContent`; `/v1internal:generateContent`, `GenerateContent` | `/s/agy` | `SEALAB_PROXY_ANTIGRAVITY_SERVICE` | the port `127.0.0.1:11812` |
+| `tinker` | `thinkingmachines.dev/tinker/v1` | `/api/v1/` and the path of each endpoint of the service below its base, to the endpoint of that name, such as `/api/v1/client/config`, `ClientConfig`; `GET /api/v1/get_server_capabilities`, `GetServerCapabilities`; `GET /api/v1/samplers/ID`, `Samplers` with the query `id=ID` | `/s/tinker` | `SEALAB_PROXY_TINKER_SERVICE` | the port `127.0.0.1:11813` |
 
 The service for `openai.com/responses/v1` is `sealab-svc-openai` (see `docs/reference/inference.md`, "The OpenAI service").
 The `openai` kind entry stores its own strings, so `internal/proxy` does not import any package from that service.
@@ -770,41 +769,33 @@ Because each task has its own loopback interface, no other task can reach these 
 Any user in the task can connect to them, just as any user in the task can call the realm socket.
 A kind whose client does not send a warm-up has no warm-up path.
 
-1. The proxy reads the realm's services once at startup and does not read them again.
-   It calls `/sys/service/Describe` on `/s`, whose `entries` member lists the models.
-   It also reads the description of each path named by a variable.
-   A `not_found` error when reading `/s` means either the realm has no models or it lacks `/sys/service`.
-   In a realm without `/sys/service`, the proxy asks for the path of each kind it looks for.
-   Any other error, or a non-JSON answer, is a failed read.
-   The proxy waits at most 7 seconds for each answer: the Linker's 5-second bound for `List` and for `Describe` on a set (`DescribeTimeout` in `internal/linker`) plus a 2-second margin.
+1. It chooses a path for each kind: the value of `SEALAB_PROXY_KIND_SERVICE` (with the kind's name in uppercase, such as `SEALAB_PROXY_ANTHROPIC_SERVICE`), or the default path when the variable is unset or empty.
+   The value is a path, with or without `/` first: `llm/claude` is `/llm/claude`.
+   A value that is no path ends the proxy with status 1 before it reads the realm, and the proxy puts the value in no command line.
+2. The proxy reads the description at each of these paths and at `/s/telemetry`, all at once and once at startup.
+   The proxy waits at most 7 seconds for each answer: the Linker's 5-second bound for `Describe` on a set (`DescribeTimeout` in `internal/linker`) plus a 2-second margin.
    The Linker answers within its bound even when a service in the realm fails to describe itself, and the proxy waits for that answer.
-   The proxy watches for stop signals (TERM, INT, or QUIT) during its initial reads: `/s`, the realm's list, and the telemetry service.
-   If a stop signal arrives during those reads, the proxy exits immediately with 128 plus the signal number, without starting the command.
-   Other reads follow afterward: the description of any path named by a variable, the path of each kind in a realm without `/sys/service`, and the list used for error messages.
-   A stop signal arriving during one of those reads waits for that read (up to 7 seconds), and each further read adds its own wait.
+   The proxy watches for stop signals (TERM, INT, or QUIT) during these reads.
+   If a stop signal arrives during them, the proxy exits immediately with 128 plus the signal number, without starting the command.
+   To write the line for a required kind whose path the realm lacks, the proxy also reads the realm's list, which gives the realm's name.
+   A stop signal arriving during that read waits for it (up to 7 seconds).
    The command does not start after a stop signal.
    The proxy drops every other signal arriving before the command starts, because the command reads its files when it starts.
-2. It chooses the realm's name for each kind: the value of `SEALAB_PROXY_KIND_SERVICE` (with the kind's name in uppercase, such as `SEALAB_PROXY_ANTHROPIC_SERVICE`), or the default name when the variable is unset or empty.
-   The variable's value is either a name or a realm path starting with `/`, such as `/llm/claude`.
-   For a name, the realm's name for the kind is `/s/` followed by that name, and only the entries of the set determine whether the realm has it.
-   In a realm without `/sys/service`, the proxy reads only the description of that path.
-   For a path, the realm's name for the kind is that path; the proxy reads only its description and does not look in any set.
-   The proxy locates each kind by name, and a protocol grants nothing.
-   Checking that the name has the kind's protocol only catches a name bound to a service of another API.
+   The proxy locates each kind by its path, and a protocol grants nothing.
+   Checking that the path has the kind's protocol only catches a path bound to a service of another API.
    The protocol is what the service declares in its own description (see `docs/reference/realms.md`, "A realm's services").
-   - The name exists with the expected protocol: the proxy serves the kind's address.
-   - The variable is set, and the name is absent, has a different protocol, or has none: the proxy exits with status 1 before starting the command and prints one line telling the realm's maker what to run.
-     For an absent name, the line gives `sealab realm bind REALM --bind PATH=SOURCE`, where PATH is the realm's name for the kind.
-     A bind of a held name to another server is refused while a task runs (and the proxy runs in a task of the realm), so when a service of another protocol holds the name, the line states that the name is held by a service of another protocol and instructs the maker to bind a service of the kind's protocol under another name in the set or under another path, and set the variable to it.
-     When the named service does not answer, its entry has no protocol, and the line says it is currently unavailable with the Linker's reason, without giving a bind command.
+   - The path exists with the expected protocol: the proxy serves the kind's address.
+   - The variable is set or `--require` names the kind, and the path is absent, has a different protocol, or has none: the proxy exits with status 1 before starting the command and prints one line telling the realm's maker what to run.
+     For an absent path, the line gives `sealab realm bind REALM --bind PATH=SOURCE`, where PATH is the kind's path.
+     A bind of a held path to another server is refused while a task runs (and the proxy runs in a task of the realm), so when a service of another protocol holds the path, the line states that the path is held by a service of another protocol and instructs the maker to bind a service of the kind's protocol under another path and set the variable to it.
+     When the service at the path does not answer, its description has no protocol, and the line says it is currently unavailable with the Linker's reason, without giving a bind command.
      Command lines always use `REALM` rather than the realm's actual name: `List` gives either the name from the host's root or only its last part, and a maker running as a task in the parent realm knows its child by that last part.
      The line describes the realm in words, adding "of the root" only when the realm name contains a `/`.
-   - The variable contains a value that is neither a realm path nor a valid service name: the proxy exits with status 1 before reading the realm, without placing the value in a command line.
-   - The variable is unset and the default name is absent: the kind is not served, and the proxy prints nothing.
-   - The variable is unset and the default name has a different protocol: the kind is not served, and one line on standard error reports it.
-   - The realm socket is absent, does not answer the step 1 read of `/s` within 7 seconds (such as when four other description reads are running in the realm at once), returns an error other than `not_found`, or returns non-JSON: no kind looked up in the set is served, and one line on standard error reports it.
-     A kind whose variable gives a path is still served from that path's description.
-     The command runs unless the proxy cannot serve a required kind or one whose variable is set, which fails as described above.
+   - The kind is not required and its path is absent: the kind is not served, and the proxy prints nothing.
+   - The kind is not required and its path has a different protocol: the kind is not served, and one line on standard error reports it.
+   - The read of a path fails with an error other than `not_found`, takes more than 7 seconds, returns no JSON, or finds no realm socket: the kind of that path is not served.
+     One line on standard error reports the first such failure, and the other kinds are served.
+     The command runs unless the kind is required.
    - `--require KIND` makes an unserved kind an error before the command starts, printing the same line.
 3. It serves each address before starting the command, so programs started later can find it.
    Each address is fixed and identical in every task, so a front or image can set variables in advance and later processes need nothing from the proxy's environment.

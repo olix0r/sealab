@@ -24,9 +24,7 @@ import (
 
 const (
 	// RealmService, TaskService and VolumeService are the system's own
-	// services, by the names of today that an old record can hold. The
-	// root holds them at RealmPath, TaskPath and VolumePath, and each name is
-	// read as that path: see systemPaths.
+	// services, each by the key at which the root holds it: see systemPaths.
 	// RealmService and TaskService are each scoped to the realm
 	// that calls it, as Fuchsia scopes its Realm protocol to a component:
 	// each realm that holds one reaches a handler bound to that realm.
@@ -36,9 +34,9 @@ const (
 	// caller's realm owns, or for the host the volumes that the host
 	// offers. A realm that reaches it reaches RealmService too.
 	// The Runner's services are the Linker's alone, and no realm holds one.
-	RealmService  = "sealab.realm"
-	TaskService   = "sealab.task"
-	VolumeService = "sealab.volume"
+	RealmService  = RealmPath
+	TaskService   = TaskPath
+	VolumeService = VolumePath
 	// RealmProtocol, TaskProtocol and VolumeProtocol are what the services
 	// state: each service states its own, and the names stay fixed.
 	RealmProtocol  = "sealab.olix0r.net/realm/v1"

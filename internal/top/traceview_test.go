@@ -77,7 +77,7 @@ func TestTheFirstPictureOfATraceHasTheTasksAndRightUnfolds(t *testing.T) {
 	wait(t, sim, "driver-earlyanswer", "2.0s", "|", "+2")
 	wait(t, sim, "  worker", "1.0s", "|", "+4")
 	wait(t, sim, "  reviewer", "|", "+4")
-	screenLacks(t, sim, "sealab.task/Spawn")
+	screenLacks(t, sim, "sys/task/Spawn")
 	screenLacks(t, sim, "session")
 	wait(t, sim, "trace "+traceID)
 	wait(t, sim, "16 spans")
@@ -126,7 +126,7 @@ func TestRightOnALineWithNothingToUnfoldDoesNothing(t *testing.T) {
 // a span at such a path opens. The span has what Trace says.
 func TestTheViewNeverFollowsARealmOrTheRoot(t *testing.T) {
 	spans := []readapi.Span{
-		sp("/", "system", sid(1), "", "sealab.task/Spawn", 0, 200),
+		sp("/", "system", sid(1), "", "sys/task/Spawn", 0, 200),
 		sp("/r", "system", sid(2), sid(1), "realm call", 10, 100),
 		sp("/r/d", "system", sid(3), sid(2), otlp.TaskSpanName, 20, 100),
 	}
@@ -134,7 +134,7 @@ func TestTheViewNeverFollowsARealmOrTheRoot(t *testing.T) {
 	spans[1].Links = []readapi.Link{{TraceID: traceID, SpanID: sid(77)}}
 	h := traceHost(spans)
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task/Spawn")
+	wait(t, sim, "sys/task/Spawn")
 	// The line at "/" unfolds too, with no Follow.
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "realm call")
@@ -250,7 +250,7 @@ func TestSpanThatTheTraceDoesNotHoldSaysSo(t *testing.T) {
 // that Trace gives is the one that shows.
 func TestTheLineOfATaskHasTheLabelThatTraceGives(t *testing.T) {
 	spans := []readapi.Span{
-		sp("/", "system", sid(1), "", "sealab.task/Spawn", 0, 200),
+		sp("/", "system", sid(1), "", "sys/task/Spawn", 0, 200),
 		sp("/r/gone", "system", sid(2), sid(1), otlp.TaskSpanName, 10, 100),
 		sp("/r/d", "system", sid(3), sid(1), otlp.TaskSpanName, 20, 100),
 		sp("/r/none", "system", sid(4), sid(1), otlp.TaskSpanName, 30, 100),

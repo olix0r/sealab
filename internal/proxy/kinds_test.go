@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -102,13 +103,13 @@ type kindCase struct {
 }
 
 var kindCases = []kindCase{
-	{"anthropic", "/v1/messages", "/messages/Messages", readAnthropic,
+	{"anthropic", "/v1/messages", "/s/messages/Messages", readAnthropic,
 		map[int]string{404: "not_found_error", 503: "api_error", 403: "permission_error", 500: "api_error", 502: "api_error", 409: "conflict_error", 504: "timeout_error", 401: "authentication_error", 413: "request_too_large", 429: "rate_limit_error"}, "not_found_error", false},
-	{"openai", "/v1/responses", "/responses/Responses", readOpenAI,
+	{"openai", "/v1/responses", "/s/responses/Responses", readOpenAI,
 		map[int]string{404: "invalid_request_error", 503: "server_error", 403: "invalid_request_error", 401: "invalid_request_error", 429: "rate_limit_error", 500: "server_error", 502: "server_error", 409: "invalid_request_error"}, "invalid_request_error", true},
-	{"antigravity", "/v1internal:loadCodeAssist", "/agy/LoadCodeAssist", readGoogle,
+	{"antigravity", "/v1internal:loadCodeAssist", "/s/agy/LoadCodeAssist", readGoogle,
 		map[int]string{404: "NOT_FOUND", 503: "UNAVAILABLE", 403: "PERMISSION_DENIED", 401: "UNAUTHENTICATED", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 502: "UNAVAILABLE", 409: "ABORTED"}, "NOT_FOUND", false},
-	{"tinker", "/api/v1/client/config", "/tinker/ClientConfig", readTinker,
+	{"tinker", "/api/v1/client/config", "/s/tinker/ClientConfig", readTinker,
 		map[int]string{404: "", 503: "", 403: "", 401: "", 429: "", 500: "", 502: "", 409: ""}, "", false},
 }
 
@@ -270,7 +271,7 @@ func TestEachKindGivesAnErrorOfSealabsOwnInItsForm(t *testing.T) {
 						t.Errorf("the message %q lacks %q", message, want)
 					}
 				}
-				if status == 404 && !strings.Contains(message, "sealab realm bind REALM --bind "+strings.Split(c.target, "/")[1]+"=SOURCE") {
+				if status == 404 && !strings.Contains(message, "sealab realm bind REALM --bind "+path.Dir(c.target)+"=SOURCE") {
 					t.Errorf("the message %q says no bind", message)
 				}
 				if lines := notes.Lines(); len(lines) != 1 || !strings.Contains(lines[0], code) {
@@ -575,7 +576,7 @@ func TestAHolderThatSendsAHeadWithoutEndIsAFailedListenWithinTheBound(t *testing
 // proxy ended. It holds for the default name and for another one.
 func TestASecondProxyOfTheSameNameLeavesTheAddressOfTheFirstForEachKind(t *testing.T) {
 	for _, k := range Kinds {
-		for _, name := range []string{k.DefaultService, "oai2"} {
+		for _, name := range []string{k.DefaultService, "/s/oai2"} {
 			t.Run(k.Name+" "+name, func(t *testing.T) {
 				rl := kindRealm(k)
 				rl.services = append(rl.services, "oai2")
@@ -623,9 +624,9 @@ func TestASecondProxyOfAnotherNameIsAFailedListenForEachKind(t *testing.T) {
 			// holder is the name that the first proxy serves.
 			holder string
 		}{
-			{"the variable of the second", "", "oai2", false, k.DefaultService},
-			{"--require, with the default name", "oai2", "", true, "oai2"},
-			{"not required", "oai2", "", false, "oai2"},
+			{"the variable of the second", "", "/s/oai2", false, k.DefaultService},
+			{"--require, with the default name", "/s/oai2", "", true, "/s/oai2"},
+			{"not required", "/s/oai2", "", false, "/s/oai2"},
 		} {
 			t.Run(k.Name+" "+c.name, func(t *testing.T) {
 				rl := kindRealm(k)
@@ -646,7 +647,7 @@ func TestASecondProxyOfAnotherNameIsAFailedListenForEachKind(t *testing.T) {
 						second.c.Require = []string{k.Name}
 					}
 					status, err := second.runBounded(t)
-					want := "for the name /s/" + c.holder
+					want := "for the name " + c.holder
 					if c.require || c.secondName != "" {
 						if err == nil || status != 1 || second.ran() || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), want) {
 							t.Errorf("status %d, %v, ran %v, want a line with %q", status, err, second.ran(), want)
@@ -708,7 +709,7 @@ func TestTwoVariablesThatGiveNamesThatAreNoDefaultAreEachServed(t *testing.T) {
 	rl := kindsRealm(names)
 	r := newRun(t, standIn(t, rl), holdScript)
 	for _, k := range Kinds {
-		r.c.Environ = append(r.c.Environ, k.ServiceVar()+"="+names[k.Name])
+		r.c.Environ = append(r.c.Environ, k.ServiceVar()+"=/s/"+names[k.Name])
 	}
 	status, err := r.during(t, func() {
 		for _, k := range r.c.kinds {
@@ -785,14 +786,14 @@ func TestTwoRequiredKindsAreEachRequired(t *testing.T) {
 		realm *realm
 		names string
 	}{
-		{"openai absent", kindRealm(a), "responses"},
-		{"anthropic absent", kindRealm(o), "messages"},
+		{"openai absent", kindRealm(a), "/s/responses"},
+		{"anthropic absent", kindRealm(o), "/s/messages"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRun(t, standIn(t, c.realm), holdScript)
 			r.c.Require = []string{"anthropic", "openai"}
 			status, err := r.runBounded(t)
-			if err == nil || status != 1 || !strings.Contains(err.Error(), "holds no name /s/"+c.names) || r.ran() {
+			if err == nil || status != 1 || !strings.Contains(err.Error(), "holds no name "+c.names) || r.ran() {
 				t.Errorf("status %d, %v, ran %v", status, err, r.ran())
 			}
 		})

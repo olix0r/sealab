@@ -119,18 +119,18 @@ func relay(t *testing.T, root *client, realms, word, socket, upstream string, ar
 			t.Errorf("the span of the relay is answered %d %s", status, answer)
 		}
 	})
-	root.call(t, "New of the relay's realm", "/sealab.realm/New", fmt.Sprintf(`{"name":%q,"images":{"run":%q},"bind":["/%s"]}`, relayName, word, intake), &struct{}{})
+	root.call(t, "New of the relay's realm", "/sys/realm/New", fmt.Sprintf(`{"name":%q,"images":{"run":%q},"bind":["/%s"]}`, relayName, word, intake), &struct{}{})
 	in, err := json.Marshal(map[string]any{"name": "relay", "realm": relayName, "image": "run", "args": args, "serve": []string{relayName}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var daemon struct{ Task string }
-	root.call(t, "NewDaemon of the relay", "/sealab.task/NewDaemon", string(in), &daemon)
+	root.call(t, "NewDaemon of the relay", "/sys/task/NewDaemon", string(in), &daemon)
 	for end := time.Now().Add(time.Minute); daemon.Task == ""; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("the daemon of the relay has no task after a minute")
 		}
-		root.call(t, "Show of the relay", "/sealab.task/ShowDaemon", fmt.Sprintf(`{"daemon":"relay","realm":%q}`, relayName), &daemon)
+		root.call(t, "Show of the relay", "/sys/task/ShowDaemon", fmt.Sprintf(`{"daemon":"relay","realm":%q}`, relayName), &daemon)
 	}
 	root.waitState(t, "the task of the relay", daemon.Task, "running")
 	own = newClient(filepath.Join(realms, daemon.Task, "sealab.sock"))
@@ -146,7 +146,7 @@ func relay(t *testing.T, root *client, realms, word, socket, upstream string, ar
 	if err := os.Chmod(served, 0o666); err != nil {
 		t.Fatal(err)
 	}
-	root.call(t, "Bind of the relay", "/sealab.realm/Bind", fmt.Sprintf(`{"bind":{"/%[1]s":"./%[1]s/%[1]s"}}`, relayName), &struct{}{})
+	root.call(t, "Bind of the relay", "/sys/realm/Bind", fmt.Sprintf(`{"bind":{"/%[1]s":"./%[1]s/%[1]s"}}`, relayName), &struct{}{})
 }
 
 // A session of Claude Code in a task sends its telemetry to the address of
@@ -237,15 +237,15 @@ func TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker(t *testing.T) {
 	var made struct {
 		ID string `json:"id"`
 	}
-	root.call(t, "Bind of the root", "/sealab.realm/Bind", fmt.Sprintf(`{"images":{"agent":%q}}`, image), &struct{}{})
+	root.call(t, "Bind of the root", "/sys/realm/Bind", fmt.Sprintf(`{"images":{"agent":%q}}`, image), &struct{}{})
 	relay(t, root, realms, "agent", upSocket, upName, "sleep", "infinity")
-	root.call(t, "New of the realm", "/sealab.realm/New", string(body), &made)
+	root.call(t, "New of the realm", "/sys/realm/New", string(body), &made)
 	var task struct {
 		ID string `json:"id"`
 	}
-	root.call(t, "Spawn of the task", "/sealab.task/Spawn", `{"realm":"path","image":"agent","label":"asker","args":["claude","demo: say pong"]}`, &task)
+	root.call(t, "Spawn of the task", "/sys/task/Spawn", `{"realm":"path","image":"agent","label":"asker","args":["claude","demo: say pong"]}`, &task)
 	end := root.waitEnd(t, "Wait of the task", task.ID)
-	output := root.raw(t, "Output of the task", "/sealab.task/Output", fmt.Sprintf(`{"task":%q}`, task.ID))
+	output := root.raw(t, "Output of the task", "/sys/task/Output", fmt.Sprintf(`{"task":%q}`, task.ID))
 	if end.State != "exited" {
 		t.Fatalf("the task ended as %+v, with the output %q", end, output)
 	}
@@ -459,7 +459,7 @@ func TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker(t *testing.T) {
 	var removed struct {
 		Done bool `json:"done"`
 	}
-	root.call(t, "Remove of the realm", "/sealab.realm/Remove", `{"realm":"path"}`, &removed)
+	root.call(t, "Remove of the realm", "/sys/realm/Remove", `{"realm":"path"}`, &removed)
 }
 
 // screenText returns the lines of the screen, read under its lock.

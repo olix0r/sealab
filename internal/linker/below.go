@@ -159,8 +159,8 @@ func belowSystem(h *heldSet, to string) bool {
 		}
 		way = strings.Join(s.Path.Parts(), "/")
 	}
-	for _, p := range systemPaths {
-		if whole := systemWay(p.key); way != whole && under(way, whole) {
+	for _, key := range systemPaths {
+		if whole := systemWay(key); way != whole && under(way, whole) {
 			return true
 		}
 	}

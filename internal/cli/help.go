@@ -565,8 +565,7 @@ Options:
                     most 63 bytes. The earlier form is still read: parts joined
                     by dots, each a letter and then letters, digits and _, of
                     at most 84 bytes in all.
-                    No NAME is read as a path of the system, as sealab.task is;
-                    no other daemon or task of the realm serves it, and without
+                    No other daemon or task of the realm serves it, and without
                     --local the realm's maker did not bind it.
   --local           keep the names of --serve local: the realm gets no bind of
                     them, so a task of the realm calls one only after a bind

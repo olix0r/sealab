@@ -169,15 +169,13 @@ func checkAsk(r *http.Request) ([]string, error) {
 // notes in c what the path reaches. It returns the server and the rest of the
 // path below it, with its first "/" when it is not empty.
 func (m *Realm) resolve(c *connection, parts []string) (to *destination, rest string, err error) {
-	asked := "/" + strings.Join(parts, "/")
-	parts = m.readParts(parts)
 	f := m.find(parts)
 	if f.kind != paths.Server && m.lister().list(strings.Join(parts, "/")).set {
 		return nil, "", service.Errorf(service.NotFound, "the path is a set, and no service")
 	}
 	switch {
 	case f.kind == paths.NotFound:
-		return nil, "", service.Errorf(service.NotFound, "%s", m.notFound(asked))
+		return nil, "", service.Errorf(service.NotFound, "not found")
 	case f.to == nil || f.kind != paths.Server:
 		// used stops at the first part when the name leads to nothing, and the
 		// binds that name the parts reach to bound.
@@ -196,7 +194,7 @@ func (m *Realm) resolve(c *connection, parts []string) (to *destination, rest st
 	// The Linker serves no path below a name of its own but the Run of
 	// TaskService.
 	case f.to.system && rest != "" && (f.host != TaskPath || rest != runRest):
-		return nil, "", service.Errorf(service.NotFound, "%s", m.notFound(asked))
+		return nil, "", service.Errorf(service.NotFound, "not found")
 	case len(rest) > maxRest:
 		return nil, "", service.Errorf(service.InvalidArgument, "the rest of the name has at most %d bytes", maxRest)
 	}
@@ -236,7 +234,7 @@ func (m *Realm) serveAsk(w http.ResponseWriter, r *http.Request) {
 	case to.system && rest == runRest:
 		m.connectRun(c, conn, early)
 	case to.system:
-		m.serveSwitched(r.Context(), c, conn, early, m.readParts(parts))
+		m.serveSwitched(r.Context(), c, conn, early, parts)
 	default:
 		m.connectServer(c, conn, early, to, rest)
 	}

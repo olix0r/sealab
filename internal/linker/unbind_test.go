@@ -670,26 +670,6 @@ func TestUnbindOfATetherBindSaysNothingOfAPathThatOnlyALongerBindGives(t *testin
 	}
 }
 
-// In a record that keeps the older name sealab.task apart from the path
-// sys/task, a call with no realm that names /sealab.task names the maker's
-// bind, and takes no inward name at the path.
-func TestUnbindWithNoRealmOfAnOlderNameThatTheMakerBoundIsRefused(t *testing.T) {
-	fr := newFakeRunner()
-	l, dir := newTestLinker(t, fr, nil)
-	root := rootCaller(l)
-	svc := newNamed(t, root, `{"name":"svc","bind":["/sys/realm"]}`)
-	l = rewriteRecord(t, fr, l, svc, func(rec map[string]any) {
-		rec["services"] = map[string]any{"/sys/realm": "/sys/realm", "/sealab.task": "/sys/task"}
-		rec["own"] = map[string]any{"/sys/task": "./sub"}
-	})
-	inside := socketCaller(socketOf(dir, spawnIn(t, rootCaller(l), `{"realm":"svc","image":"img"}`)))
-	kept := readRecordMap(t, l, svc)
-	wantSays(t, unbindRefused(t, inside, "", `{"bind":["/sealab.task"]}`, http.StatusBadRequest, service.InvalidArgument), "maker bound /sealab.task")
-	if got := readRecordMap(t, l, svc); !jsonEqual(got, kept) {
-		t.Errorf("a refused call left the record %v, want %v", got, kept)
-	}
-}
-
 // A task that started with no tether has none of those that its realm got
 // later, also while its start has not landed.
 func TestUnbindOfATetherPassesAStartThatTookNoTether(t *testing.T) {

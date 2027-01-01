@@ -49,7 +49,7 @@ func TestEachCallOfTheKindAntigravityReachesItsEndpointAndNothingElseDoes(t *tes
 		t.Fatalf("the realm saw %d requests, want %d", len(seen), len(theCalls))
 	}
 	for i, c := range theCalls {
-		if want := "/agy/" + c.endpoint + c.query; seen[i].method != http.MethodPost || seen[i].uri != want {
+		if want := "/s/agy/" + c.endpoint + c.query; seen[i].method != http.MethodPost || seen[i].uri != want {
 			t.Errorf("the realm saw %s %s, want POST %s", seen[i].method, seen[i].uri, want)
 		}
 	}
@@ -130,7 +130,8 @@ func TestTheCallsReachTheProviderThroughTheProxyAndTheService(t *testing.T) {
 	rl := &realm{through: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The Linker sets the one scope.
 		r.Header.Set(service.ScopeHeader, "/ab/cd")
-		handler.ServeHTTP(w, r)
+		// The Linker passes the path below the set to the server.
+		http.StripPrefix("/s", handler).ServeHTTP(w, r)
 	})}
 	client, _, _ := proxyKind(t, rl, "antigravity", linker.StillTimeout, nil)
 
@@ -223,7 +224,8 @@ func TestAQueryOnFetchUserInfoAndAnUnservedCallNeverReachTheProvider(t *testing.
 	handler := service.Handler(svc.Services()...)
 	rl := &realm{through: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set(service.ScopeHeader, "/ab/cd")
-		handler.ServeHTTP(w, r)
+		// The Linker passes the path below the set to the server.
+		http.StripPrefix("/s", handler).ServeHTTP(w, r)
 	})}
 	client, _, _ := proxyKind(t, rl, "antigravity", linker.StillTimeout, nil)
 	for path, want := range map[string]int{

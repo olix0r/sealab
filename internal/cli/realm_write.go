@@ -563,12 +563,9 @@ func (c *client) applyText(file string, text *realmText, replace bool) error {
 	if err != nil {
 		return err
 	}
-	live, daemons, _, names, err := c.liveInside()
+	live, daemons, _, err := c.liveInside()
 	if err != nil {
 		return err
-	}
-	if err := text.settle(live, names); err != nil {
-		return failf("invalid_argument", "%s: %v", textName(file), err)
 	}
 	var sources []string
 	for _, r := range text.Realms {
@@ -585,12 +582,9 @@ func (c *client) applyText(file string, text *realmText, replace bool) error {
 	if err := a.writeText(held, text, live); err != nil {
 		return err
 	}
-	after, daemons, _, names, err := c.liveInside()
+	after, daemons, _, err := c.liveInside()
 	if err != nil {
 		return a.ended("the realm cannot be read again", err)
-	}
-	if err := text.settle(after, names); err != nil {
-		return a.ended("the text cannot be compared", failf("invalid_argument", "%s: %v", textName(file), err))
 	}
 	a.reportDaemons(text, after, daemons)
 	return c.printDifferences(a.done, differences(text, after))

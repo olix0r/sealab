@@ -89,7 +89,7 @@ func made(t *testing.T, text string) (*testHost, string, *writing) {
 // that a task of a stated daemon ran ends with it, and blocks nothing.
 func TestReplaceTakesABlockedRealmDownOnce(t *testing.T) {
 	t.Parallel()
-	const members = `"bind":["/sealab.task"],"images":{"base":"base","runs":"runs"},"env":{"A":"text-secret"}`
+	const members = `"bind":["/sys/task"],"images":{"base":"base","runs":"runs"},"env":{"A":"text-secret"}`
 	text := oneRealm(members, `"d":{"image":"base","args":["a"]},"e":{"image":"base"}`)
 	h, _, w := made(t, text)
 	h.eventually(t, `task .*`, "daemon", "show", "d", "--realm", "blog/r")
@@ -98,7 +98,7 @@ func TestReplaceTakesABlockedRealmDownOnce(t *testing.T) {
 		t.Fatal(errb)
 	}
 	// The env goes, so the Bind is exact.
-	next := oneRealm(`"bind":["/sealab.task"],"images":{"base":"base","runs":"runs"}`, `"d":{"image":"base","args":["b"]},"e":{"image":"base"}`)
+	next := oneRealm(`"bind":["/sys/task"],"images":{"base":"base","runs":"runs"}`, `"d":{"image":"base","args":["b"]},"e":{"image":"base"}`)
 	w.wantReplace(t, "a blocked change", next, 0, "realm r: changed\ndaemon r/d: replaced\ndaemon r/e: replaced\n")
 	want := []string{"Bind", "RemoveDaemon", "RemoveDaemon", "Bind", "NewDaemon", "NewDaemon"}
 	if got := w.kinds(); !slices.Equal(got, want) {
@@ -260,7 +260,7 @@ func TestReplaceSaysWhichDaemonIsGone(t *testing.T) {
 	w.wantReplace(t, "the next apply", oneRealm(`"images":{"base":"base"}`, strings.Replace(rDaemon, `"runs"`, `"base"`, 1)), 0, "daemon r/d: made\n")
 }
 
-// In a realm that lacks sealab.task, apply with --replace changes nothing when
+// In a realm that lacks /sys/task, apply with --replace changes nothing when
 // it may have to replace a daemon: one that differs, or one in a realm that
 // needs a Bind. It asks for nothing for a daemon that is stopped or that agrees
 // in a realm that agrees.
@@ -268,7 +268,7 @@ func TestReplaceChecksForTaskServiceBeforeItWrites(t *testing.T) {
 	t.Parallel()
 	h := newTestHost(t)
 	h.must(t, "realm", "bind", "--image", "base=localhost/base:dev")
-	h.must(t, "realm", "new", "blog", "--bind", "/sys/service", "--bind", "/sealab.realm", "--image", "base", "--image", "runs")
+	h.must(t, "realm", "new", "blog", "--bind", "/sys/service", "--bind", "/sys/realm", "--image", "base", "--image", "runs")
 	h.must(t, "realm", "new", "blog/r", "--image", "base")
 	h.must(t, "daemon", "new", "d", "--realm", "blog/r", "base")
 	w := frontReplace(t, h, h.task(t, "blog"))

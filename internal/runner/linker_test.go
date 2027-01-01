@@ -74,7 +74,7 @@ type seen struct {
 	Sockets     string `json:"sockets"`
 }
 
-// shownTask is a task as sealab.task/Show and Wait give it.
+// shownTask is a task as /sys/task/Show and Wait give it.
 type shownTask struct {
 	ID       string `json:"id"`
 	Realm    string `json:"realm"`
@@ -130,8 +130,8 @@ func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 	var made struct {
 		ID string `json:"id"`
 	}
-	root.call(t, "a. Bind of the root", "/sealab.realm/Bind", fmt.Sprintf(`{"images":{"base":%q}}`, baseImage), &struct{}{})
-	root.call(t, "a. New of the realm", "/sealab.realm/New", fmt.Sprintf(`{"name":"once","bind":["/sealab.realm","/sealab.task","/sys/service",%q],"images":{"base":"base"}}`, "/"+heldService), &made)
+	root.call(t, "a. Bind of the root", "/sys/realm/Bind", fmt.Sprintf(`{"images":{"base":%q}}`, baseImage), &struct{}{})
+	root.call(t, "a. New of the realm", "/sys/realm/New", fmt.Sprintf(`{"name":"once","bind":["/sys/realm","/sys/task","/sys/service",%q],"images":{"base":"base"}}`, "/"+heldService), &made)
 	run, err := json.Marshal(map[string]any{
 		"realm": "once",
 		"image": "base",
@@ -147,12 +147,12 @@ func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 	var task struct {
 		ID string `json:"id"`
 	}
-	root.call(t, "a. Run of the task", "/sealab.task/Spawn", string(run), &task)
+	root.call(t, "a. Run of the task", "/sys/task/Spawn", string(run), &task)
 	first := task.ID
 
 	// c. The task's end and its output, from the root.
 	end := root.waitEnd(t, "c. Wait of the task", task.ID)
-	output := root.raw(t, "c. Output of the task", "/sealab.task/Output", fmt.Sprintf(`{"task":%q}`, task.ID))
+	output := root.raw(t, "c. Output of the task", "/sys/task/Output", fmt.Sprintf(`{"task":%q}`, task.ID))
 	if end.State != "failed" || end.ExitCode == nil || *end.ExitCode != 7 || end.Reason != "self" {
 		t.Fatalf("c. Wait of the task gives the end %+v, and not failed with status 7 by itself; its output is %q", end, output)
 	}
@@ -161,7 +161,7 @@ func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 		t.Fatalf("c. Output of the task gives %q, without its line first", output)
 	}
 	var shown shownTask
-	root.call(t, "c. Show of the task", "/sealab.task/Show", fmt.Sprintf(`{"task":%q}`, task.ID), &shown)
+	root.call(t, "c. Show of the task", "/sys/task/Show", fmt.Sprintf(`{"task":%q}`, task.ID), &shown)
 	if shown.ID != first || shown.State != "failed" || shown.ExitCode == nil || *shown.ExitCode != 7 || shown.Reason != "self" {
 		t.Errorf("c. Show of the task gives %+v, and not the task failed with status 7 by itself", shown)
 	}
@@ -212,23 +212,23 @@ func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 		Name  string      `json:"name"`
 		Tasks []shownTask `json:"tasks"`
 	}
-	root.call(t, "b. Show of the realm below", "/sealab.realm/Show", `{"realm":"once/below"}`, &below)
+	root.call(t, "b. Show of the realm below", "/sys/realm/Show", `{"realm":"once/below"}`, &below)
 	if below.Name != "once/below" || len(below.Tasks) != 1 || below.Tasks[0].ID != saw.Child {
 		t.Errorf("b. Show of the realm once/below gives %+v, and not the child %s alone", below, saw.Child)
 	}
 	var placed shownTask
-	root.call(t, "b. Show of the child in the realm below", "/sealab.task/Show", fmt.Sprintf(`{"task":%q,"realm":"once/below"}`, saw.Child), &placed)
+	root.call(t, "b. Show of the child in the realm below", "/sys/task/Show", fmt.Sprintf(`{"task":%q,"realm":"once/below"}`, saw.Child), &placed)
 	if placed.ID != saw.Child || placed.Realm != "once/below" {
 		t.Errorf("b. Show of the child in the realm once/below gives %+v", placed)
 	}
 
 	// d. A task that sleeps: Stop ends it, and it stays readable.
-	root.call(t, "d. Run of the task that sleeps", "/sealab.task/Spawn", fmt.Sprintf(`{"realm":"once","image":"base","args":["sleep","300"]}`), &task)
+	root.call(t, "d. Run of the task that sleeps", "/sys/task/Spawn", fmt.Sprintf(`{"realm":"once","image":"base","args":["sleep","300"]}`), &task)
 	root.waitState(t, "d. Show of the task that sleeps", task.ID, "running")
 	var stopped struct {
 		Done bool `json:"done"`
 	}
-	root.call(t, "d. Stop of the task that sleeps", "/sealab.task/Stop", fmt.Sprintf(`{"task":%q}`, task.ID), &stopped)
+	root.call(t, "d. Stop of the task that sleeps", "/sys/task/Stop", fmt.Sprintf(`{"task":%q}`, task.ID), &stopped)
 	if !stopped.Done {
 		t.Errorf("d. Stop of the task that sleeps answers that it goes on")
 	}
@@ -242,16 +242,16 @@ func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 		Realms       int  `json:"realms"`
 		Done         bool `json:"done"`
 	}
-	root.call(t, "d. Remove of the realm", "/sealab.realm/Remove", `{"realm":"once"}`, &removed)
+	root.call(t, "d. Remove of the realm", "/sys/realm/Remove", `{"realm":"once"}`, &removed)
 	if !removed.Done || removed.Realms != 2 || removed.TasksStopped != 0 || removed.TasksRemoved != 3 {
 		t.Errorf("d. Remove of the realm answers %+v, and not two realms and three ended tasks, done", removed)
 	}
 	for _, c := range []struct{ path, body string }{
-		{"/sealab.task/Show", fmt.Sprintf(`{"task":%q}`, task.ID)},
-		{"/sealab.task/Show", fmt.Sprintf(`{"task":%q}`, first)},
-		{"/sealab.task/Show", fmt.Sprintf(`{"task":%q}`, saw.Child)},
-		{"/sealab.realm/Show", `{"realm":"once"}`},
-		{"/sealab.realm/Show", `{"realm":"once/below"}`},
+		{"/sys/task/Show", fmt.Sprintf(`{"task":%q}`, task.ID)},
+		{"/sys/task/Show", fmt.Sprintf(`{"task":%q}`, first)},
+		{"/sys/task/Show", fmt.Sprintf(`{"task":%q}`, saw.Child)},
+		{"/sys/realm/Show", `{"realm":"once"}`},
+		{"/sys/realm/Show", `{"realm":"once/below"}`},
 	} {
 		if status, body := root.post(t, "d. "+c.path+" after the removal", c.path, c.body); status != http.StatusNotFound {
 			t.Errorf("d. %s %s after the removal answers %d %s, and not not_found", c.path, c.body, status, body)
@@ -442,7 +442,7 @@ func (c *client) waitEnd(t *testing.T, step, id string) shownTask {
 	deadline := time.Now().Add(2 * time.Minute)
 	for {
 		var out shownTask
-		c.call(t, step, "/sealab.task/Wait", fmt.Sprintf(`{"task":%q,"timeout_seconds":20}`, id), &out)
+		c.call(t, step, "/sys/task/Wait", fmt.Sprintf(`{"task":%q,"timeout_seconds":20}`, id), &out)
 		if out.State != "starting" && out.State != "running" {
 			return out
 		}
@@ -458,7 +458,7 @@ func (c *client) waitState(t *testing.T, step, id, state string) {
 	deadline := time.Now().Add(time.Minute)
 	for {
 		var out shownTask
-		c.call(t, step, "/sealab.task/Show", fmt.Sprintf(`{"task":%q}`, id), &out)
+		c.call(t, step, "/sys/task/Show", fmt.Sprintf(`{"task":%q}`, id), &out)
 		if out.State == state {
 			return
 		}

@@ -79,7 +79,7 @@ func TestShowGivesWhatTheMakerGaveAndNewTakesItAgain(t *testing.T) {
 	l, dir := newTestLinker(t, volumeRunner("host.src", "host.data"), nil)
 	root := rootCaller(l)
 	callOK(t, root, realmSvc+"/Bind", `{"networks":{"inet":"pasta"},"devices":{"gpu":"nvidia.com/gpu=0"}}`)
-	newNamed(t, root, `{"name":"p","bind":{"/team":"/`+serviceA+`","/sealab.realm":"/sealab.realm","/sealab.task":"/sealab.task"},"images":{"base":"img"},"networks":{"net":"inet"},"devices":{"card":"gpu"},"volumes":["host.src:src:ro","host.data/sub:part"]}`)
+	newNamed(t, root, `{"name":"p","bind":{"/team":"/`+serviceA+`","/sys/realm":"/sys/realm","/sys/task":"/sys/task"},"images":{"base":"img"},"networks":{"net":"inet"},"devices":{"card":"gpu"},"volumes":["host.src:src:ro","host.data/sub:part"]}`)
 	want := givenBody{
 		Bind:     map[string]string{"team": serviceA, sysRealm: sysRealm, sysTask: sysTask},
 		Images:   map[string]string{"base": "img"},
@@ -125,7 +125,7 @@ func TestShowGivesWhatTheMakerGaveAndNewTakesItAgain(t *testing.T) {
 func TestShowGivesNoGivenForARealmTwoLevelsDown(t *testing.T) {
 	l, dir := newTestLinker(t, volumeRunner("host.src"), nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"a","bind":{"/one":"/`+serviceA+`","/two":"/`+serviceA+`","/sealab.realm":"/sealab.realm","/sealab.task":"/sealab.task"},"images":{"img":"img","same":"img"},"volumes":["host.src:src:ro"]}`)
+	newNamed(t, root, `{"name":"a","bind":{"/one":"/`+serviceA+`","/two":"/`+serviceA+`","/sys/realm":"/sys/realm","/sys/task":"/sys/task"},"images":{"img":"img","same":"img"},"volumes":["host.src:src:ro"]}`)
 	newNamed(t, root, `{"name":"a/b","bind":{"/x":"/two"},"images":{"img":"same"},"volumes":["src:src:rw"]}`)
 	none := givenBody{Bind: map[string]string{}, Images: map[string]string{}, Networks: map[string]string{}, Devices: map[string]string{}, Volumes: []string{}}
 	wantGiven(t, "Show of a/b for the host", givenOf(t, root, "a/b"), none)
@@ -143,7 +143,7 @@ func TestShowGivesNoGivenForARealmTwoLevelsDown(t *testing.T) {
 func TestShowGivesTheWordForALentNameThatLeadsToAServer(t *testing.T) {
 	l, dir := newTestLinker(t, volumeRunner(), nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"p","bind":["/sealab.realm","/sealab.task"],"images":{"img":"img"}}`)
+	newNamed(t, root, `{"name":"p","bind":["/sys/realm","/sys/task"],"images":{"img":"img"}}`)
 	callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srv","realm":"p","image":"img","args":["run"],"serve":["inbox"]}`)
 	task := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"p","image":"img"}`)))
 	callOK(t, task, realmSvc+"/New", `{"name":"c","bind":{"/in":"/inbox"}}`)
@@ -161,7 +161,7 @@ func TestOnlyARecordedWordIsGiven(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	b := callOK(t, root, realmSvc+"/Show", `{"realm":"a/b"}`)["id"].(string)
-	k := newNamed(t, root, `{"name":"k","bind":["/sealab.realm","/sealab.task"]}`)
+	k := newNamed(t, root, `{"name":"k","bind":["/sys/realm","/sys/task"]}`)
 	f.restart(t, map[string]map[string]any{
 		f.daemon: {"serve": []string{"inbox"}},
 		f.a:      {"own": map[string]string{"bot": "b/inbox"}},
@@ -180,9 +180,9 @@ func TestOnlyARecordedWordIsGiven(t *testing.T) {
 		t.Errorf("Show gives the images %v of a record with a full name", got)
 	}
 
-	// A task of p holds sealab.realm, has names, words and a volume of its
+	// A task of p holds /sys/realm, has names, words and a volume of its
 	// own, and a realm below.
-	newNamed(t, root, `{"name":"p","bind":["/sealab.realm","/sealab.task","/`+serviceA+`"]}`)
+	newNamed(t, root, `{"name":"p","bind":["/sys/realm","/sys/task","/`+serviceA+`"]}`)
 	own := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"p","image":"img"}`)))
 	newBelow(t, own, `{"name":"q","bind":["/`+serviceA+`"]}`)
 	callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srv","realm":"p","image":"img","args":["run"],"serve":["other"]}`)

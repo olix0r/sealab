@@ -934,7 +934,7 @@ func checkLocal(serve []string, local bool) error {
 // checkServe refuses the names that a daemon or a task serves when they or cron,
 // which a daemon alone has, break a rule that reads nothing of the realm: serve
 // with cron, a name twice, a name that service.ValidServedName does not
-// take, a name of more than maxServeName bytes, and a name of today that is read as a path of two parts.
+// take, and a name of more than maxServeName bytes.
 // beginStart makes the checks that read the realm.
 func checkServe(serve []string, cron string) error {
 	if len(serve) > 0 && cron != "" {
@@ -945,8 +945,6 @@ func checkServe(serve []string, cron string) error {
 		switch {
 		case !service.ValidServedName(name):
 			return service.Errorf(service.InvalidArgument, "serve gives %.256q, which is not a service name: %s", name, service.ServedNameForm)
-		case todayKey(name) != name:
-			return service.Errorf(service.InvalidArgument, "serve gives %s, which is read as the path /%s: a daemon or a task serves a name of one part", name, todayKey(name))
 		case len(name) > maxServeName:
 			return service.Errorf(service.InvalidArgument, "serve gives a name of %d bytes: a served name has at most %d bytes, so that its socket path in the task fits the 107 bytes of a unix socket's path", len(name), maxServeName)
 		case seen[name]:

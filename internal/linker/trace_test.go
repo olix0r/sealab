@@ -178,7 +178,7 @@ func TestATaskIsBelowItsLifeInTheTraceOfItsRealmsEnvironment(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	const own = "00-33333333333333333333333333333333-4444444444444444-00"
-	newNamed(t, rootCaller(l), `{"name":"dev","bind":["/sealab.task"],"env":{"TRACEPARENT":"`+own+`"}}`)
+	newNamed(t, rootCaller(l), `{"name":"dev","bind":["/sys/task"],"env":{"TRACEPARENT":"`+own+`"}}`)
 	env := spawnWith(t, l, fr, http.Header{"Traceparent": {"00-" + clientTrace + "-" + clientSpan + "-01"}}, `{"realm":"dev","image":"img"}`)
 	starts := fr.started()
 	_, parent, life := lifeIDs(t, l, starts[len(starts)-1].ID)

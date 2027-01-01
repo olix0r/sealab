@@ -12,7 +12,7 @@ import (
 // itself at a name of the set.
 func TestARestoreKeepsABindToASet(t *testing.T) {
 	f := newServeFixture(t)
-	newNamed(t, rootCaller(f.l), `{"name":"svc","bind":["/sealab.realm"]}`)
+	newNamed(t, rootCaller(f.l), `{"name":"svc","bind":["/sys/realm"]}`)
 	f.realms(t, "svc/bsky")
 	f.daemonIn(t, "svc/bsky", "read", "read")
 	f.daemonIn(t, "svc/bsky", "secret", "secret")

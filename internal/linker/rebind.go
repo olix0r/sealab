@@ -105,9 +105,6 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 	if err != nil {
 		return realmOutput{}, err
 	}
-	if in.Bind, err = in.Bind.read(x.held.has, l.heldSetOf(x.parent).has); err != nil {
-		return realmOutput{}, err
-	}
 	if err := checkEnv("a realm", in.Env); err != nil {
 		return realmOutput{}, err
 	}
@@ -262,15 +259,12 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 	if err := in.Bind.checkCount(0); err != nil {
 		return err
 	}
-	var err error
-	if in.Bind, err = in.Bind.read(l.heldSetOf(x).has, noName); err != nil {
-		return err
-	}
 	if err := in.Bind.checkInward("a Bind with no realm"); err != nil {
 		return err
 	}
 	in.Bind = in.Bind.targets()
 	var checked []string
+	var err error
 	if x == nil {
 		if in.Tethers, checked, err = l.checkNew(ctx, in.Tethers); err != nil {
 			return err

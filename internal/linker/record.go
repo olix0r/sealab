@@ -246,6 +246,11 @@ type record struct {
 	// time after it that the daemon has not served is a missed time.
 	Cron      string    `json:"cron,omitempty"`
 	CronSince time.Time `json:"cron_since,omitzero"`
+	// Paths says that this Linker wrote the record, so each name in it is a
+	// name and no path of the system. Only a record without it is read as one
+	// from before: see rewriteBefore. An earlier Linker ignores it, and drops
+	// it when it writes the record.
+	Paths bool `json:"paths,omitempty"`
 	// Secrets are the --secret options of a daemon or a task, each
 	// NAME=SOURCE. A realm whose daemon or task has one is locked: see lock.go.
 	Secrets []string `json:"secrets,omitempty"`
@@ -317,6 +322,7 @@ func (l *Linker) writeRecord(r record) error {
 			return err
 		}
 	}
+	r.Paths = true
 	data, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -571,6 +577,9 @@ func (l *Linker) restore() error {
 	} else {
 		runs = l.tryList()
 	}
+	if err := l.rewriteBefore(recs); err != nil {
+		return err
+	}
 	// The Runner has answered, so it can read an image.
 	l.restoreImages(l.cascadeCtx, recs)
 
@@ -634,10 +643,6 @@ func (l *Linker) restore() error {
 				l.heldRealms = append(l.heldRealms, k)
 				if p := l.realms[k.Parent]; p.isRealm() {
 					for _, to := range k.Services {
-						// As boundNames.read reads a right side.
-						if !p.held.has(to) {
-							to = todayKey(to)
-						}
 						p.heldHolds = append(p.heldHolds, to)
 					}
 				}
@@ -904,6 +909,9 @@ func (l *Linker) readRoot() (*record, map[string]paths.Bind, heldWords, error) {
 	if err = json.Unmarshal(data, &r); err == nil && r.ID != rootRecordID {
 		err = fmt.Errorf("the record names realm %q", r.ID)
 	}
+	if !r.Paths {
+		r.Own = r.Own.ownInPaths()
+	}
 	for _, name := range slices.Sorted(maps.Keys(r.Own)) {
 		// A record of a Linker from before the system's paths can hold such
 		// a bind, and a realm can hold it from the root. Whichever of the two
@@ -980,10 +988,7 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 		l.log.Error("a realm cannot be restored", slog.String("realm", r.ID), slog.Any("error", err))
 		return nil, "it cannot be restored", nil
 	}
-	if r.Services, err = r.readServices(served, l.heldSetOf(parent).has); err == nil {
-		err = r.Services.check()
-	}
-	if err == nil {
+	if err = r.Services.check(); err == nil {
 		err = checkRealmDepth(path.Depth())
 	}
 	var bound map[string]paths.Bind

@@ -6,7 +6,6 @@ package host
 import (
 	"path/filepath"
 	"regexp"
-	"strings"
 
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -14,9 +13,9 @@ import (
 // CAFile is the host's bundle of certificate authorities.
 const CAFile = "/etc/ssl/certs/ca-certificates.crt"
 
-// TelemetryWriteName and TelemetryReadName are the names of today of the two
-// halves of the telemetry service. A record and an image of an earlier version
-// hold them.
+// TelemetryWriteName and TelemetryReadName are the names from before of the two
+// halves of the telemetry service. A record of an earlier version holds them,
+// and an earlier install named the unit of the service by the first.
 const (
 	TelemetryWriteName = "sealab.telemetry.write"
 	TelemetryReadName  = "sealab.telemetry.read"
@@ -26,12 +25,9 @@ const (
 const MaxVolumeName = 48
 
 // ValidVolumeName reports whether name can be the name of a volume: a service
-// name of at most MaxVolumeName bytes that does not start with "sealab" in any
-// case. The Runner marks what is its own by that prefix.
+// name of at most MaxVolumeName bytes.
 func ValidVolumeName(name string) bool {
-	return len(name) <= MaxVolumeName &&
-		service.ValidServiceName(name) &&
-		!strings.HasPrefix(strings.ToLower(name), "sealab")
+	return len(name) <= MaxVolumeName && service.ValidServiceName(name)
 }
 
 var (

@@ -94,15 +94,13 @@ func askedBy(ctx context.Context) *http.Request {
 
 // describe answers for the path of parts, when it is a service or a set.
 func (m *Realm) describe(w http.ResponseWriter, r *http.Request, parts []string) {
-	asked := "/" + strings.Join(parts, "/")
-	parts = m.readParts(parts)
 	f := m.find(parts)
 	if f.kind != paths.Server && m.serveIfSet(w, r, parts) {
 		return
 	}
 	switch {
 	case f.kind == paths.NotFound || f.kind == paths.Server && len(f.below) > 0 && f.to.system:
-		service.WriteError(w, service.Errorf(service.NotFound, "%s", m.notFound(asked)))
+		service.WriteError(w, service.Errorf(service.NotFound, "not found"))
 	case f.kind != paths.Server || f.to == nil:
 		service.WriteError(w, service.Errorf(service.Unavailable, "%s", f.message))
 	case len(f.below) == 0:

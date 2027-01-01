@@ -295,16 +295,6 @@ func (m *Realm) lister() lister { return lister{m: m, l: m.t.l, h: m.held} }
 // connect/v1 or gets a refusal.
 func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) { m.serveAsk(w, r) }
 
-// readParts returns the parts of a path of the realm, with a name of today
-// read as its path, but in a realm that holds a bind of that very name: see
-// boundNames.read.
-func (m *Realm) readParts(parts []string) []string {
-	if key := todayKey(parts[0]); key != parts[0] && !m.held.has(parts[0]) {
-		return todayParts(key, parts[1:])
-	}
-	return parts
-}
-
 // serveCall answers one call on a connection that the Linker switched, by the
 // rules of docs/realm-contract.md, "What the Linker does", and records it. asked
 // is the path of the ask, which leads to the name of a service of the system.
@@ -503,19 +493,6 @@ func (b *countedBody) count() int64 {
 		return 0
 	}
 	return b.n.Load()
-}
-
-// notFound returns the message for the path of a request that the realm does
-// not hold. For a name of today whose service the realm holds under another
-// path alone, it names that path: the caller wrote the name of a service that
-// it has, and the path is the realm's own to know.
-func (m *Realm) notFound(path string) string {
-	name, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
-	key := todayKey(name)
-	if at := m.held.reached(key); key != name && len(at) > 0 && !slices.Contains(at, key) {
-		return fmt.Sprintf("not found: /%s is read as /%s, which the realm does not hold; the realm holds that service at /%s", name, key, at[0])
-	}
-	return "not found"
 }
 
 // serveRead answers the host's Describe of the path of parts of the realm: the

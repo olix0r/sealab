@@ -67,7 +67,7 @@ func TestShowGivesTheSourceOfABindWhoseSidesAreOne(t *testing.T) {
 	f.realms(t, "o", "o/r", "kid")
 	f.daemonIn(t, "o/r", "q", "q")
 	f.daemonIn(t, "kid", "q", "q")
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"o","bind":["/sealab.realm"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"o","bind":["/sys/realm"]}`)
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"o","bind":{"/r":"./r"}}`)
 	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/kid":"./kid"}}`)
 	task := f.taskIn(t, "o")

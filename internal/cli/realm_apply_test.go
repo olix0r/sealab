@@ -75,12 +75,12 @@ func applyHost(t *testing.T) (*testHost, string) {
 	t.Cleanup(h.serve(t, "team.posts", "example.org/posts/v1"))
 	h.runner.volumes = []string{"team.code", "team.docs"}
 	h.must(t, "realm", "bind", "--network", "inet=pasta:--map-guest-addr,none", "--device", "gpu=nvidia.com/gpu=0")
-	h.must(t, "realm", "new", "blog", "--bind", "/sealab.realm", "--bind", "/sys/service", "--bind", "/sealab.task", "--bind", "/sealab.volume", "--bind", "/posts.read=/team.posts",
+	h.must(t, "realm", "new", "blog", "--bind", "/sys/realm", "--bind", "/sys/service", "--bind", "/sys/task", "--bind", "/sys/volume", "--bind", "/posts.read=/team.posts",
 		"--image", "runs", "--network", "inet", "--device", "gpu", "--volume", "team.code:code", "--volume", "team.docs:docs:ro")
 	id := h.task(t, "blog")
 	for _, args := range [][]string{
 		{"volume", "new", "index"},
-		{"realm", "new", "search", "--bind", "/posts.read", "--bind", "/sealab.task", "--image", "runs", "--network", "inet", "--device", "gpu",
+		{"realm", "new", "search", "--bind", "/posts.read", "--bind", "/sys/task", "--image", "runs", "--network", "inet", "--device", "gpu",
 			"--volume", "code:code:ro", "--volume", "code/sub:sub", "--volume", "docs:docs", "--volume", "index:index",
 			"--env", "DATA_DIR=/vol/index", "--env", "TOKEN=live-secret", "--workdir", "/vol/code",
 			"--memory", "256M", "--processes", "64", "--cpus", "1.5"},
@@ -201,8 +201,8 @@ func TestApplyPrintsTheInsideAndCheckOfThatTextFindsNoDifference(t *testing.T) {
 		`"bind": [
         "/posts.read",
         "/sys/task"
-      ],`, `"bind": {"/sealab.task": "/sealab.task", "/posts.read": "/posts.read"},`).Replace(printedInside)
-	for _, form := range []string{`"cron": "0  3 * * *"`, `"index:index:rw",`, `"bind": {"/sealab.task": "/sealab.task", "/posts.read": "/posts.read"},`} {
+      ],`, `"bind": {"/sys/task": "/sys/task", "/posts.read": "/posts.read"},`).Replace(printedInside)
+	for _, form := range []string{`"cron": "0  3 * * *"`, `"index:index:rw",`, `"bind": {"/sys/task": "/sys/task", "/posts.read": "/posts.read"},`} {
 		if !strings.Contains(other, form) {
 			t.Fatalf("the other text lacks %s:\n%s", form, other)
 		}
@@ -228,7 +228,7 @@ func TestApplyCheckWritesEachDifferenceOnALineInAFixedOrder(t *testing.T) {
   "realms": {
     "extra": {},
     "search": {
-      "bind": {"/posts.read": "/sealab.task", "/extra": "/posts.read"},
+      "bind": {"/posts.read": "/sys/task", "/extra": "/posts.read"},
       "images": {"base": "base2", "more": "runs"},
       "devices": {"gpu": "gpu"},
       "volumes": ["code:code", "code/sub:sub", "docs:docs", "new:new:ro"],
@@ -425,7 +425,7 @@ func TestApplyPrintNamesAStoppedDaemonsNameOnlyWhenItIsAnInwardName(t *testing.T
 func TestApplyRefusesAWrongTextBeforeTheFirstCall(t *testing.T) {
 	t.Parallel()
 	const p = `"protocol":"sealab.olix0r.net/realm/v1"`
-	const noVolumeName = `is not the name of a volume: one or more parts joined by ".", each an ASCII letter, then ASCII letters, digits or "_", at most 48 bytes in all, and no start with sealab in any case`
+	const noVolumeName = `is not the name of a volume: one or more parts joined by ".", each an ASCII letter, then ASCII letters, digits or "_", at most 48 bytes in all`
 	const noVariable = `: a name is not the name of a variable: letters, digits and "_", and no digit first`
 	in := func(realm string) string { return `{` + p + `,"realms":{"a":{` + realm + `}}}` }
 	daemon := func(d string) string { return in(`"daemons":{"d":{` + d + `}}`) }
@@ -442,7 +442,6 @@ func TestApplyRefusesAWrongTextBeforeTheFirstCall(t *testing.T) {
 		{"a name twice in a list", in(`"bind":["/x","/x"]`), `realms.a.bind[1]: "/x" is given twice`},
 		{"a volume twice", `{` + p + `,"volumes":["x","x"]}`, `volumes[1]: "x" is given twice`},
 		{"a name that no volume has", `{` + p + `,"volumes":["a-b"]}`, `volumes[0]: "a-b" ` + noVolumeName},
-		{"a name of the system's", `{` + p + `,"volumes":["sealab.telemetry.write"]}`, `volumes[0]: "sealab.telemetry.write" ` + noVolumeName},
 		{"two mounts of a name", in(`"volumes":["x:v","y:v"]`), `realms.a.volumes[1]: the name v is given twice`},
 		{"no protocol", `{}`, `the text: the member "protocol" is missing; it is "sealab.olix0r.net/realm/v1"`},
 		{"unknown protocol", `{"protocol":"x/v2"}`, `protocol: "x/v2" is no protocol that apply knows; it knows "sealab.olix0r.net/realm/v1"`},
@@ -497,7 +496,7 @@ func TestApplyRefusesAWrongTextBeforeTheFirstCall(t *testing.T) {
 func TestApplyMisuse(t *testing.T) {
 	t.Parallel()
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sys/realm", "--bind", "/sys/task", "--image", "runs")
 	socket := readOnly(t, h, h.task(t, "dev"), nil)
 	usage := usageOf(realmApplyHelp)
 	const text = `{"protocol":"sealab.olix0r.net/realm/v1"}`
@@ -524,21 +523,7 @@ func TestApplyMisuse(t *testing.T) {
 	}
 }
 
-// A text that gives one path as a name of today and as the path is refused:
-// the two are one left side, and no order of them says which bind stands.
-func TestApplyRefusesATextThatGivesAPathInTwoForms(t *testing.T) {
-	t.Parallel()
-	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
-	socket := readOnly(t, h, h.task(t, "dev"), nil)
-	const text = `{"protocol":"sealab.olix0r.net/realm/v1","realms":{"a":{"bind":{"/sealab.task":"/sys/task","/sys/task":"/sys/realm"}}}}`
-	for _, args := range [][]string{{"--check", "-"}, {"-"}} {
-		code, out, errb := applyAt(socket, text, args...)
-		wantRefusal(t, strings.Join(args, " "), code, out, errb, 1, "invalid_argument: standard input: realms.a.bind: the path /sys/task is given twice", "")
-	}
-}
-
-// A realm that lacks sealab.realm cannot read its inside.
+// A realm that lacks /sys/realm cannot read its inside.
 func TestApplyInARealmWithoutSealabRealm(t *testing.T) {
 	t.Parallel()
 	h := newTestHost(t)

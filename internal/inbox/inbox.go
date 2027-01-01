@@ -42,7 +42,6 @@ const (
 // "inbox" when it is empty. It must be a name that a daemon may serve, as the
 // Linker's NewDaemon takes it: a name that service.ValidServedName takes, of at
 // most maxInboxName bytes.
-// The Linker refuses a name of today of a service of the system.
 func Name(value string) (string, error) {
 	name := cmp.Or(value, "inbox")
 	if !service.ValidServedName(name) || len(name) > maxInboxName {

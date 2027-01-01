@@ -815,7 +815,6 @@ func (f *fakeHost) set(s map[string]http.Handler) {
 }
 
 func (f *fakeHost) put(name string, h http.Handler) {
-	name = todayKey(name)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	had := f.s[name] != nil

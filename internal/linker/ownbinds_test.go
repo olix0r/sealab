@@ -46,7 +46,7 @@ func TestPoint10ABindThatARealmMakesMeetsNoOtherBind(t *testing.T) {
 	root := rootCaller(f.l)
 	f.realms(t, "svc", "svc/bsky")
 	f.daemonIn(t, "svc/bsky", "read", "read")
-	newNamed(t, root, `{"name":"d","bind":{"/s":"./svc/bsky","/m/n":"/test.A","/sealab.realm":"/sealab.realm"}}`)
+	newNamed(t, root, `{"name":"d","bind":{"/s":"./svc/bsky","/m/n":"/test.A","/sys/realm":"/sys/realm"}}`)
 	f.realms(t, "d/bot")
 	f.daemonIn(t, "d/bot", "inbox", "inbox")
 	task := f.taskIn(t, "d")
@@ -111,7 +111,7 @@ func (f *serveFixture) localDaemon(t *testing.T, realm, label, name string) stri
 func TestPoint10aALocalDaemonHasNoBind(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"r","bind":{"/inbox":"/test.A","/sealab.realm":"/sealab.realm"}}`)
+	newNamed(t, root, `{"name":"r","bind":{"/inbox":"/test.A","/sys/realm":"/sys/realm"}}`)
 	d := f.localDaemon(t, "r", "in", "inbox")
 	if shown := callOK(t, root, taskSvc+"/ShowDaemon", `{"daemon":"`+d+`","realm":"r"}`); shown["local"] != true {
 		t.Errorf("ShowDaemon gives %v, want local", shown)
@@ -291,10 +291,10 @@ func TestPoint12ExplainGivesEachStep(t *testing.T) {
 	root := rootCaller(f.l)
 	f.realms(t, "svc", "svc/bsky")
 	read := f.daemonIn(t, "svc/bsky", "read", "read")
-	newNamed(t, root, `{"name":"d","bind":{"/m":"./svc/bsky","/h":"/test.A","/sealab.realm":"/sealab.realm"}}`)
+	newNamed(t, root, `{"name":"d","bind":{"/m":"./svc/bsky","/h":"/test.A","/sys/realm":"/sys/realm"}}`)
 	f.realms(t, "d/bot")
 	f.daemonIn(t, "d/bot", "inbox", "inbox")
-	newNamed(t, root, `{"name":"d/e","bind":["/m","/sealab.realm"]}`)
+	newNamed(t, root, `{"name":"d/e","bind":["/m","/sys/realm"]}`)
 	task := f.taskIn(t, "d")
 	bindTaken(t, task, `{"bind":{"/in":"./bot/inbox"}}`)
 
@@ -375,12 +375,12 @@ func TestPoint12ExplainNamesATaskThatServes(t *testing.T) {
 func TestPoint12ExplainGoesIntoSys(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	d := newNamed(t, root, `{"name":"d","bind":["/sealab.realm"]}`)
+	d := newNamed(t, root, `{"name":"d","bind":["/sys/realm"]}`)
 	// The root lost the name team.gone after d was bound to it.
-	f.restart(t, map[string]map[string]any{d: {"services": map[string]string{"/g": "/team.gone", "/sealab.realm": "/sealab.realm"}}})
+	f.restart(t, map[string]map[string]any{d: {"services": map[string]string{"/g": "/team.gone", "/sys/realm": "/sys/realm"}}})
 	root = rootCaller(f.l)
 	wantExplained(t, root, `{"realm":"d","path":"/g"}`, `{"steps":[{"realm":"d","from":"/g","to":"/team.gone","path":"/team.gone"}],"end":"unavailable"}`, "leads to nothing")
-	wantExplained(t, root, `{"realm":"d","path":"/sealab.realm/Show"}`, `{"steps":[{"realm":"d","from":"/sys/realm","to":"/sys/realm","path":"/sys/realm/Show"},{"from":"/sys","to":"./sys","path":"./sys/realm/Show"}],"end":"server","realm":"sys","name":"realm","rest":"Show"}`, "")
+	wantExplained(t, root, `{"realm":"d","path":"/sys/realm/Show"}`, `{"steps":[{"realm":"d","from":"/sys/realm","to":"/sys/realm","path":"/sys/realm/Show"},{"from":"/sys","to":"./sys","path":"./sys/realm/Show"}],"end":"server","realm":"sys","name":"realm","rest":"Show"}`, "")
 	wantExplained(t, root, `{"path":"/telemetry/write"}`, `{"steps":[{"from":"/telemetry","to":"./sys/telemetry","path":"./sys/telemetry/write"}],"end":"server","realm":"sys/telemetry","name":"write"}`, "")
 	wantExplained(t, root, `{"path":"./sys/task"}`, `{"steps":[],"end":"server","realm":"sys","name":"task"}`, "")
 	wantExplained(t, root, `{"path":"/team.gone"}`, `{"steps":[],"end":"not_found"}`, "no bind")

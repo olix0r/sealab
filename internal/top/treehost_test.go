@@ -89,7 +89,7 @@ func TestATaskWithOneTurnOpensOnTheLinesOfTheTurn(t *testing.T) {
 	wait(t, sim, clockOf(20), "turn")
 	wait(t, sim, clockOf(30), "claude_code.llm_request", "0.4s")
 	wait(t, sim, clockOf(500), "Bash: go vet ./...", "0.3s")
-	screenLacks(t, sim, "sealab.task")
+	screenLacks(t, sim, "sys/task")
 	wait(t, sim, "spans")
 	// The Trace calls are of the task's path and its trace.
 	h.mu.Lock()

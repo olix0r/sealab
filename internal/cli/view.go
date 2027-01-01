@@ -573,16 +573,14 @@ func viewService(c *client, a *args) error {
 	if err != nil {
 		return err
 	}
-	// The view is of the name as its holder has it: a path as it is given,
-	// and a name of today as its path, but where the holder has the name as
-	// a path of its own. The spans of the Linker name a path with no "/"
-	// first.
+	// The view is of the name as it is given. The spans of the Linker name a
+	// path with no "/" first.
 	v := rex.View{Kind: rex.Service}
 	held := func(names []string) bool {
 		holds := func(name string) bool {
 			return slices.ContainsFunc(names, func(n string) bool { return find.URL(n) == name })
 		}
-		name := readName(find.URL(a.pos[0]), holds)
+		name := find.URL(a.pos[0])
 		v.ID = strings.TrimPrefix(name, "/")
 		return holds(name)
 	}
