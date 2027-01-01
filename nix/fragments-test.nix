@@ -1,4 +1,4 @@
-# Each fragment binds `/telemetry/write` in the realm of its server and in `svc`
+# Each fragment binds `/s/telemetry` in the realm of its server and in `svc`
 # above it, on a host whose module runs the telemetry service, and nowhere else.
 # The evaluation of the check makes the test, so it needs no machine and no
 # build.
@@ -60,13 +60,13 @@ let
       variables = lib.attrNames realms.antigravity-login.daemons.renew.env;
     };
 
-  write = [ "/telemetry/write" ];
+  write = [ "/s/telemetry" ];
   with_ = binds true;
   without = binds false;
 in
 assert lib.assertMsg (
   with_ == {
-    svc = write;
+    svc = [ "/s/telemetry=/sys/telemetry/write" ];
     git = write;
     anthropic = write;
     openai = write;

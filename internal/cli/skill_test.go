@@ -383,8 +383,9 @@ func TestTheGuideKeepsItsSizes(t *testing.T) {
 		text, _ := guideTopic(topic)
 		most := 450
 		if topic == "upgrade" {
-			// It has the steps of three ways to install.
-			most = 1200
+			// It has the steps of three ways to install, and the step that
+			// binds the names below /s.
+			most = 1450
 		}
 		if topic == "view" {
 			most = 320

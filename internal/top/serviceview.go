@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 )
 
 // serviceFacts is what the lists and Show of the realm say of a name.
@@ -463,6 +465,8 @@ func (sv *serviceView) add(calls []intoCall) {
 	all, dropped := newestCalls(append(slices.Clone(sv.calls), calls...), maxCalls)
 	sv.dropped += dropped
 	sv.calls = all
+	// The upper part says nothing of no calls once the view holds one.
+	sv.fillHead()
 	sv.fill(follow)
 	sv.fillStatus()
 }
@@ -509,6 +513,27 @@ func alignOf(col int) int {
 	return tview.AlignLeft
 }
 
+// leadsToIntake reports whether the name leads to the intake of telemetry of
+// the system, as Explain says. The spelling of the name does not say it: a realm
+// can bind /s/telemetry to another server. In a task, Explain stops above the
+// task's realm. The view then takes a path below /sys for what it says, also
+// though a maker can bind it to another server.
+func (sv *serviceView) leadsToIntake() bool {
+	s := sv.sides.sides
+	if s == nil {
+		return false
+	}
+	to := s.reached[ask{s.name(sv.realm), sv.name}]
+	return path.Join(strings.TrimPrefix(to.server, "^"), to.rest) == "/sys/"+otlp.WriteName
+}
+
+// spanless reports whether name is a service of the system of whose calls the
+// Linker makes no span, other than the intake of telemetry.
+func spanless(name string) bool {
+	key := strings.TrimPrefix(linker.PathOfToday(name), "/")
+	return key != linker.TelemetryWritePath && linker.NoSpan(key)
+}
+
 // fillHead writes the upper part: the name, the protocol, the source, the
 // endpoints, and what went wrong.
 func (sv *serviceView) fillHead() {
@@ -553,7 +578,7 @@ func (sv *serviceView) fillHead() {
 			holder = "realm"
 		}
 		line("missing", "the "+holder+" holds no name "+sv.name)
-	case sv.read && linker.NoSpan(strings.TrimPrefix(linker.PathOfToday(sv.name), "/")):
+	case sv.read && len(sv.calls) == 0 && (sv.leadsToIntake() || spanless(sv.name)):
 		why := "the Linker makes no span of a call of " + sv.name + ", so this view shows none"
 		line("no calls", why)
 		short = append(short, why)

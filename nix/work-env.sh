@@ -97,7 +97,7 @@ fi
 # shellcheck disable=SC2016 # The task's shell reads the script.
 sealab task run --realm "$realm" dev -- bash -c 'set -e
   cd /vol/src
-  [ -d sealab/.git ] || git clone sealab::git sealab
+  [ -d sealab/.git ] || git clone sealab::s/git sealab
   cd sealab
   [ -d .jj ] || jj git init --colocate' || {
   echo "work-env: the clone in $realm is not checked: no task ran it to its end" >&2

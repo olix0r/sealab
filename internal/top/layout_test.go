@@ -39,7 +39,7 @@ func busyHostOf(n int) *host {
 		tasks = append(tasks, `{"id":"`+id+`","realm":"team","state":"running"}`)
 		rows = append(rows, row("/rrrr0001/"+id, "big", 1, 1, 1, 1, 1, "2026-12-14T12:00:00Z"))
 	}
-	return &host{read: "telemetry/read", feed: make(chan string, 16),
+	return &host{read: "sys/telemetry/read", feed: make(chan string, 16),
 		realms: `{"realms":[{"id":"rrrr0001","name":"team"}]}`,
 		tasks:  `{"tasks":[` + strings.Join(tasks, ",") + `]}`,
 		usage:  readapi.UsageOutput{Rows: rows}}

@@ -412,6 +412,7 @@ The `crates` volume has no bound: it held 690 MiB for one version of each `Cargo
 To empty it, remove its files while no run is under way: the next run fetches what it needs.
 
 If the gate's realm has a name with the protocol `sealab.olix0r.net/items/v1` (`docs/reference/services.md`, "A list of open items"), the gate files the item `flaky-tests` for `sealab` after each run that has a result.
+It files at `/s/items` when its realm holds a list there, and else in the first list that its realm holds by that protocol.
 The item lists the tests that flaked in the last 7 days, worst first, and the gate closes it when there are none.
 A run is not affected if the list does not respond.
 
@@ -504,37 +505,37 @@ done
 The `sealab/ci` realm owns the volumes, `sealab/ci/gate` contains the daemon, `sealab/ci/gate/fetch` contains the fetches, `sealab/ci/gate/suite` contains the runs, and `sealab/ci/gate/machine` contains the machines.
 Only the tasks of `sealab/ci/gate/machine`, `sealab/ci/gate/nix` and `sealab/ci/gate/check` have the device `kvm`: the realms above hold the word to lend it.
 A gate with no `machine` realm runs no machine, and its results say so.
-`sealab/ci` has `/git` only so it can give it to `sealab/ci/gate`. `sealab/ci/gate/suite` does not have it, so a test cannot push.
+`sealab/ci` has `/s/git` only so it can give it to `sealab/ci/gate`. `sealab/ci/gate/suite` does not have it, so a test cannot push.
 The tethers `/deps/go` and `/deps/crates` go down to `sealab/ci/gate/fetch`, and `sealab/ci/gate/suite` does not have them.
 The suite reads the `crates` volume and cannot write it.
 A test can write to the runs' volume, so a result proves nothing about a commit that sets out to deceive the gate.
 The gate needs `/sys/realm` as well as `/sys/task` to run a task in `fetch`, `suite`, `machine`, `nix`, and `check` and to read their limits, and `/sys/service` to find an item list.
 The `work` volume has the same path, `/vol/work`, in each realm of the gate that has it, and so have the `crates` volume, `/vol/crates`, the `machine` volume, `/vol/machine`, and the `vm` volume, `/vol/vm`.
 
-The realm `sealab` has the word `dev`, the name `/git` and the tethers `/deps/go` and `/deps/crates` (see "The work environment").
+The realm `sealab` has the word `dev`, the name `/s/git` and the tethers `/deps/go` and `/deps/crates` (see "The work environment").
 `/deps/go` reaches Go's module proxy and checksum database, so a task of `sealab/ci/gate` or `sealab/ci/gate/fetch` can fetch a module too.
 On the host, run these commands to serve `/ci/gate` in `sealab`.
 Then add the machine, as "Add the machine" says.
 
 ```
-sealab realm new sealab/ci --image dev --bind /git --bind /sys/realm --bind /sys/service --bind /sys/task \
+sealab realm new sealab/ci --image dev --bind /s/git --bind /sys/realm --bind /sys/service --bind /sys/task \
   --tether /deps/go --tether /deps/crates --memory 20G --processes 2048
 sealab volume new state --realm sealab/ci
 sealab volume new work --realm sealab/ci
 sealab volume new crates --realm sealab/ci
-sealab realm new sealab/ci/gate --image dev --bind /git --bind /sys/realm --bind /sys/service --bind /sys/task \
+sealab realm new sealab/ci/gate --image dev --bind /s/git --bind /sys/realm --bind /sys/service --bind /sys/task \
   --tether /deps/go --tether /deps/crates --volume state:state --volume work:work --volume crates:crates
 sealab realm new sealab/ci/gate/fetch --image dev --tether /deps/go --tether /deps/crates --volume work:work --volume crates:crates
 sealab realm new sealab/ci/gate/suite --image dev --volume work:work --volume crates:crates:ro \
   --cpus 6 --memory 16G --processes 1536
 sealab task run --realm sealab/ci/gate dev -- sh -c \
-  'git clone -q sealab::git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
+  'git clone -q sealab::s/git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
 sealab daemon new gate --realm sealab/ci/gate --serve gate dev -- /vol/state/gate --name gate --state /vol/state
 sealab realm bind sealab --bind /ci/gate=./ci/gate/gate
 ```
 
-- If `sealab` has the git service at a different path, give it to `sealab/ci` with an option such as `--bind /git=/git/sealab`.
-- To file the item, give `sealab/ci` and `sealab/ci/gate` an item list, for example with `--bind /items/atrt`.
+- If `sealab` has the git service at a different path, give it to `sealab/ci` with an option such as `--bind /s/git=/git/sealab`.
+- To file the item, give `sealab/ci` an item list, for example with `--bind /s/items=/items/atrt`, and then give it to `sealab/ci/gate` with `--bind /s/items`.
 - To give a realm below `sealab` access to the gate, run `sealab realm bind sealab/REALM --bind /ci`, which includes every name under `/ci`.
 
 A gate with no `fetch` realm needs the realm, the `crates` volume and the tethers.
@@ -548,13 +549,13 @@ sealab realm bind sealab/ci/gate --tether /deps/go --tether /deps/crates --volum
 sealab realm new sealab/ci/gate/fetch --image dev --tether /deps/go --tether /deps/crates --volume work:work --volume crates:crates
 sealab realm bind sealab/ci/gate/suite --volume crates:crates:ro
 sealab task run --realm sealab/ci/gate dev -- sh -c \
-  'git clone -q sealab::git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
+  'git clone -q sealab::s/git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
 sealab daemon start --realm sealab/ci/gate gate
 ```
 
 The program requires `--name`, the name it serves, and `--state`, its state directory.
 `--work` is the runs' volume, `/vol/work` by default.
-`--realm` is the runs' realm (`suite` by default), `--fetch` is the fetches' realm (`fetch` by default), `--crates` is the volume of the crates (`/vol/crates` by default), `--image` is the word for their image (`dev` by default), and `--remote` is the git remote that has the commits (`sealab::git` by default).
+`--realm` is the runs' realm (`suite` by default), `--fetch` is the fetches' realm (`fetch` by default), `--crates` is the volume of the crates (`/vol/crates` by default), `--image` is the word for their image (`dev` by default), and `--remote` is the git remote that has the commits (`sealab::s/git` by default).
 `--daily` is how often the gate runs the whole suite on a `main` that moved (`24h` by default), and 0 means never.
 `--machine` is the machines' realm (`machine` by default), `--machine-image` the word for their image (`gate-machine` by default), `--vm` the volume that they write (`/vol/vm` by default), and `--machine-files` the volume that holds the machine (`/vol/machine` by default).
 For the Nix checks, `--nix` is the realm of the build (`nix` by default), `--check` that of the test drivers (`check` by default), `--nix-image` the word for their image (`nix` by default), `--job`, `--closure`, `--nix-out` and `--disk` the volumes (`/vol/job`, `/vol/closure`, `/vol/nixout` and `/vol/disk` by default), of which the gate's realm has the first three at these paths, `--check-closure` the path of the volume of `--closure` in the realm of the test drivers (`/vol/nix` by default), and `--tools` the store that holds qemu in the realm of the build (`/vol/nix` by default).
@@ -589,7 +590,7 @@ Then make the realm, build the gate, and start it:
 sealab realm new sealab/ci/gate/machine --image gate-machine --device kvm \
   --volume work:work:ro --volume machine:machine:ro --volume vm:vm --cpus 4 --memory 8G --processes 1024
 sealab task run --realm sealab/ci/gate dev -- sh -c \
-  'git clone -q sealab::git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
+  'git clone -q sealab::s/git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
 sealab daemon start --realm sealab/ci/gate gate
 ```
 
@@ -699,7 +700,7 @@ sealab realm new sealab/ci/gate/nix --image gate-nix --device kvm --tether /deps
 sealab realm new sealab/ci/gate/check --image gate-nix --device kvm \
   --volume job:job:ro --volume closure:nix:ro --volume nixout:nixout --cpus 4 --memory 12G --processes 1024
 sealab task run --realm sealab/ci/gate dev -- sh -c \
-  'git clone -q sealab::git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
+  'git clone -q sealab::s/git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
 sealab daemon start --realm sealab/ci/gate gate
 ```
 
@@ -802,9 +803,9 @@ After the gate is set up (see "Setup"), run these commands on the host:
 ```
 sealab realm bind sealab/ci --bind /ci/gate=./gate/gate
 sealab volume new merge --realm sealab/ci
-sealab realm new sealab/ci/merge --image dev --bind /git --bind /ci/gate --volume merge:state
+sealab realm new sealab/ci/merge --image dev --bind /s/git --bind /ci/gate --volume merge:state
 sealab task run --realm sealab/ci/merge dev -- sh -c \
-  'git clone -q sealab::git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/merge ./ci/merge'
+  'git clone -q sealab::s/git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/merge ./ci/merge'
 sealab daemon new merge --realm sealab/ci/merge --serve merge dev -- /vol/state/merge --name merge --state /vol/state
 sealab realm bind sealab --bind /merge=./ci/merge/merge
 ```
@@ -813,7 +814,7 @@ To try the queue on another branch, make the branch at the remote, and add `--ma
 A git service that allows `dev/*` alone is enough for that.
 
 The program requires `--name`, the name it serves, and `--state`, its state directory.
-`--remote` is the git remote (`sealab::git` by default), `--gate` the name of the gate (`/ci/gate` by default), `--main` the branch that the queue moves (`main` by default), and `--try` the working branch (`queue/try` by default).
+`--remote` is the git remote (`sealab::s/git` by default), `--gate` the name of the gate (`/ci/gate` by default), `--main` the branch that the queue moves (`main` by default), and `--try` the working branch (`queue/try` by default).
 Each try can rewind the working branch, so give it no other use, and give each queue its own.
 
 The state directory contains the line, the step under way, and the answers.
@@ -919,7 +920,7 @@ It is the flake's `switch` check, and a Nix daemon build runs it in a second: `n
 It is the flake's `attrs-refused` check, available only on `x86_64-linux`, and does not require a machine: `nix build .#checks.x86_64-linux.attrs-refused`.
 
 `nix/fragments-test.nix` evaluates the NixOS module with the `git`, `anthropic`, `openai`, and `antigravity` fragments.
-It checks the `/telemetry/write` binds in the `svc` realm and in each realm below it, both with and without the telemetry service.
+It checks the `/s/telemetry` binds in the `svc` realm and in each realm below it, both with and without the telemetry service.
 It is the flake's `fragments` check, available only on `x86_64-linux`, and does not require a machine: `nix build .#checks.x86_64-linux.fragments`.
 
 `nix/runsc-test.nix` evaluates the NixOS module with `services.sealab.runscPackage` set and unset, and reads the line `Exec=` of the Runner's unit.
@@ -989,7 +990,9 @@ It cannot contain `-` because `src.TRACK` is a volume name.
 
 The root already has:
 
-- The `sealab` realm, with `/git`, `/s/antigravity`, `/s/messages`, `/sys/realm`, `/sys/service`, `/sys/task`, and `/telemetry/write`.
+- The `sealab` realm, with `/s/agy`, `/s/git`, `/s/messages`, `/s/telemetry`, `/sys/realm`, `/sys/service`, and `/sys/task`.
+- The names from before, `/git`, `/s/antigravity`, and `/telemetry/write`, in that realm too.
+  The text of a track states them, because `realm apply` removes a bind that its text omits.
 - The `/deps/go` and `/deps/crates` tethers and the `trace` volume in that realm.
 
 These commands on the host make the tethers, and give them to `sealab`:
@@ -1010,7 +1013,7 @@ The command performs these steps, preserving anything that already exists:
 3. It creates the `src.TRACK` volume, owned by `sealab`.
 4. For a new realm, it creates the `TRACK` directory in the `trace` volume using a temporary `sealab/TRACK-setup` realm, which it then removes.
 5. It applies the text of `nix/work-env.json` to the `sealab` realm using `sealab realm apply` without `--replace` (see `docs/reference/realms.md`, "A realm's inside as a text").
-6. If the clone does not exist yet, it clones `sealab::git` to `/vol/src/sealab` with git.
+6. If the clone does not exist yet, it clones `sealab::s/git` to `/vol/src/sealab` with git.
    If the clone does not have `.jj`, it runs `jj git init --colocate` in the clone.
 
 The realm has one image, `dev`, for every task: agents of any harness, plain commands, Go, and Rust.
@@ -1019,7 +1022,7 @@ The image holds the modules of `go.mod`.
 The realm holds `/deps/go`, so `go get MODULE@VERSION` fetches any other module (`docs/reference/agents.md`, "Go modules for a realm").
 `GOMODCACHE=/vol/src/gomodcache` keeps the modules for the next task, and for a realm below that has the `src` volume and the same variable.
 
-The realm has `/s/antigravity` for `agy` and `/s/messages` for `claude`.
+The realm has `/s/agy` for `agy` and `/s/messages` for `claude`.
 `codex` requires `/s/responses`, which a track does not have.
 `images/agent/Containerfile` defines each harness version and the checksums for `claude` and `agy` via `ARG`, which the flake reads (`nix/packages.nix`, `containerArg`), while the two checksums for `codex` are in `nix/packages.nix`.
 A commit that changes those values produces a new image, and running `nix run .#work-env -- TRACK` in that checkout loads it.

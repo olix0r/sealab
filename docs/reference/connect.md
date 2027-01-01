@@ -284,15 +284,15 @@ The Linker writes "?" for each character that commands a terminal, and then cuts
 `Trace` of the telemetry service gives a reader these facts (`docs/reference/telemetry.md`, "The read service").
 
 A server records each call in its own span, which is the only record of a call's facts, such as its tokens.
-If a server's realm does not have `/telemetry/write`, the server does not send spans, and the views do not count tokens from its calls.
-After an ask for `/telemetry/write` is answered `not_found`, a server of package `service` drops its spans with no ask for 10 minutes, and then asks again, so the views do not count the calls that it serves between a later bind and that next ask.
+If a server's realm does not have `/s/telemetry`, the server does not send spans, and the views do not count tokens from its calls.
+After an ask for `/s/telemetry` is answered `not_found`, a server of package `service` drops its spans with no ask for 10 minutes, and then asks again, so the views do not count the calls that it serves between a later bind and that next ask.
 The Linker does not read responses, and trailers do not carry facts.
-The server sends its span in OTLP to `/telemetry/write` in its own realm, at `Traces`.
+The server sends its span in OTLP to `/s/telemetry` in its own realm, at `Traces`.
 A call does not wait for the export.
 The server sends the spans that wait in one export, with at most 64 spans in each, and it does not wait to fill an export.
 At most 256 spans wait.
 The server drops a span that finds 256 spans waiting.
-It writes one line with the count of the dropped spans, at most one each minute and one at its stop, but none in the 10 minutes after an ask for `/telemetry/write` is answered `not_found`.
+It writes one line with the count of the dropped spans, at most one each minute and one at its stop, but none in the 10 minutes after an ask for `/s/telemetry` is answered `not_found`.
 The telemetry service reads the speaker only from `CONNECT`, never from the `Sealab-Speaker` header.
 
 | Member of the server's span | Value |

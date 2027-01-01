@@ -8,7 +8,7 @@ host: host {
     model: /s/messages {class: held}
     task -> model: calls {class: live}
   }
-  svc: /anthropic {class: held}
+  svc: /svc/anthropic {class: held}
   git: /git/sealab {class: far}
   realm.model -> svc: bind {class: live}
 }

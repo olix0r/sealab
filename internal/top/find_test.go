@@ -24,7 +24,7 @@ func TestTheViewFindsItsServicesAtTheirPathsAlone(t *testing.T) {
 			c := newClient(standIn(t, s))
 			reader := ""
 			if l.Layout == findtest.Paths {
-				reader = "/telemetry/read"
+				reader = "/sys/telemetry/read"
 			}
 			for range 2 {
 				snap, err := c.lists(context.Background(), time.Now())
@@ -35,8 +35,8 @@ func TestTheViewFindsItsServicesAtTheirPathsAlone(t *testing.T) {
 					t.Errorf("reader %q, want %q", snap.reader, reader)
 				}
 			}
-			if s.Count("GET /telemetry/read") != 1 || s.Count("POST /sys/realm/List") != 2 || s.Count("POST /sys/task/List") != 2 {
-				t.Errorf("saw %v, want one GET /telemetry/read, and each list twice at its path", s.Seen())
+			if s.Count("GET /sys/telemetry/read") != 1 || s.Count("POST /sys/realm/List") != 2 || s.Count("POST /sys/task/List") != 2 {
+				t.Errorf("saw %v, want one GET /sys/telemetry/read, and each list twice at its path", s.Seen())
 			}
 		})
 	}
@@ -62,14 +62,14 @@ func TestTheViewCallsShowByThePath(t *testing.T) {
 func TestTheViewNamesTheReadServiceByThePathThatItCouldNotRead(t *testing.T) {
 	s := &findtest.Stand{Layout: findtest.Paths}
 	down := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/telemetry/read" {
+		if r.URL.Path == "/sys/telemetry/read" {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
 		s.ServeHTTP(w, r)
 	})
 	snap, err := newClient(standIn(t, down)).read(context.Background(), time.Now())
-	if err != nil || !strings.HasPrefix(snap.noUsage, "no usage: no service /telemetry/read of the protocol ") {
+	if err != nil || !strings.HasPrefix(snap.noUsage, "no usage: no service /sys/telemetry/read of the protocol ") {
 		t.Errorf("%v: %q; saw %v", err, snap.noUsage, s.Seen())
 	}
 }
@@ -89,7 +89,7 @@ func TestTheViewCallsItsServicesByThePath(t *testing.T) {
 	d := newTraceData(ctx, tview.NewApplication(), c, "0123456789abcdef0123456789abcdef")
 	d.readTrace(snap.reader, d.id, "", 1)
 	newOutputView(ctx, tview.NewApplication(), c, "tttt0001", nil).copy(newPrinted("stdout", "output"), false)
-	for _, call := range []string{"/telemetry/read/Usage", "/telemetry/read/Follow", "/telemetry/read/Trace", "/sys/task/Output"} {
+	for _, call := range []string{"/sys/telemetry/read/Usage", "/sys/telemetry/read/Follow", "/sys/telemetry/read/Trace", "/sys/task/Output"} {
 		if s.Count("POST "+call) != 1 {
 			t.Errorf("saw %v, want one POST %s", s.Seen(), call)
 		}

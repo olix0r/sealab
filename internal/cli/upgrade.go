@@ -30,6 +30,8 @@ The line ` + "`built by`" + ` of ` + "`sealab version`" + ` says ` + "`nix`" + `
 When the first line of ` + "`~/.config/containers/systemd/sealab-linker.container`" + ` says that ` + "`sealab host install`" + ` wrote it, take "From a Nix profile" for ` + "`nix`" + `, and else "From the files of a release".
 Else take "With Nix", for ` + "`nix`" + `, and "By hand" for ` + "`go`" + `.
 
+On a new install, and after each update, do "The names below /s", below.
+
 Before you change anything:
 
 - Write down what ` + "`sealab realm show`" + ` prints, and keep the list of the installed binary: ` + "`sealab skill changes > FILE`" + `. A step back keeps the older FILE.
@@ -89,6 +91,23 @@ In the checkout.
    - Step 6: run ` + "`git diff --stat OLD NEW -- tether`" + `.
    - Steps 8 and 9: when OLD has no ` + "`units/sealab-telemetry.container`" + `, leave ` + "`sealab-telemetry`" + ` out of both, and make the unit of telemetry as the Going back part says.
    - Step 11: do what is left of the Going back parts, not of the Do parts.
+
+## The names below /s
+
+No install and no Linker makes a name ` + "`/s/JOB`" + `, where sealab's tools look. On the host, bind each one that this host offers and ` + "`sealab realm show`" + ` does not list: the root refuses a second bind. For the spans of sealab's servers, and for the model's service of ` + "`docs/reference/install.md`" + `, "An agent with a model":
+
+` + "```" + `
+sealab realm bind --bind /s/telemetry=./sys/telemetry/write
+sealab realm bind --bind /s/messages=./anthropic/anthropic
+` + "```" + `
+
+- ` + "`/s/telemetry`" + `: the spans of sealab's servers. Skip it with no telemetry service.
+- ` + "`/s/messages`" + `, ` + "`/s/responses`" + `, ` + "`/s/agy`" + `, ` + "`/s/tinker`" + `: the model of Claude Code, Codex, agy and Tinker.
+- ` + "`/s/git`" + ` and ` + "`/s/items`" + `: the git of the gate and the merge queue, and the gate's open items. Where ` + "`/git`" + ` or ` + "`/items`" + ` is a set, a realm takes one server in it: ` + "`--bind /s/git=/git/NAME`" + `. With the ` + "`git`" + ` fragment of the Nix module, it takes ` + "`--bind /s/git=/svc/git`" + `.
+With a fragment, the source of a model is ` + "`./svc/NAME/NAME`" + `, such as ` + "`/s/messages=./svc/anthropic/anthropic`" + `.
+
+A realm takes a name of the root with ` + "`--bind /s/NAME`" + `. A server's realm needs ` + "`/s/telemetry`" + ` too. Without the root's line, no realm directly below the root takes that short form. A server whose realm lacks the name sends no span: one of package ` + "`service`" + ` writes one line in its log.
+To see that it works, ` + "`sealab realm explain /s/telemetry`" + ` ends at the server ` + "`write`" + ` of ` + "`sys/telemetry`" + `, and ` + "`sealab realm show REALM`" + ` lists the name.
 
 ## The daemons
 

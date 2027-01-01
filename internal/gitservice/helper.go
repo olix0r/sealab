@@ -27,7 +27,7 @@ const HelperName = "git-remote-sealab"
 // repository, with GIT_DIR set.
 type Helper struct {
 	// Name is the realm's path of the git service, with or without its first
-	// "/": the URL after "sealab::", such as git/sealab for /git/sealab.
+	// "/": the URL after "sealab::", such as s/git for /s/git.
 	Name string
 	// Socket is the realm socket.
 	Socket string
@@ -48,7 +48,7 @@ type Helper struct {
 func (h *Helper) Run(ctx context.Context, in io.Reader, out io.Writer) error {
 	name := strings.TrimPrefix(h.Name, "/")
 	if _, err := paths.Parse("/" + name); err != nil {
-		return fmt.Errorf("the URL sealab::%s does not name a service: it is sealab::NAME, where NAME is a path that this realm holds, such as sealab::git or sealab::git/NAME", h.Name)
+		return fmt.Errorf("the URL sealab::%s does not name a service: it is sealab::NAME, where NAME is a path that this realm holds, such as sealab::s/git or sealab::s/git/NAME", h.Name)
 	}
 	h.Name = name
 	h.client = &http.Client{Transport: connectclient.New(h.Socket, lastOf(h.Env, service.TraceEnv))}

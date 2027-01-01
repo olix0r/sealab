@@ -45,7 +45,7 @@ func standInRealm(t *testing.T) (dir string, calls func() map[string]string) {
 			got[r.URL.Path] += string(body)
 			mu.Unlock()
 			// agy asks for facts of its account before its first model call.
-			if strings.HasPrefix(r.URL.Path, "/s/antigravity/") && !strings.HasSuffix(r.URL.Path, "/StreamGenerateContent") {
+			if strings.HasPrefix(r.URL.Path, "/s/agy/") && !strings.HasSuffix(r.URL.Path, "/StreamGenerateContent") {
 				if strings.HasSuffix(r.URL.Path, "/LoadCodeAssist") {
 					io.WriteString(w, `{"currentTier":{"id":"free-tier"},"cloudaicompanionProject":"p"}`)
 				} else if strings.HasSuffix(r.URL.Path, "/FetchAvailableModels") {
@@ -168,7 +168,7 @@ func TestTheBuiltImageRunsACommandAndEachAgent(t *testing.T) {
 	}
 	// Each agent starts with the task, and its harness calls its model.
 	const task = "Say the word sealabtask."
-	for name, served := range map[string]string{"claude": "messages", "codex": "responses", "agy": "antigravity"} {
+	for name, served := range map[string]string{"claude": "messages", "codex": "responses", "agy": "agy"} {
 		dir, calls := standInRealm(t)
 		_, both, err := run([]string{"--security-opt", "label=disable", "-v", dir + ":/run/sealab",
 			"-e", "CLAUDE_CODE_MAX_RETRIES=0", "-e", "CODEX_MAX_RETRIES=0", "-e", "AGY_CLI_MODEL_API_MAX_RETRIES=0"}, name, task)

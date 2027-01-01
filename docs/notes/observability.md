@@ -23,14 +23,14 @@ Each ask passes the Linker, so the Linker records each connection with no code a
 The record is a span, and it is best effort: when it is lost, the calls on its connection do not count.
 The Linker's record says who called and which server took the connection, and the server's span counts only by that record.
 So a server states how much and how often, and never who called.
-A server sends to the `/telemetry/write` of its own realm, so it needs that bind.
+A server sends to the `/s/telemetry` of its own realm, so it needs that bind.
 The Runner sends nothing.
 Work of a service outside a call makes no span.
 
 ## The count of a model call
 
 The inference service counts the tokens, and not the harness.
-Its count holds for every caller, with no code in the harness, when the service runs in a realm that holds `/telemetry/write`.
+Its count holds for every caller, with no code in the harness, when the service runs in a realm that holds `/s/telemetry`.
 A task states a count only for a caller whose connection the Linker handed to it.
 `Usage` does not add the harness's own count, so no call counts twice.
 

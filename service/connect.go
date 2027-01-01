@@ -63,7 +63,7 @@ var maxConns int64 = 1024
 // place of maxConns do not shut the Linker out.
 const maxSpeakerConns = 16
 
-// realmSocket is where a server finds the /telemetry/write of its realm.
+// realmSocket is where a server finds the /s/telemetry of its realm.
 var realmSocket = RealmSocket
 
 // Connection is what the Linker states of a client's connection, in CONNECT.

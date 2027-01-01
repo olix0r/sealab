@@ -1,6 +1,6 @@
-// Package find names the services of the system for a client of a realm's
-// socket, which calls each at its path, and says whether a path of the realm
-// describes the protocol that the client speaks.
+// Package find names the services that a client of a realm's socket calls,
+// each at its path, and says whether a path of the realm describes the protocol
+// that the client speaks.
 package find
 
 import (
@@ -16,21 +16,29 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
-// Service is a service of the system: its path, today's name, and the
-// protocol that a client of it speaks.
+// Service is a service that a client calls: the path at which it looks, today's
+// name when the Linker reads one as that path, and the protocol that it speaks
+// (docs/realm-contract.md, "The names of services").
 type Service struct{ Path, Name, Protocol string }
 
-// The services of the system that a client calls. Each has a name of today.
+// The services that a client calls.
 var (
 	Realm          = Service{"/sys/realm", linker.RealmService, linker.RealmProtocol}
 	Task           = Service{"/sys/task", linker.TaskService, linker.TaskProtocol}
 	Volume         = Service{"/sys/volume", linker.VolumeService, linker.VolumeProtocol}
-	TelemetryWrite = Service{"/telemetry/write", host.TelemetryWriteName, otlp.Protocol}
-	TelemetryRead  = Service{"/telemetry/read", host.TelemetryReadName, readapi.Protocol}
+	TelemetryWrite = Service{Path: "/s/telemetry", Protocol: otlp.Protocol}
+	TelemetryRead  = Service{Path: "/sys/telemetry/read", Protocol: readapi.Protocol}
 )
 
-// System lists them.
-var System = []Service{Realm, Task, Volume, TelemetryWrite, TelemetryRead}
+// The Linker reads the names of today of telemetry as the paths below
+// /telemetry, at which no client looks.
+var (
+	LinkerTelemetryWrite = Service{"/" + otlp.WriteName, host.TelemetryWriteName, otlp.Protocol}
+	linkerTelemetryRead  = Service{"/" + otlp.ReadName, host.TelemetryReadName, readapi.Protocol}
+)
+
+// System lists the paths that the Linker reads a name of today as.
+var System = []Service{Realm, Task, Volume, LinkerTelemetryWrite, linkerTelemetryRead}
 
 // Path returns the path that name is read as: the path of a service of the
 // system for today's name of it, and else name with "/" first. Two names of
@@ -44,10 +52,10 @@ func Path(name string) string {
 	return URL(name)
 }
 
-// Is reports whether name is s: its path, or today's name, each with or
-// without "/" first. The Linker names a span by the path with no "/".
+// Is reports whether name is s: its path, or today's name when s has one, each
+// with or without "/" first. The Linker names a span by the path with no "/".
 func (s Service) Is(name string) bool {
-	return URL(name) == s.Path || URL(name) == URL(s.Name)
+	return URL(name) == s.Path || s.Name != "" && URL(name) == URL(s.Name)
 }
 
 // URL is the path of a request for name, which is a name or a path, and for

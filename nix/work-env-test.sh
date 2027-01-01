@@ -77,7 +77,7 @@ holds '.protocol == "sealab.olix0r.net/realm/v1"'
 holds '.volumes == ["src.demo"]'
 holds '.realms | keys == ["demo"]'
 r='.realms.demo'
-holds "$r.bind == [\"/git\", \"/s/antigravity\", \"/s/messages\", \"/sys/realm\", \"/sys/service\", \"/sys/task\", \"/telemetry/write\"]"
+holds "$r.bind == [\"/git\", \"/s/agy\", \"/s/antigravity\", \"/s/git\", \"/s/messages\", \"/s/telemetry\", \"/sys/realm\", \"/sys/service\", \"/sys/task\", \"/telemetry/write\"]"
 holds "$r.images == {dev: \"dev\"}"
 holds "$r.tethers == {\"/deps/crates\": \"/deps/crates\", \"/deps/go\": \"/deps/go\"}"
 holds "$r.volumes == [\"src.demo:src\", \"trace/demo:trace\"]"
@@ -116,7 +116,7 @@ called "sealab realm remove sealab/demo-setup"
 called "sealab task run -i --realm sealab dev -- sealab realm apply --json -"
 cmp -s "$dir/applied" "$dir/demo.json" || fail "apply reads another text than --text prints"
 grep -qF "task run --realm sealab/demo dev -- bash -c" "$log" || fail "no task for the clone"
-grep -qF "git clone sealab::git sealab" "$log" || fail "no clone"
+grep -qF "git clone sealab::s/git sealab" "$log" || fail "no clone"
 
 # The script of the clone's task, with programs in place of `git` and `jj`.
 mkdir "$dir/task-bin" "$dir/src"
@@ -130,7 +130,7 @@ clone() {
   PATH="$dir/task-bin:$PATH" bash "$dir/clone-here.sh" || fail "the clone's script: status $?"
 }
 clone
-called "git clone sealab::git sealab"
+called "git clone sealab::s/git sealab"
 called "jj git init --colocate"
 test -d "$dir/src/sealab/.jj" || fail "jj is not in the clone"
 clone

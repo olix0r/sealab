@@ -193,7 +193,7 @@ var Kinds = []Kind{{
 	// provider of the service states them.
 	Name:           "antigravity",
 	Protocol:       antigravity.Protocol,
-	DefaultService: "antigravity",
+	DefaultService: "agy",
 	Network:        "tcp",
 	Address:        "127.0.0.1:11812",
 	Calls:          antigravityCalls(),
@@ -738,9 +738,9 @@ func holds(ctx context.Context, socket string, timeout time.Duration) (realmHold
 		setErr = fmt.Errorf("the realm socket %s answered GET %s with no JSON", socket, modelSet)
 	}
 	h := realmHolds{Entries: set.Entries, NoList: noList}
-	// The proxy finds the intake of telemetry at that path of the system's
-	// alone: a protocol that another service states grants nothing, so a server
-	// of the realm cannot pose as the intake. The proxy serves OTLP beside the
+	// The proxy finds the intake of telemetry at the path of that job alone: a
+	// protocol that another service states grants nothing, and the bind of the
+	// path says where the spans go. The proxy serves OTLP beside the
 	// kinds and not as one of them: it has three paths and no provider, no
 	// program requires it, and no variable names its service. An intake that
 	// does not answer costs the command nothing.

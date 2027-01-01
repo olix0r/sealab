@@ -108,9 +108,14 @@ func (g *gate) fileMain(ctx context.Context, res Result, since []Covers) {
 	g.file(ctx, mainKey, what)
 }
 
+// listOfTheJob is the path of the list that the gate files in when its realm
+// holds a list there (docs/realm-contract.md, "The names of services").
+const listOfTheJob = "/s/items"
+
 // file files the item key in the list of items that the realm holds, or closes
-// it when what is "". A realm with no list, or a list that does not answer,
-// breaks nothing.
+// it when what is "": the list at listOfTheJob, else the first that the realm
+// lists with the protocol of one. A realm with no list, or a list that does not
+// answer, breaks nothing.
 func (g *gate) file(ctx context.Context, key, what string) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -125,18 +130,21 @@ func (g *gate) file(ctx context.Context, key, what string) {
 		g.logger.Warn("no item: the gate cannot list its services", slog.Any("error", err))
 		return
 	}
+	at := ""
 	for _, s := range list.Services {
-		if s.Protocol != itemservice.Protocol {
-			continue
+		if s.Protocol == itemservice.Protocol && (at == "" || s.Service == listOfTheJob) {
+			at = s.Service
 		}
-		if what != "" {
-			_, err = g.tasks.post(ctx, s.Service+"/File", map[string]string{"key": key, "for": "sealab", "what": what})
-		} else if _, err = g.tasks.post(ctx, s.Service+"/Close", map[string]string{"key": key}); isCode(err, service.NotFound) {
-			err = nil
-		}
-		if err != nil {
-			g.logger.Warn("no item: the list does not take it", slog.String("list", s.Service), slog.Any("error", err))
-		}
+	}
+	if at == "" {
 		return
+	}
+	if what != "" {
+		_, err = g.tasks.post(ctx, at+"/File", map[string]string{"key": key, "for": "sealab", "what": what})
+	} else if _, err = g.tasks.post(ctx, at+"/Close", map[string]string{"key": key}); isCode(err, service.NotFound) {
+		err = nil
+	}
+	if err != nil {
+		g.logger.Warn("no item: the list does not take it", slog.String("list", at), slog.Any("error", err))
 	}
 }

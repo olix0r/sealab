@@ -6,7 +6,7 @@ A service is a program that serves a name.
 It runs in a realm as a daemon, or as a task that serves a name (see `docs/reference/tasks.md`, "A daemon" and "A task that serves a name").
 The service binds the socket under `/run/sealab/serve` that sealab gives it for that name (`sealab daemon new --serve`).
 Programs in this repository's images take the name with `--name NAME`.
-System services are the exception: the Linker serves `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version`, and `/sys/volume`, and the telemetry unit serves `/telemetry/write` and `/telemetry/read` (see `docs/realm-contract.md`, "The system's paths", and `docs/reference/telemetry.md`).
+System services are the exception: the Linker serves `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version`, and `/sys/volume`, and the telemetry unit serves `/sys/telemetry/write` and `/sys/telemetry/read` (see `docs/realm-contract.md`, "The system's paths", and `docs/reference/telemetry.md`).
 
 The daemon's realm has what the program needs, such as a tether, a volume with its key, or a device.
 The root has the name through a bind to the daemon ("A name that the root binds").
@@ -27,7 +27,7 @@ mkdir -p -m 0700 ~/.config/sealab/secrets/jev
 # put the key in ~/.config/sealab/secrets/jev/key, of mode 0600
 bin/sealab realm bind --image jev=localhost/sealab-svc-jev:dev --tether /net/jev='out tls to api.typesafe.ai:443'
 bin/sealab volume new jev.key --dir ~/.config/sealab/secrets/jev
-bin/sealab realm new jev --image svc=jev --tether /net/jev --volume jev.key:key:ro --bind /telemetry/write
+bin/sealab realm new jev --image svc=jev --tether /net/jev --volume jev.key:key:ro --bind /s/telemetry=/sys/telemetry/write
 bin/sealab daemon new jev --realm jev --serve jev svc -- --name jev --key /vol/key/key
 bin/sealab realm bind --bind /jev=./jev/jev
 bin/sealab service list
@@ -111,8 +111,8 @@ The proxy checks the protocol of a model service (see `docs/reference/agents.md`
 | `sealab-svc-tinker` | `thinkingmachines.dev/tinker/v1` |
 | `sealab-svc-git` | `sealab.olix0r.net/git/v1` |
 | `sealab-svc-items` | `sealab.olix0r.net/items/v1` |
-| `/telemetry/write` | `opentelemetry.io/otlp/v1` |
-| `/telemetry/read` | `sealab.olix0r.net/telemetry/v1` |
+| `/sys/telemetry/write` | `opentelemetry.io/otlp/v1` |
+| `/sys/telemetry/read` | `sealab.olix0r.net/telemetry/v1` |
 | `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version`, `/sys/volume` | `sealab.olix0r.net/realm/v1`, `…/service/v1`, `…/task/v1`, `…/version/v1`, `…/volume/v1` |
 
 `sealab-svc-llama` has a second endpoint, `Decide`, which the protocol does not cover (see `docs/reference/inference.md`, "The llama service").
@@ -144,13 +144,13 @@ bin/sealab volume new items --realm atrt
 bin/sealab realm new atrt/items --image svc-items --volume items:state
 bin/sealab daemon new items --realm atrt/items --serve atrt svc-items -- --name atrt --state /vol/state
 bin/sealab realm bind --bind /items/atrt=./atrt/items/atrt
-bin/sealab realm new desk --bind /items/atrt --image base
-bin/sealab service call /items/atrt/List
+bin/sealab realm new desk --bind /s/items=/items/atrt --image base
+bin/sealab task run --realm desk base -- sealab service call /s/items/List
 ```
 
 The realm `atrt` owns the volume and lends it to `atrt/items`, because tasks in a realm do not get a volume that the realm itself owns.
 Removing `atrt` removes the volume and the list with it.
-The root binds `/items/atrt`, and `desk` is a realm that receives the name.
+The root binds `/items/atrt`, and `desk` receives it as `/s/items`, the list that its clients use (`docs/realm-contract.md`, "The names of services").
 A full list rejects a new key, so a writer that files new keys in a loop can shut out a real report.
 A job uses one key for one thing; give the name only to trusted writers.
 
@@ -174,9 +174,9 @@ The request path names only the endpoint, such as `POST /File`, with `GET /` for
 The server closes a delivered connection if the complete headers of the first request, or the HTTP/2 preface, do not arrive within 10 seconds.
 It also closes a connection if no call runs on it for 2 minutes, unless the program sets a different `IdleTimeout`.
 `service.Scope` returns the `CONNECT` caller regardless of any request header, and `service.ConnectionOf` returns everything else the Linker states.
-The server sends a span to its realm's `/telemetry/write` for each `POST` request to one of its endpoints.
+The server sends a span to its realm's `/s/telemetry` for each `POST` request to one of its endpoints.
 It does not send a span for any other request, or for a service with `Unrecorded` set.
-After an ask for `/telemetry/write` is answered `not_found`, the server drops its spans with no ask for 10 minutes, and then asks again.
+After an ask for `/s/telemetry` is answered `not_found`, the server drops its spans with no ask for 10 minutes, and then asks again.
 A handler states a fact about a call with `service.FactsOf`, and that fact goes only into the call's span.
 A program without a realm does not send spans.
 `Admit` on an `Endpoint` accepts or refuses each call before anything reads the request body, and refused calls also get a span.

@@ -35,6 +35,15 @@ func TestTheDescriptionStatesTheProtocol(t *testing.T) {
 	}
 }
 
+// The description shows the name by which a realm holds the service by
+// convention.
+func TestTheDescriptionShowsTheNamesOfTheJob(t *testing.T) {
+	d := servicetest.Check(t, newWorld(t).h, "git.test")
+	if !strings.Contains(d.Description, "such as s/git,") {
+		t.Errorf("the description is %q", d.Description)
+	}
+}
+
 func TestRefsFetchesAndAnswersTheRemote(t *testing.T) {
 	w := newWorld(t)
 	one := w.at("refs/heads/main")

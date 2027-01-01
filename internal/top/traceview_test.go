@@ -43,7 +43,7 @@ func pagedTrace(h *host) *host {
 // traceHost is a host with the tasks d, w1 and w2 and a read service that
 // gives the spans of driverTrace.
 func traceHost(spans []readapi.Span) *host {
-	h := &host{read: "telemetry/read", realms: `{"realms":[{"id":"r","name":"team"}]}`, tasks: teamTasks, feed: make(chan string, 16), spans: spans}
+	h := &host{read: "sys/telemetry/read", realms: `{"realms":[{"id":"r","name":"team"}]}`, tasks: teamTasks, feed: make(chan string, 16), spans: spans}
 	return pagedTrace(h)
 }
 

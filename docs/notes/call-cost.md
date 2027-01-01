@@ -99,7 +99,7 @@ A service of `service.Handler` at the same rate loses almost each span.
 In two runs of 10 seconds between two tasks, it dropped 130,234 of 130,626 spans and 110,155 of 110,286.
 Each line that the server logged for them was "the span of a call was dropped".
 
-One export to the `/telemetry/write` of the host that measured took about 60 ms, and about 140 ms in two of five runs.
+One export to the `/s/telemetry` of the host that measured took about 60 ms, and about 140 ms in two of five runs.
 The sender posts one span at a time, so it sends at most about 16 spans a second.
 The same telemetry service in one process takes 0.3 ms, so the export waits on the host.
 The cause is not known.
@@ -174,8 +174,8 @@ In the realm above both:
 
 ```sh
 CGO_ENABLED=0 go test -c -o DIR/bench.test ./bench      # DIR is in a volume of the realm
-sealab realm new cc --volume VOLUME/DIR:cc --image dev --bind /telemetry/write --cpus 4 --memory 6G
-sealab realm new cc/srv --volume cc:cc --image dev --bind /telemetry/write --cpus 4 --memory 2G
+sealab realm new cc --volume VOLUME/DIR:cc --image dev --bind /s/telemetry=/sys/telemetry/write --cpus 4 --memory 6G
+sealab realm new cc/srv --volume cc:cc --image dev --bind /s/telemetry --cpus 4 --memory 2G
 sealab task run --detach --realm cc/srv --serve bench --serve rec --serve quiet \
   --env CALL_COST_DIR=/vol/cc --env CALL_COST_SERVE=1 dev -- \
   taskset -c 0-3 /vol/cc/bench.test -test.run '^TestCallCostServer$' -test.timeout 0
@@ -190,4 +190,4 @@ The server drops spans and logs them in the `handler-span` way, and it posts the
 For part 5, one task runs the server and then the client, with `CALL_COST_DIR=/tmp` and `-test.bench CallCostTasks/socket`.
 It runs in turn with the same benchmark in `cc/cli`.
 
-The time of an export on the host is `BenchmarkCallCostExport` of `bench/callcost_test.go`, with `CALL_COST_DIR` set to any value, in a realm that holds `/telemetry/write`.
+The time of an export on the host is `BenchmarkCallCostExport` of `bench/callcost_test.go`, with `CALL_COST_DIR` set to any value, in a realm that holds `/s/telemetry`.

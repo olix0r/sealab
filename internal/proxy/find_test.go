@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/find/findtest"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 )
 
 // The proxy takes a model from the set /s, and the intake of telemetry at
@@ -19,7 +20,7 @@ func TestTheProxyFindsItsServicesByTheirPathsAlone(t *testing.T) {
 		layout                 findtest.Layout
 		model, telemetry, fail string
 	}{
-		{says: "paths", layout: findtest.Paths, model: "/s/messages", telemetry: "/telemetry/write"},
+		{says: "paths", layout: findtest.Paths, model: "/s/messages", telemetry: "/s/telemetry"},
 		{says: "another protocol", layout: findtest.Other, fail: "this realm's name /s/messages is held by a service of another protocol (the protocol example.com/other/v1), and the kind anthropic speaks anthropic.com/messages/v1: " +
 			"the maker of this realm binds a service of the protocol anthropic.com/messages/v1 under another name of the set, with sealab realm bind REALM --bind /s/OTHER=SOURCE, and sets SEALAB_PROXY_ANTHROPIC_SERVICE to OTHER"},
 	} {
@@ -54,7 +55,7 @@ func TestTheProxyFindsItsServicesByTheirPathsAlone(t *testing.T) {
 			if s.Count("POST "+c.model+"/Messages") != 1 || s.Count("POST "+c.telemetry+"/Traces") != 1 {
 				t.Errorf("saw %v, want a call of %s and of %s", s.Seen(), c.model, c.telemetry)
 			}
-			if s.Count("GET /s") != 1 || s.Count("GET /telemetry/write") != 1 {
+			if s.Count("GET /s") != 1 || s.Count("GET /s/telemetry") != 1 {
 				t.Errorf("saw %v, want one GET of each path", s.Seen())
 			}
 			if c.layout == findtest.Paths && s.Count("GET /") != 0 {
@@ -72,7 +73,7 @@ func TestTheProxyTakesNoIntakeFromTheList(t *testing.T) {
 		t.Run(says, func(t *testing.T) {
 			s := &findtest.Stand{Layout: layout}
 			h, err := holds(context.Background(), standIn(t, s), ReadTimeout)
-			if err != nil || h.Telemetry != "" || s.Count("GET /telemetry/write") != 1 {
+			if err != nil || h.Telemetry != "" || s.Count("GET /s/telemetry") != 1 {
 				t.Errorf("Telemetry = %q, %v, want none; saw %v", h.Telemetry, err, s.Seen())
 			}
 		})
@@ -247,5 +248,15 @@ func TestAFailedReadOfTheModelsIsTheError(t *testing.T) {
 				t.Errorf("status %d, %v, want %q", status, err, c.want)
 			}
 		})
+	}
+}
+
+// A realm that describes an intake at the path from before, and none at
+// /s/telemetry, gives no address of OTLP.
+func TestTheProxyTakesNoIntakeAtAnOtherPath(t *testing.T) {
+	s := &findtest.Stand{Layout: findtest.Names, Described: map[string]string{"/telemetry/write": otlp.Protocol}}
+	h, err := holds(context.Background(), standIn(t, s), ReadTimeout)
+	if err != nil || h.Telemetry != "" {
+		t.Errorf("Telemetry = %q, %v, want none; saw %v", h.Telemetry, err, s.Seen())
 	}
 }

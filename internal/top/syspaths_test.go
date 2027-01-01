@@ -32,7 +32,7 @@ func TestACallOfTheTaskPathThatStartedOneTaskShowsOnNoLine(t *testing.T) {
 // load, and a call of the task service at its path is one.
 func TestAnExportAtThePathOfTheIntakeIsNoCall(t *testing.T) {
 	now := time.Unix(1000, 0)
-	for span, want := range map[string]int{"telemetry/write/Traces": 0, "telemetry/read/Usage": 1, "sys/task/Run": 1} {
+	for span, want := range map[string]int{"s/telemetry/Traces": 0, "sys/telemetry/write/Traces": 0, "telemetry/write/Traces": 0, "sys/telemetry/read/Usage": 1, "sys/task/Run": 1} {
 		if got := callsIn(export("system", [3]any{span, now.Add(-time.Second), now})); len(got) != want {
 			t.Errorf("%s: %d calls, want %d", span, len(got), want)
 		}

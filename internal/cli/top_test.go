@@ -302,7 +302,7 @@ func (h *testHost) serveRead(t *testing.T, name string) func() []string {
 func TestTopInATaskShowsTheTaskItself(t *testing.T) {
 	h := startTestHost(t, true)
 	asked := h.serveRead(t, "telemetry/read")
-	h.must(t, "realm", "new", "daftpunk", "--bind", "/sys/service", "--bind", "/sys/task", "--bind", "/sys/realm", "--bind", "/telemetry/read", "--image", "runs")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/sys/service", "--bind", "/sys/task", "--bind", "/sys/realm", "--bind", "/sys/telemetry/read=/telemetry/read", "--image", "runs")
 	id := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "daftpunk", "runs"))
 	h.must(t, "realm", "new", "inner", "--realm", "daftpunk")
 	sim := tcell.NewSimulationScreen("")

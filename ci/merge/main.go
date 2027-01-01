@@ -36,7 +36,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	fs.StringVar(&cfg.Name, "name", "", "the name that it serves, a label or a service name")
 	fs.StringVar(&cfg.State, "state", "", "the queue's directory on the disk")
-	fs.StringVar(&cfg.Remote, "remote", "sealab::git", "the git remote")
+	fs.StringVar(&cfg.Remote, "remote", "sealab::s/git", "the git remote")
 	fs.StringVar(&cfg.Gate, "gate", "/ci/gate", "the name of the gate that it calls")
 	fs.StringVar(&cfg.Main, "main", "main", "the branch that it moves")
 	fs.StringVar(&cfg.Try, "try", "queue/try", "the working branch, which holds the commit that the gate runs")

@@ -302,7 +302,7 @@ Examples:
   sealab realm bind team --live 32
   sealab realm bind team --bind /search=/team.search
   sealab realm bind team --image base
-  sealab realm bind team --exact --bind /git=/git/sealab --cpus 12
+  sealab realm bind team --exact --bind /s/git=/git/sealab --cpus 12
   sealab realm bind --bind /bot=./bot/inbox
   sealab realm bind --bind /bot=./svc/bot/inbox
   sealab realm bind --image base=localhost/sealab-base:dev

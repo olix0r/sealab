@@ -35,8 +35,8 @@ var system = []struct{ path, name, protocol string }{
 	{"/sys/realm", "sealab.realm", "sealab.olix0r.net/realm/v1"},
 	{"/sys/task", "sealab.task", "sealab.olix0r.net/task/v1"},
 	{"/sys/volume", "sealab.volume", "sealab.olix0r.net/volume/v1"},
-	{"/telemetry/write", "sealab.telemetry.write", "opentelemetry.io/otlp/v1"},
-	{"/telemetry/read", "sealab.telemetry.read", "sealab.olix0r.net/telemetry/v1"},
+	{"/s/telemetry", "sealab.telemetry.write", "opentelemetry.io/otlp/v1"},
+	{"/sys/telemetry/read", "sealab.telemetry.read", "sealab.olix0r.net/telemetry/v1"},
 }
 
 const anthropic = "anthropic.com/messages/v1"

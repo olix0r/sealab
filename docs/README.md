@@ -41,7 +41,7 @@ These words have specific meanings in the documents.
 | service | An API that a realm calls by a name it has. | [services.md](reference/services.md) |
 | item | Something a session or an agent leaves open in a list in the items service until someone closes it. An item is a report, not an approval. | [services.md](reference/services.md#a-list-of-open-items) |
 | server | A daemon or a task that serves names. | [realm-contract.md](realm-contract.md) |
-| name | What a realm calls a service it has: a path, such as `/sys/task`. A bind gives a name as a path (`/anthropic`, not `anthropic`). | [realms.md](reference/realms.md) |
+| name | What a realm calls a service it has: a path, such as `/sys/task`. A bind gives a name as a path (`/s/messages`, not `s/messages`). | [realms.md](reference/realms.md) |
 | bind | To give a realm a name or a word for a source. | [realms.md](reference/realms.md) |
 | word | What a realm calls an image, a network, or a device. | [realms.md](reference/realms.md) |
 | rule | One line in the tether language. A rule starts with `in` or `out`, such as `out tls to api.example.com:443`. | [realms.md](reference/realms.md) |

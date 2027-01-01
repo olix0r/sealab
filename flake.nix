@@ -109,7 +109,7 @@
         inherit self nixpkgs;
       };
 
-      # Each fragment binds `/telemetry/write` for its server
+      # Each fragment binds `/s/telemetry` for its server
       # (`nix/fragments-test.nix`). It needs no machine.
       checks.x86_64-linux.fragments = import ./nix/fragments-test.nix {
         inherit self nixpkgs;

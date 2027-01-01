@@ -849,7 +849,7 @@ func spanSent(t *testing.T, exports chan string) sent {
 func TestServeSendsTheSpanOfACallToTheTelemetryOfItsRealm(t *testing.T) {
 	exports := make(chan string, 16)
 	l := startLinker(t, &linker{handler: func(w http.ResponseWriter, r *http.Request) {
-		if r.Context().Value(askKey{}).(*numbered).path == "/telemetry/write" && r.URL.Path == "/Traces" {
+		if r.Context().Value(askKey{}).(*numbered).path == "/s/telemetry" && r.URL.Path == "/Traces" {
 			b, _ := io.ReadAll(r.Body)
 			exports <- string(b)
 		}
@@ -905,7 +905,7 @@ func TestServeSendsTheSpanOfACallToTheTelemetryOfItsRealm(t *testing.T) {
 	// service moves nothing.
 	_, seen, _ := l.state()
 	for _, x := range seen {
-		if x.ask == "/telemetry/write" && !strings.HasPrefix(x.tp, "00-1111111111111111111111111111aaaa-") && !strings.HasPrefix(x.tp, "00-4bf92f3577b34da6a3ce929d0e0e4736-") {
+		if x.ask == "/s/telemetry" && !strings.HasPrefix(x.tp, "00-1111111111111111111111111111aaaa-") && !strings.HasPrefix(x.tp, "00-4bf92f3577b34da6a3ce929d0e0e4736-") {
 			t.Errorf("the export has the trace header %q", x.tp)
 		}
 	}

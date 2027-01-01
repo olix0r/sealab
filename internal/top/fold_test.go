@@ -13,7 +13,7 @@ import (
 // with two tasks that it ran: kid1, which runs, and kid2, which ended. Each of
 // the three has calls of its own.
 func foldHost() *host {
-	return &host{read: "telemetry/read", realms: meteredRealms, feed: make(chan string, 16),
+	return &host{read: "sys/telemetry/read", realms: meteredRealms, feed: make(chan string, 16),
 		tasks: `{"tasks":[
 		 {"id":"tttt0001","realm":"team","label":"lead","state":"running"},
 		 {"id":"tttt0005","realm":"team","below":"tttt0001","label":"kid1","state":"running"},

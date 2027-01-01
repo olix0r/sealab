@@ -76,7 +76,7 @@ let
     images.bridge-image = packages.bridge-image;
     realms.first = {
       # The first run of the unit makes this bind.
-      bind = [ "/telemetry/write" ];
+      bind = [ "/s/telemetry=/sys/telemetry/write" ];
       images = [ "base" ];
       daemons.tick = {
         image = "base";
@@ -97,8 +97,8 @@ let
       # A path of more than one part, as a bind under itself and as the two
       # sides of a bind.
       bind = [
-        "/telemetry/write"
-        "/intake/spans=/telemetry/write"
+        "/s/telemetry=/sys/telemetry/write"
+        "/intake/spans=/sys/telemetry/write"
       ];
       images = [ "base" ];
     };
@@ -312,7 +312,7 @@ pkgs.testers.runNixOSTest {
       # Port 22 of the task's own `localhost` is that of the machine.
       services.sealab.networks.lan = "pasta:--map-guest-addr,none,-T,22";
       services.sealab.realms.code = {
-        bind = [ "/git" ];
+        bind = [ "/s/git=/svc/git" ];
         images = [ "work" ];
       };
     };
@@ -339,8 +339,8 @@ pkgs.testers.runNixOSTest {
       ];
       services.sealab.realms.pair = {
         bind = [
-          "/s/responses=/openai"
-          "/s/antigravity=/antigravity"
+          "/s/responses=/svc/openai"
+          "/s/agy=/svc/antigravity"
         ];
         images = [ "agent" ];
       };
@@ -411,10 +411,10 @@ pkgs.testers.runNixOSTest {
             made()
 
         # The newest export that the telemetry service holds has a span.
-        follow = 'sealab service call /telemetry/read/Follow "{\\"once\\":true,\\"last\\":1}" | grep -q traceId'
+        follow = 'sealab service call /sys/telemetry/read/Follow "{\\"once\\":true,\\"last\\":1}" | grep -q traceId'
 
         # When the telemetry service took the oldest export that it holds.
-        oldest = 'sealab service call /telemetry/read/Follow "{\\"once\\":true}" | head -n 1 | jq -r .at'
+        oldest = 'sealab service call /sys/telemetry/read/Follow "{\\"once\\":true}" | head -n 1 | jq -r .at'
 
         def switch(configuration):
             machine.succeed(f"/run/booted-system{configuration}/bin/switch-to-configuration test >&2")
@@ -442,8 +442,8 @@ pkgs.testers.runNixOSTest {
         with subtest(f"{account}: the telemetry service takes the span of a call"):
             # The root holds the two paths of the service, and the read
             # service answers with what the Linker sent of the calls above.
-            until("sealab service list | grep -q /telemetry/write")
-            until("sealab service list | grep -q /telemetry/read")
+            until("sealab service list | grep -q /sys/telemetry/write")
+            until("sealab service list | grep -q /sys/telemetry/read")
             until(follow)
 
         if paused:
@@ -489,10 +489,10 @@ pkgs.testers.runNixOSTest {
             # The new realm holds its two binds of more than one part, and
             # a task of it reaches the service by each.
             held = json.loads(machine.succeed(user("sealab realm show second --json")))["services"]
-            assert sorted(s["name"] for s in held) == ["/intake/spans", "/telemetry/write"], held
+            assert sorted(s["name"] for s in held) == ["/intake/spans", "/s/telemetry"], held
             first_held = json.loads(machine.succeed(user("sealab realm show first --json")))["services"]
-            assert [s["name"] for s in first_held] == ["/telemetry/write"], first_held
-            for path in ["/telemetry/write", "/intake/spans"]:
+            assert [s["name"] for s in first_held] == ["/s/telemetry"], first_held
+            for path in ["/s/telemetry", "/intake/spans"]:
                 machine.succeed(user(f"sealab task run --realm second base -- sealab service describe {path} | grep -q opentelemetry.io/otlp/v1"))
             assert image() == first
 
@@ -657,11 +657,11 @@ pkgs.testers.runNixOSTest {
         system.wait_until_succeeds(sealab + "sealab service list | grep -Eq \"^/?git \"'", timeout=300)
         system.wait_until_succeeds(sealab + "sealab realm show code >/dev/null 2>&1'", timeout=300)
         # A task commits with the identity of the image, as git and as jj.
-        task = sealab + "sealab task run --realm code work -- sh -c \"cd /tmp && git clone -q sealab::git r && cd r && git commit -q --allow-empty -m second && "
+        task = sealab + "sealab task run --realm code work -- sh -c \"cd /tmp && git clone -q sealab::s/git r && cd r && git commit -q --allow-empty -m second && "
         subjects = system.succeed(task + "git log --format=%s && git push -q origin HEAD:refs/heads/dev/x\"'")
         assert "first" in subjects, subjects
         system.succeed("su - git -c 'git --git-dir repo.git log --format=%s dev/x | grep -qx second'")
-        system.succeed(sealab + "sealab task run --realm code work -- sh -c \"cd /tmp && jj git clone sealab::git j && cd j && jj new main@origin -m third && jj bookmark create dev/y -r @ && jj git push --bookmark dev/y\"' >&2")
+        system.succeed(sealab + "sealab task run --realm code work -- sh -c \"cd /tmp && jj git clone sealab::s/git j && cd j && jj new main@origin -m third && jj bookmark create dev/y -r @ && jj git push --bookmark dev/y\"' >&2")
         system.succeed("su - git -c 'git --git-dir repo.git log --format=%s dev/y | grep -qx third'")
         # The service allows no push to another ref: the clone and the
         # commit pass, the push fails, and its message names the patterns.

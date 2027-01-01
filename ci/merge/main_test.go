@@ -27,9 +27,18 @@ func TestTheQueueNeedsItsFlags(t *testing.T) {
 	}
 	var help strings.Builder
 	serve(t.Context(), []string{"-h"}, &help)
-	for _, want := range []string{`(default "sealab::git")`, `(default "/ci/gate")`, `(default "main")`, `(default "queue/try")`} {
+	for _, want := range []string{`(default "sealab::s/git")`, `(default "/ci/gate")`, `(default "main")`, `(default "queue/try")`} {
 		if !strings.Contains(help.String(), want) {
 			t.Errorf("no %s in:\n%s", want, help.String())
 		}
+	}
+}
+
+// With no --remote, the queue works on the remote of its job.
+func TestTheQueuesRemoteIsThatOfTheJob(t *testing.T) {
+	var help strings.Builder
+	serve(t.Context(), []string{"-h"}, &help)
+	if !strings.Contains(help.String(), `(default "sealab::s/git")`) {
+		t.Errorf("the help: %s", help.String())
 	}
 }

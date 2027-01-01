@@ -19,7 +19,7 @@ import (
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// realm is a stand-in of the Linker that gives the ask for /telemetry/write and
+// realm is a stand-in of the Linker that gives the ask for /s/telemetry and
 // is then the telemetry service on the connection. It gives every other ask
 // not_found.
 type realm struct {
@@ -114,7 +114,7 @@ type exported struct {
 	}
 }
 
-// Each call on a delivered connection sends a span to /telemetry/write of the
+// Each call on a delivered connection sends a span to /s/telemetry of the
 // server's realm, linked to the trace of CONNECT, through an ask. A call of a
 // service that is Unrecorded sends none, and the stop sends what waits.
 func TestEachCallOnADeliveredConnectionSendsASpan(t *testing.T) {
@@ -135,7 +135,7 @@ func TestEachCallOnADeliveredConnectionSendsASpan(t *testing.T) {
 	if len(bodies) != 1 {
 		t.Fatalf("the realm got %d exports after the asks %q: %q", len(bodies), asks, bodies)
 	}
-	if want := "GET /telemetry/write sealab-connect/1 Upgrade"; asks[0] != want {
+	if want := "GET /s/telemetry sealab-connect/1 Upgrade"; asks[0] != want {
 		t.Errorf("the ask is %q, want %q", asks[0], want)
 	}
 	path, body, _ := strings.Cut(bodies[0], " ")
@@ -153,7 +153,7 @@ func TestEachCallOnADeliveredConnectionSendsASpan(t *testing.T) {
 	}
 }
 
-// A server of a realm that holds no /telemetry/write serves its calls, and asks
+// A server of a realm that holds no /s/telemetry serves its calls, and asks
 // for it once, without another try; the pause then holds the next asks back.
 func TestASpanOfARealmWithNoTelemetryIsNotSentAgain(t *testing.T) {
 	r := newRealm(t, false)

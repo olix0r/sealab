@@ -83,6 +83,7 @@ bin/sealab realm remove first
 The first command gives the root the word `base` for the image; a realm directly below the root references an image by a word of the root (see `docs/reference/realms.md`, "The words of the root").
 Without `--memory` or `--processes`, `realm new` gives a realm directly below the root 2 GiB of memory and 512 processes (see `docs/reference/realms.md`, "Names, labels, limits and depth").
 Because no daemon serves a name yet, the root has only the system names: those below `/sys`, plus `/telemetry/read` and `/telemetry/write`.
+No install makes a name below `/s`: see "The names below /s".
 When a task then starts, the Linker's log shows `connection` lines with `status=404` and an empty `service` while the task's proxy checks for `/sys/service`, a model, and telemetry; this is not a fault.
 
 Commands in these documents appear as `bin/sealab` or `sealab`: to use the second form, link the binary into a directory in your `PATH`, as `ln -s "$PWD/bin/sealab" ~/.local/bin/sealab` does.
@@ -186,17 +187,17 @@ install -d -m 700 ~/.config/sealab/secrets/anthropic
 ```
 bin/sealab realm bind --image anthropic=localhost/sealab-svc-anthropic:dev --tether /net/anthropic='out tls to api.anthropic.com:443'
 bin/sealab volume new anthropic.key --dir ~/.config/sealab/secrets/anthropic
-bin/sealab realm new anthropic --image svc=anthropic --tether /net/anthropic --volume anthropic.key:key:ro --bind /telemetry/write
+bin/sealab realm new anthropic --image svc=anthropic --tether /net/anthropic --volume anthropic.key:key:ro --bind /s/telemetry=/sys/telemetry/write
 bin/sealab daemon new anthropic --realm anthropic --serve anthropic svc -- --name anthropic --key /vol/key/key
-bin/sealab realm bind --bind /anthropic=./anthropic/anthropic
+bin/sealab realm bind --bind /svc/anthropic=./anthropic/anthropic
 
 bin/sealab realm bind --image agent=localhost/sealab-agent:dev
-bin/sealab realm new reef --bind /s/messages=/anthropic --bind /sys/service --image agent
+bin/sealab realm new reef --bind /s/messages=/svc/anthropic --bind /sys/service --image agent
 bin/sealab task run --realm reef agent -- claude 'What can you reach from here?'
 ```
 
 The first five commands start the service as a daemon in the `anthropic` realm, which has the key and a tether to the provider, and give the root its name.
-On a host without telemetry, omit `--bind /telemetry/write`.
+On a host without telemetry, omit `--bind /s/telemetry=/sys/telemetry/write`.
 `agent` is the realm's word for the image, and `claude` is the program the task runs.
 
 The agent writes its steps to standard error and its answer to standard output, so a terminal displays the start of the answer twice.
@@ -209,6 +210,36 @@ You can choose any name for the service: where another document writes `main.ant
 The secret directory name does not need to match the service name.
 `docs/reference/inference.md`, "Install a service", explains what each command does and how to remove the service.
 
+### The names below /s
+
+sealab's tools look for some services at `/s/JOB` (`docs/realm-contract.md`, "The names of services").
+No install and no Linker makes such a name: you bind it on the host, as you bind any service.
+Bind each one that this host offers and `sealab realm show` does not list: the root refuses a second bind of a name.
+For the spans of sealab's servers, and for the service of "An agent with a model":
+
+```
+sealab realm bind --bind /s/telemetry=./sys/telemetry/write
+sealab realm bind --bind /s/messages=./anthropic/anthropic
+```
+
+A bind with no realm takes a local path, so the source starts with `./`.
+With a fragment of the Nix module, the source of a model is `./svc/NAME/NAME`, such as `/s/messages=./svc/anthropic/anthropic`.
+A realm directly below the root that binds the intake itself states `/s/telemetry=/sys/telemetry/write`.
+
+| Name | What it is for |
+|---|---|
+| `/s/telemetry` | sealab's servers send their spans there. Skip it on a host with no telemetry service. |
+| `/s/messages`, `/s/responses`, `/s/agy`, `/s/tinker` | The model's service of Claude Code, Codex, agy and Tinker. The source is the realm and the served name of your own service. |
+| `/s/git`, `/s/items` | Git for the gate and the merge queue, and the list of open items of the gate. Where `/git` or `/items` is a set, a realm takes one server in it, as with `--bind /s/git=/git/NAME`. With the `git` fragment of the Nix module, it takes `--bind /s/git=/svc/git`. |
+
+A realm takes a name of the root with `--bind /s/NAME`.
+A realm that runs a server needs `/s/telemetry` too: `sealab realm bind REALM --bind /s/telemetry`.
+Without the root's line, no realm directly below the root takes `/s/telemetry` by its short form.
+A server whose realm lacks the name sends no span.
+A server of package `service` then writes one line in its log, and a server of `sealab.serve` writes none.
+
+To see that a name works, `sealab realm explain /s/telemetry` shows its path to the server `write` of `sys/telemetry`, and `sealab realm show REALM` lists the name in a realm that takes it.
+
 ### An agent that works on your files
 
 This example gives an agent a copy of `~/notes` and retrieves one file from its work.
@@ -216,7 +247,7 @@ It builds on "An agent with a model".
 
 ```
 bin/sealab volume new notes
-bin/sealab realm new desk --bind /s/messages=/anthropic --image base --image agent \
+bin/sealab realm new desk --bind /s/messages=/svc/anthropic --image base --image agent \
   --volume notes:work --workdir /vol/work
 tar -C ~/notes -c . | bin/sealab task run -i --realm desk base -- tar -C /vol/work -x
 bin/sealab task run --realm desk agent -- claude 'Read the files here. Write what is still to do in todo.md.'
@@ -422,11 +453,11 @@ systemd.services."user@1000" = {
 
 `sealab realm new first --image base` and `sealab task run --realm first base -- echo hello` then work.
 `sealab top` shows realms and tasks and reads token counts for model calls from the telemetry service.
-The telemetry service counts the tokens of a call to a server that the caller reaches through a bind, when that server's realm has `/telemetry/write` (`docs/reference/connect.md`, "Records").
+The telemetry service counts the tokens of a call to a server that the caller reaches through a bind, when that server's realm has `/s/telemetry` (`docs/reference/connect.md`, "Records").
 `services.sealab.telemetry.enable = false` omits the telemetry service, and `services.sealab.telemetry.image` specifies a different build of its image.
-When the telemetry service is omitted, the root does not have `/telemetry`, so any realm that states `/telemetry/write` is refused: `sealab-apply` fails with that refusal.
+When the telemetry service is omitted, the root does not have `/sys/telemetry`, so any realm that states `/s/telemetry=/sys/telemetry/write` is refused: `sealab-apply` fails with that refusal.
 If you previously placed a telemetry unit by hand (`sealab-telemetry.container`, or `sealab-svc-sealab.telemetry.write.container` from an earlier version), stop that unit and remove its file before switching: two units must not write to the same store.
-A realm sends its own telemetry when you include `/telemetry/write` in its `bind` and the harness variables in its `env` (`docs/reference/telemetry.md`).
+A realm sends its own telemetry when you include `/s/telemetry=/sys/telemetry/write` in its `bind` and the harness variables in its `env` (`docs/reference/telemetry.md`).
 
 With `services.sealab.sealabImage = true;`, the Runner gets `--sealab-image localhost/sealab:dev`, allowing a task to run any image (`docs/reference/images.md`).
 This option is off by default.
@@ -499,7 +530,7 @@ A realm has `bind`, `images`, `networks`, `devices`, `tethers`, `volumes`, `env`
 A daemon has `image`, `network`, `devices`, `serve`, `args`, `env`, `workdir`, and `cron`.
 
 Write a service as a path, just as the commands expect: `/NAME` and `/NAME/NAME` are paths given to a realm, and `./REALM/NAME` is a local path to a name below the realm.
-A `bind` is `/PATH`, or `/PATH=/SOURCE` to bind a path of the maker under another path (such as `/telemetry/write` or `/s/messages=/anthropic`).
+A `bind` is `/PATH`, or `/PATH=/SOURCE` to bind a path of the maker under another path (such as `/sys/task` or `/s/messages=/svc/anthropic`).
 An entry in a realm's `tethers` uses the same two forms for a tether of the maker.
 When the description is built, the module checks that each part of a path starts with a letter followed by letters, digits, `.`, `_`, or `-`, and refuses a local path with only one part.
 The Linker makes all other checks when the unit runs, and a refusal ends the unit with the Linker's message.
@@ -517,9 +548,10 @@ For an agent with a model, place the key as in "An agent with a model", in a dir
 (sealab.lib.fragments.anthropic { secret = "/home/me/.config/sealab/secrets/anthropic"; })
 ```
 
-A switch creates the `svc/anthropic` realm with a daemon that serves `anthropic`, gives the root the service `/anthropic`, and gives the root the words `agent` and `ant`.
-On a host whose module runs the telemetry service, each fragment binds `/telemetry/write` in `svc` and in the service's realm so that its server sends the span for each call.
-`sealab realm new reef --bind /s/messages=/anthropic --bind /sys/service --image agent` and `sealab task run --realm reef agent -- claude 'What can you reach from here?'` then work.
+A switch creates the `svc/anthropic` realm with a daemon that serves `anthropic`, gives the root the service `/svc/anthropic`, and gives the root the words `agent` and `ant`.
+Each fragment gives the root its service at `/svc/NAME`, and also at `/NAME`, which an earlier description binds.
+On a host whose module runs the telemetry service, each fragment binds `/s/telemetry=/sys/telemetry/write` in `svc`, and `/s/telemetry` in the service's realm, so that its server sends the span for each call.
+`sealab realm new reef --bind /s/messages=/svc/anthropic --bind /sys/service --image agent` and `sealab task run --realm reef agent -- claude 'What can you reach from here?'` then work.
 The `agent` image then includes the Claude Code harness, using the build named in `images/agent/Containerfile`.
 Its entry point is the proxy, and `claude` inside it is the front (see `docs/reference/agents.md`, "The fronts").
 
@@ -549,8 +581,8 @@ The `openai` fragment defines the OpenAI inference service in the same form, for
   On NixOS, that account is the one configured by the module, so run the login as that account.
 - Changing `login` does not update an existing daemon: remove the daemon and restart `sealab-apply`, as described for the `git` fragment below.
 
-A switch creates the `svc/openai` realm with a daemon that serves `openai`, gives the root the service `/openai`, and gives the root the words `agent` and `oai`.
-`sealab realm new pair --bind /s/responses=/openai --bind /sys/service --image agent` and `sealab task run --realm pair agent -- codex 'What can you reach from here?'` then work.
+A switch creates the `svc/openai` realm with a daemon that serves `openai`, gives the root the service `/svc/openai`, and gives the root the words `agent` and `oai`.
+`sealab realm new pair --bind /s/responses=/svc/openai --bind /sys/service --image agent` and `sealab task run --realm pair agent -- codex 'What can you reach from here?'` then work.
 
 The `antigravity` fragment defines the inference service for the `agy` harness on a Google account subscription (`docs/reference/inference.md`, "The Antigravity service"):
 
@@ -561,7 +593,7 @@ The `antigravity` fragment defines the inference service for the `agy` harness o
 `secret` is a host directory with mode 0700, owned by the sealab account, that contains the login and nothing else.
 Create it with `install -d -m 700` and switch.
 If the directory does not exist, `sealab-apply` stops with an error before creating any daemon, including daemons from other fragments: create the directory and restart the unit with `systemctl --user restart sealab-apply`.
-A switch creates the `svc/antigravity` realm with a daemon that serves `antigravity`, gives the root the service `/antigravity`, and gives the root the words `agent`, `antigravity`, and `agy-login`.
+A switch creates the `svc/antigravity` realm with a daemon that serves `antigravity`, gives the root the service `/svc/antigravity`, and gives the root the words `agent`, `antigravity`, and `agy-login`.
 Until a login exists, the service refuses to start and its daemon starts it again, at most a minute apart.
 As a result, `sealab service list` reports that `antigravity` does not answer, and the service begins serving within a minute after you create the login.
 Once `systemctl --user is-active sealab-apply` prints `active` (meaning the image is loaded), create the login once in a terminal as the sealab account.
@@ -575,7 +607,7 @@ podman run --rm -it --pull=never --read-only --tmpfs /tmp --tmpfs /var/tmp \
 
 This command runs `agy login --no-browser`, which prints an address to open, takes a code, and writes the login to the directory as `antigravity-oauth-token`.
 On NixOS, the sealab account is the module's account ("For an account of NixOS" explains how to run commands as it), and its directory is below its home directory, such as `/var/lib/sealab/secrets/antigravity`.
-`sealab realm new trio --bind /s/antigravity=/antigravity --bind /sys/service --image agent` and `sealab task run --realm trio agent -- agy 'What can you reach from here?'` then work.
+`sealab realm new trio --bind /s/agy=/svc/antigravity --bind /sys/service --image agent` and `sealab task run --realm trio agent -- agy 'What can you reach from here?'` then work.
 
 A login expires within an hour, and the service never renews it.
 The switch therefore also creates the `svc/antigravity-login` realm with writable access to the directory and a daemon named `renew`.
@@ -639,12 +671,12 @@ The `git` fragment defines the git service for one remote so that a task without
   Because a service name with a dot or an uppercase letter is not a valid realm name, set `realm` alongside it.
   `anthropic` takes both options in the same way.
 
-A switch creates the `svc/git` realm with a daemon that serves `git`, gives the root the service `/git`, and gives the root the words `git` (for the service image) and `work` (for the agent image with `git`, `jj`, and `patch`).
+A switch creates the `svc/git` realm with a daemon that serves `git`, gives the root the service `/svc/git`, and gives the root the words `git` (for the service image) and `work` (for the agent image with `git`, `jj`, and `patch`).
 Without `tether` and `network`, the root also gets that default network word.
-A realm with `bind = [ "/git" ]` and `images = [ "work" ]` can then run `git clone sealab::git DIR` and `git push origin HEAD:refs/heads/dev/change`, or `jj git clone sealab::git DIR` and `jj git push --bookmark dev/change`.
+A realm with `bind = [ "/s/git=/svc/git" ]` and `images = [ "work" ]` can then run `git clone sealab::s/git DIR` and `git push origin HEAD:refs/heads/dev/change`, or `jj git clone sealab::s/git DIR` and `jj git push --bookmark dev/change`.
 A task commits as `sealab work <work@sealab.invalid>`, the identity used by every Nix agent image.
 Because the guide starts an agent with the word `agent`, a team realm whose agents work on the repository sets `images = [ "work" "agent=work" ]` so that `agent` resolves to the image with git.
-After the switch, `sealab task run --realm REALM work -- sealab service call git/Refs` returns the remote's refs when the service reaches it.
+After the switch, `sealab task run --realm REALM work -- sealab service call /s/git/Refs` returns the remote's refs when the service reaches it.
 A wrong key mode or missing `known_hosts` passes the switch, and the daemon's task then exits repeatedly; `sealab daemon list --realm svc` counts its starts.
 
 The daemon keeps the flags it was created with ("What a switch does, and what it leaves").
@@ -652,7 +684,7 @@ Changing `allow`, `remote`, `tether`, or `network` therefore does not affect a r
 Remove the daemon with `sealab daemon remove --realm svc/git git` and restart the unit with `systemctl --user restart sealab-apply`.
 For a changed `tether`, update the root's rules between those two commands with `sealab realm bind --tether /net/git='RULES'`, because a switch leaves existing root tethers unchanged and the Linker refuses new rules while the daemon runs.
 A new `remote` also needs an empty `state` directory because the service refuses a copy of another remote, and a `secret` added later needs a new realm (remove `svc/git` first).
-Configure a second remote by adding a second use of the fragment with another `name`; a realm binds it as `git` with `bind = [ "/git=/NAME" ]`.
+Configure a second remote by adding a second use of the fragment with another `name`; a realm binds it with `bind = [ "/s/git=/svc/NAME" ]`.
 Because the daemon's realm has the key, do not declare any other daemon or name in that realm.
 
 Another flake can provide fragments of its own.
@@ -671,7 +703,7 @@ services.sealab.images.dev = sealab.lib.shellImage {
 };
 ```
 
-A switch gives the root the word `dev`, so a task in `sealab realm new work --bind /s/messages=/anthropic --image dev` has that shell's programs.
+A switch gives the root the word `dev`, so a task in `sealab realm new work --bind /s/messages=/svc/anthropic --image dev` has that shell's programs.
 `sealab task run --realm work dev -- go test ./...` runs a program from the shell, and `sealab task run --realm work dev -- claude 'the task'` starts an agent with the same programs.
 
 - The image includes the programs from the packages listed in the shell.

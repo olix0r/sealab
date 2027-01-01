@@ -52,7 +52,7 @@ const ConnectionLinkAttr = "sealab.connection"
 // takes what the queue holds, up to spanBatch spans, and sends them in one
 // export. It does not wait to fill an export. A span that finds the queue full
 // is dropped and counted. A span whose export fails is lost, and a line of the
-// log says so. A realm that holds no /telemetry/write is not asked for it again
+// log says so. A realm that holds no /s/telemetry is not asked for it again
 // for spanPause, and the spans of that time are dropped with no line.
 type spanSender struct {
 	log    *slog.Logger
@@ -78,7 +78,7 @@ type spanSender struct {
 }
 
 // newSpanSender returns a sender of a server of connect/v1: it asks the
-// realm socket for a connection to /telemetry/write, and keeps it for the spans
+// realm socket for a connection to /s/telemetry, and keeps it for the spans
 // that follow.
 func newSpanSender(socket string, log *slog.Logger) *spanSender {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -86,7 +86,7 @@ func newSpanSender(socket string, log *slog.Logger) *spanSender {
 		log: log,
 		client: &http.Client{Timeout: spanTimeout, Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return ask(ctx, socket, "/telemetry/write")
+				return ask(ctx, socket, "/s/telemetry")
 			},
 		}},
 		queue: make(chan callSpan, spanQueue),
@@ -246,7 +246,7 @@ func (s *spanSender) post(spans []callSpan) {
 		if errors.As(err, &refused) && refused.Code == NotFound {
 			s.until = s.now().Add(spanPause)
 			s.unheld.Do(func() {
-				s.log.Warn("no span is sent: the realm holds no /telemetry/write", "error", err)
+				s.log.Warn("no span is sent: the realm holds no /s/telemetry", "error", err)
 			})
 			return
 		}

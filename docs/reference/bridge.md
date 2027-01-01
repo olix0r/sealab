@@ -144,11 +144,11 @@ A harness reaches a lent model either through a bind for the model or through it
 Specify the path in the proxy's environment variable (`docs/reference/agents.md`, "The proxy") using `--env` on the realm or the task:
 
 ```
-sealab realm new borrow --bind /s/messages=/peers/apple/model --image agent --env SEALAB_PROXY_ANTHROPIC_SERVICE=/s/messages
+sealab realm new borrow --bind /s/messages=/peers/apple/s/messages --image agent --env SEALAB_PROXY_ANTHROPIC_SERVICE=/s/messages
 sealab task run --realm borrow agent -- claude -p 'TASK'
 ```
 
-Here `apple` lends a service with the protocol `anthropic.com/messages/v1` as `/model`.
+Here `apple` lends a service with the protocol `anthropic.com/messages/v1` as `/s/messages`.
 
 ### Read each other's version
 
@@ -199,7 +199,7 @@ A maker who does not want that lends nothing.
 ### The tokens of a borrowed model
 
 The server on `apple` records each call and its tokens in `apple`'s telemetry.
-It sends its span to `/telemetry/write` in its own realm.
+It sends its span to `/s/telemetry` in its own realm.
 The telemetry service counts the call for the caller on the connection reaching the server, which is the `bridge` daemon's task.
 
 `us` records the connection to the bridge, not individual calls: its Linker records the caller and the start of the connection (`docs/reference/connect.md`, "Records").
