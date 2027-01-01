@@ -25,7 +25,9 @@ let
           fileSystems."/" = {
             device = "/dev/disk/by-label/nixos";
             fsType = "ext4";
+            autoResize = true;
           };
+          boot.growPartition = true;
           boot.loader.grub.device = "/dev/vda";
           # The gate reads the console.
           boot.kernelParams = [ "console=ttyS0" ];
@@ -83,7 +85,10 @@ let
     ];
   };
 
-  # The disk is sparse: its file holds what the system wrote.
+  # The program that fills the disk has 100 MB of memory, which is too little
+  # for a file system of 64 GiB. So the disk is made small, and the machine grows
+  # its partition and its file system at the first boot. The disk is sparse: its
+  # file holds what the system wrote.
   disk = import (nixpkgs + "/nixos/lib/make-disk-image.nix") {
     inherit pkgs;
     inherit (pkgs) lib;
@@ -91,8 +96,9 @@ let
     format = "qcow2";
     partitionTableType = "legacy";
     label = "nixos";
-    diskSize = 65536;
+    additionalSpace = "1G";
     copyChannel = false;
+    postVM = "${pkgs.qemu_kvm}/bin/qemu-img resize $diskImage 64G";
   };
 
   links = pkgs.runCommand "sealab-gate-nix-links" { } ''
