@@ -360,8 +360,16 @@ func TestATasksExportOfProtobufPassesTheLinker(t *testing.T) {
 		t.Fatalf("the export of protobuf got %d %q %q, want 200 application/x-protobuf and no bytes", resp.StatusCode, resp.Header.Get("Content-Type"), got)
 	}
 	out := callOK(t, socketCaller(socket), "/"+readService+"/Trace", `{"trace_id":"`+trace+`"}`)
-	spans, _ := out["spans"].([]any)
-	if len(spans) != 1 || spans[0].(map[string]any)["name"] != "post" || spans[0].(map[string]any)["span_id"] != "00f067aa0ba902b7" {
+	// The Linker's own span of the connection is in the same trace, and can be
+	// there already.
+	all, _ := out["spans"].([]any)
+	var spans []map[string]any
+	for _, s := range all {
+		if s := s.(map[string]any); s["speaker"] != "system" {
+			spans = append(spans, s)
+		}
+	}
+	if len(spans) != 1 || spans[0]["name"] != "post" || spans[0]["span_id"] != "00f067aa0ba902b7" {
 		t.Fatalf("Trace gives %v, want the span post of the export", out)
 	}
 }
