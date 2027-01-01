@@ -856,7 +856,8 @@ impl Opener {
     /// opening that `replaces` takes the place of a flow of its own side at
     /// the bound, and of no flow of the other side: the task ends no flow of
     /// a peer, and a peer ends no flow of the task. The openings of the peers
-    /// above their half wait for the mover, and take no place of the task's half.
+    /// above their half wait for the mover, and take no place of the half of
+    /// the task. They do count against the places above the bound.
     fn take(&self, side: Side, replaces: bool) -> Room {
         let mut counts = lock(&self.counts);
         let at = side as usize;

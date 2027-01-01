@@ -376,6 +376,9 @@ Stop the first `sealab-tether up` with Ctrl-C before starting the next one.
   The task can use the entire bound, in which case every new peer is refused.
 - At the bound, a new connection or flow from the task replaces the task's longest-idle flow, or is refused if none exists.
   It never replaces a peer's flow.
+- While replaced flows end, up to 32 more openings can stand above the bound.
+  When all 32 places are taken, the task gets a new place only within its own half: beyond it, a new connection of the task is reset at once.
+  A new flow waits up to 200 ms for a place, and is then refused with `full`.
 - At the peer bound or the overall bound, a new peer flow replaces the longest-idle peer flow, or is refused if none exists.
   It never replaces a task flow.
   A peer connection replaces nothing; it is reset.
