@@ -586,17 +586,58 @@ func TestEnterOnAPathOfARealmOpensTheViewWithItsCalls(t *testing.T) {
 	wantBar(t, sim, 140, "q Quit  Esc Back  ⏎ Open  o Task  d Daemon", "3 calls")
 }
 
-// The view of a name of the intake of telemetry says that the Linker makes no
-// span of its calls: the job, the path below /sys, and the Linker's own name.
+// The view of a name that leads to the intake of telemetry says that the Linker
+// makes no span of its calls. Where the name leads decides, and not its
+// spelling: a realm can bind the job /s/telemetry to another server. A view that
+// holds calls never says it. In a task, Explain stops above the task's realm,
+// and only the path below /sys then says that the name leads to the intake.
 func TestTheViewOfTheIntakeSaysWhyItShowsNoCalls(t *testing.T) {
-	for _, name := range []string{"s/telemetry", "sys/telemetry/write", "telemetry/write"} {
-		t.Run(name, func(t *testing.T) {
+	const (
+		toIntake = `{"steps":[],"end":"server","realm":"sys/telemetry","name":"write"}`
+		toOther  = `{"steps":[],"end":"server","realm":"team/collector","name":"intake"}`
+		above    = `{"steps":[{"from":"/x"}],"end":"above"}`
+	)
+	for _, c := range []struct {
+		what, name, end string
+		calls, says     bool
+	}{
+		{"the job", "s/telemetry", toIntake, false, true},
+		{"the path below /sys", "sys/telemetry/write", toIntake, false, true},
+		{"the Linker's own name", "telemetry/write", toIntake, false, true},
+		{"the path below /sys in a task", "sys/telemetry/write", above, false, true},
+		{"the job in a task", "s/telemetry", above, false, false},
+		{"the job to another server", "s/telemetry", toOther, false, false},
+		{"the job to another server with calls", "s/telemetry", toOther, true, false},
+		{"the intake with calls", "s/telemetry", toIntake, true, false},
+	} {
+		t.Run(c.what, func(t *testing.T) {
 			h := serviceHost()
 			h.realmShow = func(id string) (int, string) {
-				return 200, `{"id":"` + id + `","name":"team","services":[{"name":"` + name + `","protocol":"o/v1","to":"` + name + `"}]}`
+				return 200, `{"id":"` + id + `","name":"team","services":[{"name":"` + c.name + `","protocol":"o/v1","to":"` + c.name + `"}]}`
 			}
-			sim := serviceScreen(t, h, rex.View{Kind: rex.Service, ID: name, Realm: "rrrr0001"})
-			wait(t, sim, "no calls", "the Linker makes no span of a call of "+name)
+			h.explain = func(string, string) string { return c.end }
+			if c.end == above {
+				// The socket of a task, which lists the name.
+				h.self, h.listed = "tttt0001", `,{"service":"/`+c.name+`"}`
+			}
+			if c.calls {
+				h.byPath = map[string][]string{callRealmPath: {
+					speakerLine("system", leadPath, callSpan(traceA, sid(1), c.name, "Traces", 200, 1, 1, 0, 5)),
+				}}
+			}
+			sim := serviceScreen(t, h, rex.View{Kind: rex.Service, ID: c.name, Realm: "rrrr0001"})
+			// A line of the holders says that the view has the answers of Explain.
+			wait(t, sim, "team", "/"+c.name)
+			// The facts of the name, which the note waits for.
+			wait(t, sim, "protocol  o/v1")
+			if c.calls {
+				wait(t, sim, clockSec(0), "lead", "Traces")
+			}
+			if c.says {
+				wait(t, sim, "no calls", "the Linker makes no span of a call of "+c.name)
+			} else {
+				screenLacks(t, sim, "no calls")
+			}
 		})
 	}
 }
