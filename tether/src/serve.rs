@@ -17,6 +17,10 @@ use std::time::{Duration, Instant};
 /// How long a start waits for its delivery, and then for `SWITCHED`.
 const LINKER_WAIT: Duration = Duration::from_secs(10);
 
+/// How long at most the tether keeps the client of a delivery that it refused,
+/// for the Linker to end the delivery.
+const REFUSED_WAIT: Duration = Duration::from_secs(2);
+
 /// Takes the client's connection from the delivery on `listener`, and answers
 /// it with the task's `id`. It gives the connection, and what the Linker has
 /// read from it.
@@ -39,6 +43,10 @@ pub fn take(listener: OwnedFd, id: &str) -> Result<(OwnedFd, Vec<u8>), String> {
         if connect.name != b"task" || connect.rest != b"/Run" {
             let record = refuse_record("not_found", "this server runs one task, at /Run");
             let _ = sys::send(delivery.as_fd(), &record, &[]);
+            // The Linker answers the client on a descriptor of its own, and
+            // under gVisor a close here shuts the connection down for the
+            // Linker too. So the client closes after the delivery ends.
+            let _ = wait(delivery.as_fd(), until.min(Instant::now() + REFUSED_WAIT));
             continue;
         }
         sys::send(delivery.as_fd(), &accept_record(id), &[])

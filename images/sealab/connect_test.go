@@ -681,6 +681,27 @@ func TestServeRefusesADeliveryThatItDoesNotServe(t *testing.T) {
 	}
 }
 
+// The server keeps the connection that it refuses until the Linker ends the
+// delivery, because the Linker answers on its own descriptor of it. The refused
+// connection holds no place of the bound while it waits.
+func TestServeKeepsARefusedConnectionUntilTheDeliveryEnds(t *testing.T) {
+	s := connectServed(t, nil, "MAX_CONNECTIONS=1")
+	d := deliver(t, s, record{name: "other"})
+	d.answer()
+	d.client.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	if n, err := d.client.Read(make([]byte, 1)); n != 0 || !os.IsTimeout(err) {
+		t.Errorf("with the delivery open, a read gives %d bytes and %v, want a connection that is open", n, err)
+	}
+	if got := deliver(t, s, record{}).answer(); got != "\x02\x02\x00\x00" {
+		t.Errorf("beside a refused connection, the server answered %q, want ACCEPT", got)
+	}
+	d.linker.Close()
+	d.client.SetReadDeadline(time.Now().Add(time.Second))
+	if n, err := d.client.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+		t.Errorf("after the delivery, a read gives %d bytes and %v, want the end", n, err)
+	}
+}
+
 // A CONNECT that is cut, breaks a bound or does not carry exactly one
 // descriptor, and a type that the server does not know, end the delivery with
 // no answer.

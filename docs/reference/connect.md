@@ -136,6 +136,9 @@ A server handles multiple deliveries concurrently and performs the following ste
 1. The server reads `CONNECT`.
 2. The server sends `ACCEPT` or `REFUSE`.
    It refuses a `rest` it does not serve with `not_found`, and refuses a connection above its own bound with `unavailable`.
+   After `REFUSE`, the server keeps the client's descriptor until the delivery ends, or for 2 seconds, and then closes it.
+   The Linker writes the refusal on its own descriptor of the connection, and under gVisor, as in [a realm under `sandbox`](../realm-contract.md#a-realm-under-sandbox), a close by the server shuts the connection down for the Linker too.
+   A refused connection that the server still keeps holds no place of the server's bound.
 3. After sending `ACCEPT`, the server waits for `SWITCHED`.
    It does not write to the client's connection before receiving that message, though it can read from the connection.
 4. After receiving `SWITCHED`, the server closes the delivery and serves the connection.

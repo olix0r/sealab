@@ -1282,6 +1282,27 @@ func TestAnAskOfRunDuringTheRestoreStartsNoTask(t *testing.T) {
 	}
 }
 
+// A server keeps a connection that it refused until the Linker ends the
+// delivery, so the Linker ends it only after it is done with the client's
+// connection: docs/reference/connect.md, "The server's side".
+func TestARefusedDeliveryEndsAfterTheLinkersAnswer(t *testing.T) {
+	f, got, _, inB, _ := connectFixture(t)
+	a := sendAsk(t, socketOf(f.dir, inB), askHead("/inbox"))
+	d := nextDelivery(t, got)
+	d.refuse(t, "not_found", "x")
+	a.wantRefusal(t, http.StatusNotFound, service.NotFound)
+	// The client stays, so the Linker still reads what it sends.
+	d.conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	if n, err := d.conn.Read(make([]byte, 16)); !os.IsTimeout(err) {
+		t.Errorf("with the client there, the delivery gives %d bytes and %v, want a delivery that is open", n, err)
+	}
+	a.conn.Close()
+	d.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if n, err := d.conn.Read(make([]byte, 16)); n != 0 || err != io.EOF {
+		t.Errorf("after the client went, the delivery gives %d bytes and %v, want the end", n, err)
+	}
+}
+
 // A server holds the same open file description as the Linker, and can clear
 // O_NONBLOCK on it. Each write and read of the Linker on the client's
 // connection still ends within its bound, and frees the ask's place.

@@ -702,8 +702,12 @@ _CONN_TIMEOUT = 30.0
 # The Linker makes a delivery for each connection of a client.
 _BACKLOG = 256
 # The most delivered connections that serve holds at once: the Linker sees none
-# end, so the server bounds them.
+# end, so the server bounds them. A refused one that it still keeps is not among
+# them.
 _MAX_CONNECTIONS = 256
+# How long at most serve keeps a connection that it refused, for the Linker to
+# end the delivery.
+_REFUSED_WAIT = 2.0
 
 # The messages of a delivery (docs/reference/connect.md, "The server's side").
 _CONNECT, _ACCEPT, _REFUSE, _SWITCHED = 1, 2, 3, 4
@@ -1199,7 +1203,21 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
                 elif not bounded:
                     refusal = "unavailable", "the server holds %d connections" % _MAX_CONNECTIONS
                 if refusal is not None:
+                    # The connection gives up its place before the wait, so it
+                    # takes none from the next one.
+                    if bounded:
+                        connections.release()
+                        bounded = False
                     request.send(bytes([_REFUSE]) + _packed(refusal[0], 32) + _packed(refusal[1], _MAX_MESSAGE))
+                    # The Linker answers the client on a descriptor of its own,
+                    # and under gVisor a close here shuts the connection down
+                    # for the Linker too. So client closes after the delivery
+                    # ends.
+                    request.settimeout(_REFUSED_WAIT)
+                    try:
+                        request.recv(1)
+                    except TimeoutError:
+                        pass
                     return
                 request.send(bytes([_ACCEPT, _HTTP11, 0, 0]))
                 # A delivery that ends with no SWITCHED is void.
