@@ -6,6 +6,12 @@
 // store, so the names are apart from it.
 package otlp
 
+import (
+	"unicode/utf8"
+
+	"tangled.org/olix0r.net/sealab/internal/printable"
+)
+
 // Protocol is what the telemetry service speaks to the clients that send:
 // OTLP over HTTP, with the three signals as three endpoints.
 const Protocol = "opentelemetry.io/otlp/v1"
@@ -36,6 +42,32 @@ const (
 	ConnectionSpanName     = "sealab.connection"
 	ServerPathAttr         = "sealab.server.path"
 )
+
+// ConnectionPathAttr is the attribute of the Linker's span of a connection
+// that holds the path that the client asked for, and ConnectionReasonAttr the
+// one that holds the message of a refusal. MaxConnectionPath and
+// MaxConnectionReason are the most bytes of the two. The first is the client's
+// text and the second can be a server's, so each passes ConnectionText.
+const (
+	ConnectionPathAttr   = "url.path"
+	ConnectionReasonAttr = "error.message"
+	MaxConnectionPath    = 1024
+	MaxConnectionReason  = 512
+)
+
+// ConnectionText returns s as valid UTF-8 with "?" in the place of each
+// character that commands a terminal, cut to at most most bytes at a whole
+// character.
+func ConnectionText(s string, most int) string {
+	s = printable.Line(s)
+	if len(s) <= most {
+		return s
+	}
+	for !utf8.RuneStart(s[most]) {
+		most--
+	}
+	return s[:most]
+}
 
 // TaskSpanName is the name of the span of a task's life.
 const TaskSpanName = "sealab.task"

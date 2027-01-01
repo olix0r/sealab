@@ -41,6 +41,20 @@ Then run `sealab secret set NAME`, and `sealab secret recovery`, and keep the re
 An older sealab gives no task a `/secrets`, and locks no realm.
 Before you go back, remove each daemon that has a secret.
 
+## 2026-12-31: the span of a connection says what was asked and what it reached
+
+### New
+
+The Linker records on the span of each ask of a connection the path that the client asked for, and on a refusal its reason.
+It cuts and cleans both.
+For a start object of `/sys/task/Run` that is refused with `invalid_argument`, the reason is `the start object is refused`, with no text of the object; a refusal with another code keeps its message, which can quote a word of the object, such as the name of an image.
+`Trace` of the telemetry service gives for such a span the path asked for, the caller's name of the service, the root's name of it, the status and the reason.
+It gives the server's path only when that path is at or below the reader's realm, and then relative to it.
+`sealab top` shows the names on the line of such a span, and the status and the reason of a refusal.
+For a span that an older Linker wrote, `Trace` gives the names and the status of a refusal, and no path asked for and no reason.
+`error` of `Trace` is now true for each refused ask, also with a status below 500 and also for a span that the store already holds.
+The rows of `sealab view trace --json`, `view task --json`, `view realm --json` and `view span --json` have that text in `connect`.
+
 ## 2026-12-31: the renewal of the login of `agy` can write an access file beside the login
 
 ### New

@@ -387,13 +387,19 @@ func hexID(v any, digits int) (string, bool) {
 }
 
 // The keys in the column facts of a connection's span or record: the path of
-// the server of the connection, and the name by which the caller
-// holds the service. The facts of a span of the system hold no key of sealab's
-// own, so neither key starts with "sealab.".
+// the server of the connection, the name by which the caller holds the
+// service and the host's name, the path that the client asked for, and the
+// message and the status of the answer. The facts of a span of the system
+// hold no key of sealab's own, so no key starts with "sealab.".
 const (
 	serverPathKey = "server.path"
 	callerNameKey = "caller.name"
 	hostNameKey   = "host.name"
+	askedKey      = "asked.path"
+	reasonKey     = "refusal.reason"
+	// switchedKey holds the status 101. A row that an older build of the
+	// service wrote has none.
+	switchedKey = "switched"
 	// refusedKey holds the status of the answer to an ask that the Linker or
 	// the server refused. A span of the Linker of v0.1.0-rc.4 states no
 	// status, and is of no refusal.
@@ -408,16 +414,37 @@ const connectionServiceAttr = "sealab.service"
 // name of a connection leads to, as on its span of a call.
 const connectionHostAttr = "sealab.host_service"
 
+// The column facts divides at "," and "=", which the asked path and the
+// reason can hold, so escapeText writes them as escapes and unescapeText reads
+// them back. No other key holds a text with either.
+var (
+	escapeText   = strings.NewReplacer("%", "%25", ",", "%2C", "=", "%3D")
+	unescapeText = strings.NewReplacer("%25", "%", "%2C", ",", "%3D", "=")
+)
+
 // connectionFact returns the fact of an attribute of the Linker's connection:
-// otlp.ServerPathAttr, connectionServiceAttr, connectionHostAttr, or a status
-// that is not 101. It returns false for any other attribute, and for a value
-// that is no path, that is above maxSpanName bytes or that the column facts
-// cannot hold.
+// otlp.ServerPathAttr, connectionServiceAttr, connectionHostAttr,
+// otlp.ConnectionPathAttr, otlp.ConnectionReasonAttr or a status. It returns
+// false for any other attribute. It cuts and cleans the asked path and the
+// reason. It returns false for a server's path or a name that is above
+// maxSpanName bytes, that is no path, or that the column facts cannot hold.
 func connectionFact(kv map[string]any) (service.Fact, bool) {
 	switch kv["key"] {
 	case statusFact:
-		if n, ok := number(object(kv["value"])["intValue"]); ok && n != http.StatusSwitchingProtocols {
-			return service.Fact{Key: refusedKey, Value: strconv.FormatInt(n, 10)}, true
+		if n, ok := number(object(kv["value"])["intValue"]); ok {
+			key := refusedKey
+			if n == http.StatusSwitchingProtocols {
+				key = switchedKey
+			}
+			return service.Fact{Key: key, Value: strconv.FormatInt(n, 10)}, true
+		}
+	case otlp.ConnectionPathAttr:
+		if v := otlp.ConnectionText(text(object(kv["value"])), otlp.MaxConnectionPath); v != "" {
+			return service.Fact{Key: askedKey, Value: escapeText.Replace(v)}, true
+		}
+	case otlp.ConnectionReasonAttr:
+		if v := otlp.ConnectionText(text(object(kv["value"])), otlp.MaxConnectionReason); v != "" {
+			return service.Fact{Key: reasonKey, Value: escapeText.Replace(v)}, true
 		}
 	case otlp.ServerPathAttr:
 		p, err := service.ParseRealmPath(text(object(kv["value"])))
@@ -434,4 +461,34 @@ func connectionFact(kv map[string]any) (service.Fact, bool) {
 		}
 	}
 	return service.Fact{}, false
+}
+
+// connectionFacts returns the facts that Trace gives a reader of the span of a
+// connection, under the names of the Linker's attributes. The server's path
+// can name ids above the reader, so the reader gets it only when it is at or
+// below the reader's own path, and then relative to that path.
+func connectionFacts(reader service.RealmPath, facts []service.Fact) map[string]string {
+	out := map[string]string{}
+	for _, f := range facts {
+		switch f.Key {
+		case askedKey:
+			out[otlp.ConnectionPathAttr] = unescapeText.Replace(f.Value)
+		case reasonKey:
+			out[otlp.ConnectionReasonAttr] = unescapeText.Replace(f.Value)
+		case callerNameKey:
+			out[connectionServiceAttr] = f.Value
+		case hostNameKey:
+			out[connectionHostAttr] = f.Value
+		case refusedKey, switchedKey:
+			out[statusFact] = f.Value
+		case serverPathKey:
+			if k := key(f.Value); within(reader, k) {
+				out[otlp.ServerPathAttr] = relative(reader, k)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

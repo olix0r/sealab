@@ -1034,7 +1034,7 @@ A maker learns the binds of a realm that it made, from `/sys/realm/Show` and `Li
 What the Linker itself writes names no id above the caller's realm, and no name of the root that the caller does not hold under that name, except toward the service or the operator:
 
 - The member `name` of `realm` in `/sys/service/List`, which gives a task the name of its realm from the host down: it learns the name of each realm above its own.
-- The attribute `sealab.host_service` of the Linker's span of an ask or of a call of `Spawn`, which a reader of the caller's path gets from `Follow` of the telemetry service: the root's name of a server.
+- The attribute `sealab.host_service` of the Linker's span of an ask or of a call of `Spawn`, which a reader of the caller's path gets from `Follow` of the telemetry service, and of the span of an ask also from `Trace`: the root's name of a server.
 - The delivery. The Linker gives the server the server's own name, and never the path that the realm holds (see "What the Linker does").
 - The member `service` of each description, and of each entry of a set, that `/sys/service` gives. The Linker sets it to the path that the task holds.
 - The answers of `/sys/realm` and `/sys/task`, and the Linker's own errors.
@@ -1844,7 +1844,8 @@ The trace:
 - It says who chose the trace, in `trace_by` on the line of a call of a name that the Linker serves itself and on the span of an ask and of a call: `linker`, `client` or `maker` (`docs/reference/telemetry.md`, "The Linker's spans").
   The trace of a task is the same for every call of the task that brings no `traceparent`, but for a call on a connection whose ask named another trace.
 
-When the Linker has a socket of telemetry, it sends `/telemetry/write` a span of each ask, in the caller's path: the service, the status of the answer, the server, and the ids of the trace.
+When the Linker has a socket of telemetry, it sends `/telemetry/write` a span of each ask, in the caller's path: the path that the client asked for, the service, the status of the answer, the message of a refusal, the server, and the ids of the trace.
+For a start object of `/sys/task/Run` that is refused with `invalid_argument`, the span holds `the start object is refused` in the place of that message, and no text of the object; the message of a refusal with another code can repeat a word of the object, such as its image, its realm or its label.
 The span ends with the answer, and not with the connection.
 The Linker sends a span of a call for `/sys/task/Spawn` alone.
 It also sends the span of each task's life.

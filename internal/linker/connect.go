@@ -11,6 +11,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -27,6 +28,7 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -36,7 +38,7 @@ const (
 	callerLabelHeader = "Sealab-Caller-Label"
 	// The bounds of an ask: the path, the label, the whole head and the
 	// rest that goes to a server.
-	maxAskPath     = 1024
+	maxAskPath     = otlp.MaxConnectionPath
 	maxCallerLabel = 1024
 	maxAskHead     = 8 << 10
 	maxRest        = 1024
@@ -58,6 +60,38 @@ type connection struct {
 	// service is the path by which the realm holds what was asked, host the
 	// name of the root that it reaches, and server the path of the server.
 	service, host, server string
+	// asked is the path of the ask as the client wrote it, and reason the
+	// message of the refusal.
+	asked, reason string
+	// starting says that a refusal is of the start object of a task.
+	starting bool
+}
+
+// startRefused is the reason in the span of a start object that is refused
+// with invalid_argument. The message of the refusal can quote the object,
+// whose arguments and variables can hold a secret, so it goes to the caller
+// alone.
+const startRefused = "the start object is refused"
+
+// askedPath returns what the span records of the request target: no text of a
+// query, which can hold a key, and of an absolute URL no scheme, login or
+// host. The "?" stays and shows the mistake.
+func askedPath(target string) string {
+	path, _, query := strings.Cut(target, "?")
+	if !strings.HasPrefix(path, "/") {
+		if _, rest, ok := strings.Cut(path, "://"); ok {
+			path = rest
+		}
+		_, below, found := strings.Cut(path, "/")
+		path = ""
+		if found {
+			path = "/" + below
+		}
+	}
+	if query {
+		path += "?"
+	}
+	return path
 }
 
 // answered records the answer of status in the log and in a span.
@@ -76,7 +110,7 @@ func (c *connection) answered(status int) {
 			path: m.path.String(), trace: c.trace.next, parent: c.trace.parent, traceBy: c.trace.by,
 			service: c.service, target: c.host, status: status,
 			began: c.began, duration: time.Since(c.began),
-			connect: &connectSpan{id: hex.EncodeToString(c.msg.id[:]), server: c.server, label: c.label},
+			connect: &connectSpan{id: hex.EncodeToString(c.msg.id[:]), server: c.server, label: c.label, asked: c.asked, reason: c.reason},
 		})
 	}
 }
@@ -173,7 +207,7 @@ func (m *Realm) resolve(c *connection, parts []string) (to *destination, rest st
 // that every answer is its own, and reads nothing from it after the head but
 // the start object of a task.
 func (m *Realm) serveAsk(w http.ResponseWriter, r *http.Request) {
-	c := &connection{m: m, began: time.Now(), trace: m.traceOf(r.Header, nil), msg: newConnect()}
+	c := &connection{m: m, began: time.Now(), trace: m.traceOf(r.Header, nil), msg: newConnect(), asked: askedPath(r.RequestURI)}
 	c.msg.trace = c.trace.next.String()
 	parts, err := checkAsk(r)
 	if err == nil {
@@ -181,8 +215,10 @@ func (m *Realm) serveAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	conn, brw, hijackErr := http.NewResponseController(w).Hijack()
 	if hijackErr != nil {
-		c.answered(http.StatusBadRequest)
-		service.WriteError(w, service.Errorf(service.InvalidArgument, "an ask is a request of HTTP/1.1"))
+		refusal := service.Errorf(service.InvalidArgument, "an ask is a request of HTTP/1.1")
+		status, _ := c.encode(refusal)
+		c.answered(status)
+		service.WriteError(w, refusal)
 		return
 	}
 	early, peekErr := brw.Reader.Peek(brw.Reader.Buffered())
@@ -206,11 +242,25 @@ func (m *Realm) serveAsk(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// encode returns the answer of the refusal err, and notes its message as the
+// reason: the text that the caller gets, and no other, or startRefused.
+func (c *connection) encode(err error) (status int, body []byte) {
+	status, body = service.EncodeError(err)
+	var e service.Error
+	if json.Unmarshal(body, &e) == nil {
+		c.reason = e.Message
+		if c.starting && e.Code == service.InvalidArgument {
+			c.reason = startRefused
+		}
+	}
+	return status, body
+}
+
 // refuse writes the refusal err on conn, and closes it. It reads what the
 // client still sends for refuseTimeout, so that the client reads the answer
 // and then the end, and not a reset.
 func (c *connection) refuse(conn net.Conn, err error) {
-	status, body := service.EncodeError(err)
+	status, body := c.encode(err)
 	c.answered(status)
 	conn.SetDeadline(time.Now().Add(refuseTimeout))
 	fmt.Fprintf(conn, "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s\n", status, http.StatusText(status), len(body)+1, body)
@@ -325,6 +375,7 @@ func (m *Realm) connectServer(c *connection, conn net.Conn, early []byte, to *de
 func (m *Realm) connectRun(c *connection, conn net.Conn, early []byte) {
 	l := m.t.l
 	br := bufio.NewReader(io.MultiReader(bytes.NewReader(early), conn))
+	c.starting = true
 	in, err := readStart(br)
 	if err == nil && l.isRestoring() {
 		err = errStopping
@@ -347,6 +398,7 @@ func (m *Realm) connectRun(c *connection, conn net.Conn, early []byte) {
 		c.refuse(conn, err)
 		return
 	}
+	c.starting = false
 	l.mu.Lock()
 	scope := scopeOf(m.child, task)
 	l.mu.Unlock()
