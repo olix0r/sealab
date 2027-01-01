@@ -337,6 +337,9 @@ pkgs.testers.runNixOSTest {
         "--insecure-upstream"
         "http://10.255.255.1:18080"
       ];
+      # The renewal of the fragment starts each second minute. Here it starts
+      # each minute, so that the test waits less for its first task.
+      services.sealab.realms.svc.realms.antigravity-login.daemons.renew.cron = pkgs.lib.mkForce "* * * * *";
       services.sealab.realms.pair = {
         bind = [
           "/s/responses=/svc/openai"
@@ -352,6 +355,7 @@ pkgs.testers.runNixOSTest {
   };
 
   testScript = ''
+    import concurrent.futures
     import datetime
     import json
     import os
@@ -572,8 +576,11 @@ pkgs.testers.runNixOSTest {
             assert machine.succeed(user(oldest)).strip() == kept
 
     start_all()
-    walk(user, "alice", False)
-    walk(system, "sealab", True)
+    # Each walk uses its own machine alone, so the two go at the same time.
+    with concurrent.futures.ThreadPoolExecutor() as both:
+        walks = [both.submit(walk, user, "alice", False), both.submit(walk, system, "sealab", True)]
+    for done in walks:
+        done.result()
 
     with subtest("the home of a user holds the skill with the paragraph on Nix"):
         skill = "/home/alice/.claude/skills/sealab/SKILL.md"
@@ -722,7 +729,7 @@ pkgs.testers.runNixOSTest {
         # A task of the realm writes the directory of the login, as the
         # program must when a renewal succeeds.
         system.succeed(login_task + "sh -c \"touch /vol/key/probe && rm /vol/key/probe\"'")
-        # The daemon of the renewal starts a task at each second minute,
+        # The daemon of the renewal starts a task each minute here,
         # which runs the program on the login. The login is within the
         # margin, and no address of Google answers here, so the renewal
         # fails, and the program says so and keeps the login.
