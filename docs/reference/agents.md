@@ -296,14 +296,20 @@ An address that a proxy of the task serves already for the same kind and path is
 The front then removes nothing.
 The address goes with the program that serves it: a front that uses it loses it when that program ends, also when the front was not started by it.
 Fronts that start at once take turns under a lock in `/tmp/sealab-proxy`, so that one serves the address and each other one uses it.
-A program that holds the address and is no such proxy, or a proxy of another path, fails a task with one line and status 1.
+A front that is stopped, as by Ctrl-Z, answers no call at its addresses until it goes on, so each other program that uses them waits.
+A proxy at its bound of connections cannot say its path, so a front leaves it the address of the kind and starts the harness.
+A program that holds the address of the kind and is no such proxy, or a proxy of another path, fails a task with one line and status 1.
+A holder that does not answer within 1 second, as a proxy that is stopped, fails a task in the same way.
 With other arguments, the front prints that line and starts the program all the same; it also starts the program when the realm holds no service for the kind, and then prints nothing.
+A front leaves `127.0.0.1:4318` to any program that holds it, prints nothing about it, and starts the harness.
 
 A front that serves an address remains the parent of the harness until the harness ends, and then removes its addresses.
 A front that serves none, and has no events to read, replaces itself with the vendor's program.
 A front that remains the parent keeps the harness in its own process group, so the terminal's foreground group holds both.
 It passes TERM, HUP, USR1, USR2, and the real-time signals from `SIGRTMIN+1` on to the harness, and also INT, QUIT, WINCH, and TSTP when it is not in the foreground of a terminal.
 In the foreground, the terminal sends those four to the harness itself.
+It catches TTIN and TTOU and does not pass them on, because the terminal sends them to the harness too.
+After the harness ended, it ignores those two, so that its last lines reach a terminal with `tostop` from the background.
 It starts no timer that kills the harness.
 When the harness stops on a terminal, by Ctrl-Z or by its own act, the front stops itself with `SIGSTOP`, and it continues the harness when it goes on.
 As PID 1, it reaps every process that the harness leaves.
@@ -521,7 +527,7 @@ With the front's own home, setting `TMPDIR=/var/tmp` puts the home inside the te
 `CODEX_SQLITE_HOME` moves Codex's state database out of the home to a directory that Codex does not create itself.
 The image sets `TMPDIR` to `/tmp` and leaves `CODEX_SQLITE_HOME` unset.
 In a run of each setting with the real Codex CLI and a stand-in for the realm, the tool call still passed and Codex exited with 0; with `TMPDIR=/var/tmp`, Codex printed a warning that it does not create its helper programs under the temporary directory.
-The home stays when the harness ends, because the front replaced itself with the harness.
+The home stays when the harness ends, because the front does not remove it.
 A home created by the front is removed with the task's container.
 A caller's home in a writable volume stays there after the task ends.
 

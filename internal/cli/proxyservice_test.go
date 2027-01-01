@@ -2,15 +2,18 @@ package cli
 
 import (
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
 	"tangled.org/olix0r.net/sealab/internal/find/findtest"
 	"tangled.org/olix0r.net/sealab/internal/proxy"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // proxyService runs "sealab proxy" with args against a stand-in realm, with
@@ -19,11 +22,17 @@ import (
 // OTLP the address of OTLP.
 func proxyService(t *testing.T, args ...string) (realm *findtest.Stand, status int, stdout, stderr string) {
 	t.Helper()
+	return proxyServiceWith(t, func(stand *findtest.Stand) http.Handler { return stand }, args...)
+}
+
+// proxyServiceWith is proxyService with the handler that wrap makes of the realm.
+func proxyServiceWith(t *testing.T, wrap func(*findtest.Stand) http.Handler, args ...string) (realm *findtest.Stand, status int, stdout, stderr string) {
+	t.Helper()
 	realm = &findtest.Stand{Layout: findtest.Paths, Described: map[string]string{
 		"/x/otlp": "opentelemetry.io/otlp/v1", "/x/other": "example.com/other/v1", "/x/none": "",
 	}}
 	l := connecttest.New(t)
-	l.Realm(realm)
+	l.Realm(wrap(realm))
 	dir, err := os.MkdirTemp("", "sp")
 	if err != nil {
 		t.Fatal(err)
@@ -107,6 +116,26 @@ func TestSealabProxyRefusesAPathThatItCannotServeBeforeTheCommandStarts(t *testi
 	}
 }
 
+// A command that fails gets the lines about the calls that failed after it, and
+// one that ends with 0 gets none.
+func TestSealabProxyWritesTheNotesOfACommandThatFails(t *testing.T) {
+	for _, want := range []int{0, 3} {
+		_, status, _, errs := proxyServiceWith(t, func(stand *findtest.Stand) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					service.WriteError(w, service.Errorf(service.Unavailable, "the stand-in is down"))
+					return
+				}
+				stand.ServeHTTP(w, r)
+			})
+		}, "/s/messages", "sh", "-c", postMessages+"exit "+strconv.Itoa(want))
+		noted := strings.Contains(errs, "sealab-proxy: ") && strings.Contains(errs, "the stand-in is down")
+		if status != want || noted != (want != 0) {
+			t.Errorf("status %d, stderr %q", status, errs)
+		}
+	}
+}
+
 func TestSealabProxyUsageAndCommandsThatCannotStart(t *testing.T) {
 	for _, c := range []struct {
 		args   []string
@@ -118,6 +147,7 @@ func TestSealabProxyUsageAndCommandsThatCannotStart(t *testing.T) {
 		{[]string{"/s/messages", "--"}, 2, "proxy needs PATH and COMMAND"},
 		{[]string{"--nonesuch", "/s/messages", "true"}, 2, "unknown option --nonesuch"},
 		{[]string{"/s/messages", "no-such-command-of-sealab"}, 127, "no-such-command-of-sealab"},
+		{[]string{"/s/messages", "--help"}, 127, `sealab proxy: COMMAND, "--help", is no program of the image` + "\n"},
 		{[]string{"/s/messages", "/"}, 126, "cannot run"},
 	} {
 		_, status, out, errs := proxyService(t, c.args...)

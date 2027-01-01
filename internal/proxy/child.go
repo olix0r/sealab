@@ -11,13 +11,18 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// jobSignals are the stops of a terminal. A program that stops by one of them
+// itself can stop a second time, when it then reads that its child stopped.
+var jobSignals = []os.Signal{syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU}
+
 // NotifyChild takes the signals that a program passes on to a child that shares
-// its process group and terminal: those of Signals, and TSTP, so that the
-// program stops only when Await sees that its child stopped. A signal that the
-// program was started to ignore stays ignored, and the child ignores it too.
+// its process group and terminal: those of Signals, and TSTP, and it takes
+// TTIN and TTOU, so that the program stops only when Await sees that its child
+// stopped. A signal that the program was started to ignore stays ignored, and
+// the child ignores it too.
 func NotifyChild() (signals chan os.Signal, stop func()) {
 	signals = make(chan os.Signal, 64)
-	for _, s := range append(Signals(), syscall.SIGTSTP) {
+	for _, s := range append(Signals(), jobSignals...) {
 		if !signal.Ignored(s) {
 			signal.Notify(signals, s)
 		}
@@ -25,15 +30,16 @@ func NotifyChild() (signals chan os.Signal, stop func()) {
 	return signals, func() { signal.Stop(signals) }
 }
 
-// terminal returns the foreground group of the controlling terminal, when a
-// standard stream is that terminal.
+// terminal returns the foreground group of the controlling terminal. It asks
+// /dev/tty, because each standard stream of a job can be redirected.
 func terminal() (group int, ok bool) {
-	for fd := range 3 {
-		if group, err := unix.IoctlGetInt(fd, unix.TIOCGPGRP); err == nil {
-			return group, true
-		}
+	fd, err := unix.Open("/dev/tty", unix.O_RDONLY|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return 0, false
 	}
-	return 0, false
+	defer unix.Close(fd)
+	group, err = unix.IoctlGetInt(fd, unix.TIOCGPGRP)
+	return group, err == nil
 }
 
 // foreground says whether this process is in the foreground of its terminal.
@@ -91,10 +97,18 @@ func Await(cmd *exec.Cmd, signals <-chan os.Signal) syscall.WaitStatus {
 	for {
 		select {
 		case ws := <-ended:
+			// With no child to stop it, the program writes its last lines also
+			// from the background: while it catches TTOU, such a write to a
+			// terminal with tostop repeats without end. signal.Reset does not
+			// give TTOU its default back.
+			signal.Ignore(syscall.SIGTTIN, syscall.SIGTTOU)
 			cmd.Process.Release()
 			return ws
 		case sig := <-signals:
 			switch sig {
+			case syscall.SIGTTIN, syscall.SIGTTOU:
+				// The terminal sends them to the child too.
+				continue
 			case syscall.SIGINT, syscall.SIGQUIT, syscall.SIGWINCH, syscall.SIGTSTP:
 				if foreground() {
 					continue

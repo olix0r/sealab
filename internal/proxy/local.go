@@ -107,7 +107,9 @@ func Protocol(ctx context.Context, socket, trace, path string) (string, error) {
 
 // Serve reads the description of Path and of Telemetry, and serves each address
 // that the realm describes. An address that another proxy of the task serves
-// for the same kind and path, or for the same path of OTLP, is left to it.
+// for the same kind and path, or for the same path of OTLP, is left to it. So is
+// the address of a kind whose proxy is at its bound of connections: its path
+// cannot be read.
 //
 // The error is that of the kind, or, with no kind, that of the address of OTLP.
 // Served is never nil, and can serve the address of OTLP beside an error of the
@@ -161,7 +163,8 @@ func (l Local) Serve(ctx context.Context) (*Served, error) {
 		case problem != nil:
 			// The realm cannot describe the path now, and an address that a
 			// proxy serves for it already stays good.
-			if kind, path, ok := probe(k.Network, addr); !ok || kind != k.Name || path != l.Path {
+			kind, path, err := probe(k.Network, addr)
+			if !errors.Is(err, errFull) && (err != nil || kind != k.Name || path != l.Path) {
 				kindErr = problem
 			}
 		default:
@@ -170,8 +173,12 @@ func (l Local) Serve(ctx context.Context) (*Served, error) {
 				break
 			}
 			ln, err := k.Listen(dir, l.Path)
+			var unmarked unmarkedError
+			errors.As(err, &unmarked)
 			switch {
-			case errors.Is(err, ErrServed):
+			case errors.Is(err, ErrServed) || unmarked.full:
+			case unmarked.silent:
+				kindErr = addressError{fmt.Errorf("the address %s of the kind %s is held by a program that did not answer as a %s within %g second: it can be another program, or a proxy that is stopped or has no free connection", addr, k.Name, Name, probeTimeout.Seconds())}
 			case err != nil:
 				kindErr = addressError{err}
 			default:
@@ -284,7 +291,7 @@ var otlpMarkPattern = regexp.MustCompile(regexp.QuoteMeta(Name) + ` serves OTLP 
 
 // otlpServed says whether a proxy serves the address of OTLP for the path.
 func otlpServed(addr, path string) bool {
-	body, ok := get404("tcp", addr)
+	status, body, err := getRoot("tcp", addr)
 	m := otlpMarkPattern.FindStringSubmatch(body)
-	return ok && m != nil && m[1] == path
+	return err == nil && status == http.StatusNotFound && m != nil && m[1] == path
 }

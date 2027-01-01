@@ -1206,6 +1206,12 @@ const probeTimeout = time.Second
 // markPattern finds the kind and the name of the realm in the mark of a 404.
 var markPattern = regexp.MustCompile(regexp.QuoteMeta(Name) + ` serves the kind (\S+) for the name (\S+): POST `)
 
+var (
+	errNoMark = errors.New("the holder of the address gives no mark")
+	errFull   = errors.New("the proxy at the address is at its bound of connections")
+	errSilent = errors.New("the holder of the address gave no answer in time")
+)
+
 // probe asks the program that holds the address whether it is a proxy: a GET
 // of / gets the 404 that the handler gives, which carries the mark. The mark
 // says the kind and the name of the realm that the proxy serves. Any program
@@ -1213,41 +1219,58 @@ var markPattern = regexp.MustCompile(regexp.QuoteMeta(Name) + ` serves the kind 
 // nothing. The read of the head and the body together is bound in time by
 // probeTimeout and in bytes by maxSealabError, and an answer that does not end
 // within them is no proxy's. A proxy that holds the bound of connections
-// answers with its refusal, which is no mark: the start then fails.
-func probe(network, addr string) (kind, service string, ok bool) {
-	body, ok := get404(network, addr)
-	if !ok {
-		return "", "", false
+// answers with its refusal, which is no mark and gives errFull: a start of
+// sealab-proxy then fails.
+func probe(network, addr string) (kind, service string, err error) {
+	status, body, err := getRoot(network, addr)
+	var timeout net.Error
+	switch {
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return "", "", errSilent
+	case err != nil:
+		return "", "", errNoMark
+	// The words of linker.BoundListener, with the name that serve gives it.
+	case status == http.StatusServiceUnavailable && strings.Contains(body, "the proxy's address "+addr+" has "):
+		return "", "", errFull
 	}
 	m := markPattern.FindStringSubmatch(body)
-	if m == nil {
-		return "", "", false
+	if status != http.StatusNotFound || m == nil {
+		return "", "", errNoMark
 	}
-	return m[1], m[2], true
+	return m[1], m[2], nil
 }
 
-// get404 is the body of the 404 that the program at the address gives to a
-// GET of /, under the bounds of probe.
-func get404(network, addr string) (string, bool) {
+// getRoot is the answer of the program at the address to a GET of /, under the
+// bounds of probe.
+func getRoot(network, addr string) (status int, body string, err error) {
 	conn, err := net.DialTimeout(network, addr, probeTimeout)
 	if err != nil {
-		return "", false
+		return 0, "", err
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(probeTimeout))
 	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"); err != nil {
-		return "", false
+		return 0, "", err
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(io.LimitReader(conn, maxSealabError)), &http.Request{Method: http.MethodGet})
 	if err != nil {
-		return "", false
+		return 0, "", err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil || resp.StatusCode != http.StatusNotFound {
-		return "", false
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, "", err
 	}
-	return string(body), true
+	return resp.StatusCode, string(data), nil
+}
+
+// unmarkedError is a failed listen whose holder gave no mark, because it is at
+// its bound of connections (full), or gave no answer within probeTimeout
+// (silent). Its text is the cause. sealab-proxy fails with it, and Local.Serve
+// reads it.
+type unmarkedError struct {
+	error
+	full, silent bool
 }
 
 // heldBy says what a program that holds the address means for a proxy of the
@@ -1257,9 +1280,11 @@ func get404(network, addr string) (string, bool) {
 // kind for another name: the calls of this proxy would then go to the service
 // of that name.
 func (k Kind) heldBy(addr, service string, cause error) error {
-	kind, held, ok := probe(k.Network, addr)
+	kind, held, err := probe(k.Network, addr)
 	switch {
-	case !ok || kind != k.Name:
+	case errors.Is(err, errFull) || errors.Is(err, errSilent):
+		return unmarkedError{cause, errors.Is(err, errFull), errors.Is(err, errSilent)}
+	case err != nil || kind != k.Name:
 		return cause
 	case held == service:
 		return ErrServed

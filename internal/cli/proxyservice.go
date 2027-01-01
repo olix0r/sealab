@@ -103,6 +103,10 @@ func runProxyService(args []string, stdin io.Reader, stdout, stderr io.Writer, g
 		return fail(1, errors.New("it needs files for its standard output and standard error"))
 	}
 	program, status, err := lookCommand(command[0])
+	if status == 127 {
+		// The line of lookCommand speaks of the arguments of a task.
+		err = fmt.Errorf("COMMAND, %.40q, is no program of the image", command[0])
+	}
 	if err != nil {
 		return fail(status, err)
 	}

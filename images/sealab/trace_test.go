@@ -1,6 +1,7 @@
 package sealab
 
 import (
+	"bufio"
 	"encoding/json"
 	"io"
 	"net"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -386,7 +388,9 @@ print("{}")
 func TestTheSendOfAUnitHasOneDeadline(t *testing.T) {
 	const head = "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: sealab-connect/1\r\nSealab-Wire: http/1.1\r\n\r\n"
 	const answer = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"
-	for _, what := range []string{"drips its ask", "drips", "floods", "is silent", "errs"} {
+	for _, what := range []string{"drips its ask", "drips", "floods", "is silent", "errs", "drips after a span", "is silent after a span"} {
+		// A span that is answered leaves its connection to the next one.
+		how, kept := strings.CutSuffix(what, " after a span")
 		dir, err := os.MkdirTemp("", "dl")
 		if err != nil {
 			t.Fatal(err)
@@ -417,13 +421,22 @@ func TestTheSendOfAUnitHasOneDeadline(t *testing.T) {
 					defer c.Close()
 					buf := make([]byte, 1<<16)
 					c.Read(buf)
-					if what == "drips its ask" {
+					if how == "drips its ask" {
 						drip(c, head)
 						return
 					}
 					io.WriteString(c, head)
+					if kept {
+						br := bufio.NewReader(c)
+						r, err := http.ReadRequest(br)
+						if err != nil {
+							return
+						}
+						io.Copy(io.Discard, r.Body)
+						io.WriteString(c, answer)
+					}
 					c.Read(buf)
-					switch what {
+					switch how {
 					case "drips":
 						drip(c, answer)
 					case "floods":
@@ -442,23 +455,28 @@ func TestTheSendOfAUnitHasOneDeadline(t *testing.T) {
 				}(c)
 			}
 		}()
+		spans := 1
+		if kept {
+			spans = 2
+		}
 		got := runTraced(t, nil, false, `
 import time
 os.environ["SEALAB_SOCKET"] = "`+socket+`"
 sealab._OTLP_TIMEOUT = 1
-t = time.monotonic()
-with sealab.span("slow"):
-    pass
+for _ in range(`+strconv.Itoa(spans)+`):
+    t = time.monotonic()
+    with sealab.span("slow"):
+        pass
 print(json.dumps({"took": time.monotonic() - t}))
 `)
 		close(stop)
 		ln.Close()
 		os.RemoveAll(dir)
 		bound := 1.5
-		if what == "floods" || what == "errs" {
+		if how == "floods" || how == "errs" {
 			bound = 0.5
 		}
-		if took, _ := got.out["took"].(float64); took > bound || strings.HasPrefix(what, "drip") && took < 0.9 {
+		if took, _ := got.out["took"].(float64); took > bound || strings.HasPrefix(how, "drip") && took < 0.9 {
 			t.Errorf("a socket that %s holds the unit's end %.2f s, want at most %.1f s, with a deadline of 1 s", what, took, bound)
 		}
 	}

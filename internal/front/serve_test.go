@@ -23,6 +23,7 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
 	"tangled.org/olix0r.net/sealab/internal/find/findtest"
 	"tangled.org/olix0r.net/sealab/internal/proxy"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // post is a stand-in's call of the address of each front's kind.
@@ -140,6 +141,79 @@ func TestAnAddressOfAnotherPathIsNotUsed(t *testing.T) {
 	}
 }
 
+// A front names each thing that keeps it from serving the address of its
+// kind, and a start with other arguments goes on with no line.
+func TestAFrontNamesWhatKeepsItFromItsAddress(t *testing.T) {
+	for name, c := range map[string]struct {
+		env    string
+		socket string
+		status int
+		line   string
+		starts bool
+	}{
+		"a variable that is no path": {
+			env: "SEALAB_PROXY_ANTHROPIC_SERVICE=/a//b", status: 2,
+			line: "SEALAB_PROXY_ANTHROPIC_SERVICE", starts: true,
+		},
+		"another protocol": {
+			env: "SEALAB_PROXY_ANTHROPIC_SERVICE=/s/responses", status: 1,
+			line: "openai.com/responses/v1", starts: true,
+		},
+		"no realm socket": {socket: "/nonexistent/sealab.sock", status: 1, line: "cannot reach the realm socket"},
+	} {
+		f := standIn(t, recorder)
+		if c.socket != "" {
+			f.socket = c.socket
+		}
+		env := append(slices.Clone(goodEnv), c.env)
+		r := f.run(t, "claude", env, "task")
+		if r.status != c.status || !strings.HasPrefix(r.stderr, "claude: ") || strings.Count(r.stderr, "\n") != 1 || !strings.Contains(r.stderr, c.line) || f.ran() {
+			t.Errorf("%s: status %d, stderr %q, harness ran %v", name, r.status, r.stderr, f.ran())
+		}
+		if name == "another protocol" && !strings.Contains(r.stderr, "anthropic.com/messages/v1") {
+			t.Errorf("%s: stderr %q names one protocol", name, r.stderr)
+		}
+		if !c.starts {
+			continue
+		}
+		if r := f.run(t, "claude", env, "--version"); r.status != 0 || r.stderr != "" || !f.ran() {
+			t.Errorf("%s, --version: status %d, stderr %q, harness ran %v", name, r.status, r.stderr, f.ran())
+		}
+	}
+}
+
+// failingCalls puts before the fixture's realm one that answers each call with
+// an error of sealab's own.
+func failingCalls(t *testing.T, realm *findtest.Stand) (socket string) {
+	t.Helper()
+	l := connecttest.New(t)
+	l.Realm(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			service.WriteError(w, service.Errorf(service.Unavailable, "the stand-in is down"))
+			return
+		}
+		realm.ServeHTTP(w, r)
+	}))
+	return l.Socket
+}
+
+// A harness that fails gets the lines about the calls that failed after it, and
+// one that ends with 0 gets none.
+func TestAFrontWritesTheNotesOfAHarnessThatFails(t *testing.T) {
+	for _, status := range []int{0, 3} {
+		for _, args := range [][]string{{"task"}, {"--version"}} {
+			f := standIn(t, "")
+			f.script(t, "claude", f.post("claude")+"exit "+strconv.Itoa(status)+"\n")
+			f.socket = failingCalls(t, f.realm)
+			r := f.run(t, "claude", goodEnv, args...)
+			noted := strings.Contains(r.stderr, "sealab-proxy: ") && strings.Contains(r.stderr, "the stand-in is down")
+			if r.status != status || noted != (status != 0) {
+				t.Errorf("%q: status %d, stderr %q", args, r.status, r.stderr)
+			}
+		}
+	}
+}
+
 // ptyPair opens a new pseudo-terminal.
 func ptyPair(t *testing.T) (master, slave *os.File) {
 	t.Helper()
@@ -235,6 +309,24 @@ fg > /dev/null
 echo $? > "$REC/status"
 `
 
+// redirectedJob is shellJob for a job with no standard stream on the terminal.
+const redirectedJob = `set -m
+"$@" </dev/null >/dev/null 2>&1
+echo $? > "$REC/stopped"
+fg > /dev/null
+echo $? > "$REC/status"
+`
+
+// backgroundJob starts its arguments as a job in the background, waits until
+// the job stops, puts it in the foreground once, and records the status.
+const backgroundJob = `set -m
+"$@" &
+while [ -z "$(jobs -ps)" ]; do sleep 0.05; done
+sleep 0.3
+fg > /dev/null
+echo $? > "$REC/status"
+`
+
 // eventually waits for the file name of the record to hold want.
 func (f *fixture) eventually(t *testing.T, name, want string) {
 	t.Helper()
@@ -287,6 +379,82 @@ func TestAnInteractiveFrontKeepsTheTerminal(t *testing.T) {
 			t.Errorf("%s: the shell did not end: %v, %s", name, ws, output())
 		}
 		f.eventually(t, "status", "7\n")
+	}
+}
+
+// A front whose standard streams are all redirected has a terminal still: Ctrl-Z
+// stops the job, and one Ctrl-C reaches the harness once.
+func TestARedirectedFrontKeepsTheJobOfItsTerminal(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is missing")
+	}
+	for _, c := range [][]string{{"claude", "-p", "x"}, {"claude", "a task"}, {"codex", "--x"}} {
+		f := standIn(t, holdHarness)
+		cmd := f.command(t, c[0], goodEnv, c[1:]...)
+		cmd.Args = append([]string{"bash", "--norc", "--noprofile", "-c", redirectedJob, "bash", cmd.Path}, c[1:]...)
+		cmd.Path = bash
+		m, output := onTerminal(t, cmd)
+		f.waitFor(t, cmd, "up")
+		io.WriteString(m, "\x03")
+		f.eventually(t, "ints", "INT\n")
+		time.Sleep(200 * time.Millisecond)
+		f.eventually(t, "ints", "INT\n")
+		io.WriteString(m, "\x1a")
+		f.eventually(t, "stopped", "147\n")
+		os.WriteFile(filepath.Join(f.rec, "go"), nil, 0o600)
+		if ws := waitStatus(t, cmd); !ws.Exited() {
+			t.Errorf("%q: the shell did not end: %v, %s", c, ws, output())
+		}
+		f.eventually(t, "status", "7\n")
+	}
+}
+
+// A harness that reads the terminal in the background stops with its front,
+// and one fg resumes both.
+func TestOneFgResumesAFrontThatReadTheTerminalInTheBackground(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is missing")
+	}
+	for _, name := range frontNames {
+		f := standIn(t, "read -r line < /dev/tty\nexit 7\n")
+		cmd := f.command(t, name, nil)
+		cmd.Path, cmd.Args = bash, []string{"bash", "--norc", "--noprofile", "-c", backgroundJob, "bash", cmd.Path}
+		m, output := onTerminal(t, cmd)
+		io.WriteString(m, "a line\n")
+		if ws := waitStatus(t, cmd); !ws.Exited() {
+			t.Errorf("%s: the shell did not end: %v, %s", name, ws, output())
+		}
+		f.eventually(t, "status", "7\n")
+	}
+}
+
+// On a terminal with tostop, a front in the background that writes its lines
+// after the harness ended writes them and ends.
+func TestAFrontThatWritesItsLastLinesInTheBackgroundEnds(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is missing")
+	}
+	f := standIn(t, "")
+	f.script(t, "claude", f.post("claude")+"exit 3\n")
+	f.socket = failingCalls(t, f.realm)
+	cmd := f.command(t, "claude", goodEnv, "--x")
+	cmd.Args = []string{"bash", "--norc", "--noprofile", "-c", `set -m
+stty tostop
+"$@" &
+wait $!
+echo $? > "$REC/status"
+`, "bash", cmd.Path, "--x"}
+	cmd.Path = bash
+	_, output := onTerminal(t, cmd)
+	if ws := waitStatus(t, cmd); !ws.Exited() {
+		t.Errorf("the shell did not end: %v, %s", ws, output())
+	}
+	f.eventually(t, "status", "3\n")
+	if !strings.Contains(output(), "the stand-in is down") {
+		t.Errorf("the terminal shows %q", output())
 	}
 }
 
