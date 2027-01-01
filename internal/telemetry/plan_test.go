@@ -292,3 +292,125 @@ func planLines(t *testing.T, db *sql.DB, query string, args ...any) []string {
 	}
 	return plan
 }
+
+// recordAnew starts a new record of the statements that run, and stops it at the
+// end of the test.
+func recordAnew(t *testing.T) {
+	recording.mu.Lock()
+	defer recording.mu.Unlock()
+	recording.on, recording.args, recording.lines = true, map[string][]any{}, map[string]map[int]bool{}
+	t.Cleanup(func() {
+		recording.mu.Lock()
+		defer recording.mu.Unlock()
+		recording.on = false
+	})
+}
+
+// unions returns the recorded queries of the exports of a path, with the
+// arguments of the first run of each.
+func unions() map[string][]any {
+	recording.mu.Lock()
+	defer recording.mu.Unlock()
+	out := map[string][]any{}
+	for query, args := range recording.args {
+		if strings.Contains(query, " UNION ") {
+			out[query] = args
+		}
+	}
+	return out
+}
+
+// recordingFixture is a fixture whose store runs on the recording driver.
+func recordingFixture(t *testing.T) *fixture {
+	t.Helper()
+	registerRecording()
+	name := storeDriver
+	storeDriver = "sqlite3_recording"
+	t.Cleanup(func() { storeDriver = name })
+	return newFixture(t, nil)
+}
+
+// A read of the exports of a path with few of them reads the index of the
+// path, and does not walk the exports of all paths. A read of a path with many
+// walks them by their sequence numbers, and sorts nothing: it ends at its
+// limit. Follow reads so with a cursor and with last.
+func TestTheReadOfAPathTakesThePlanOfItsBreadth(t *testing.T) {
+	f := recordingFixture(t)
+	for _, m := range []string{"one", "two", "three"} {
+		send(t, f.h, "/few/t1", call{m, noon, 1, 1, 1, 1})
+	}
+	s := f.s.store
+	// Above narrowMost exports of /big, which no test of a plan sends one by one.
+	if _, err := s.w.Exec(`WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?)
+		INSERT INTO export(at, path, signal, bytes, body) SELECT x, '/big/t' || (x % 100) || '/', 'traces', 2, '{}' FROM c`, narrowMost+1000); err != nil {
+		t.Fatal(err)
+	}
+	// The answers are those of either plan.
+	for body, want := range map[string]string{
+		`{"once":true,"path":"/few"}`:          "one two three",
+		`{"once":true,"path":"/few","last":2}`: "two three",
+	} {
+		if got, _ := follow(t, f.h, "/", body).whole(); strings.Join(got, " ") != want {
+			t.Errorf("Follow %s gives %q, want %q", body, got, want)
+		}
+	}
+	const (
+		byPath = "SEARCH export USING COVERING INDEX export_path"
+		bySeq  = "SEARCH export USING INTEGER PRIMARY KEY"
+	)
+	for _, counts := range []string{"without", "with"} {
+		if counts == "with" {
+			if _, err := s.w.Exec("ANALYZE"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for path, want := range map[string]string{"/none": byPath, "/few": byPath, "/big": bySeq, "/": bySeq} {
+			for _, last := range []string{"", `,"last":1`} {
+				recordAnew(t)
+				// No export is of the logs, so each read goes to its end.
+				follow(t, f.h, "/", `{"once":true,"signals":["logs"],"path":"`+path+`"`+last+`}`).whole()
+				queries := unions()
+				if len(queries) == 0 {
+					t.Fatalf("Follow of %s runs no query of the exports", path)
+				}
+				for query, args := range queries {
+					plan := strings.Join(planLines(t, s.w, query, args...), "; ")
+					if !strings.Contains(plan, want) || want == bySeq && strings.Contains(plan, "TEMP B-TREE") {
+						t.Errorf("%s ANALYZE, Follow of %s%s has the plan %q, want %q", counts, path, last, plan, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// An open Follow that got nothing of its path up to an export reads the
+// exports of its path after that one alone, at the next change of the store.
+func TestAQuietFollowDoesNotReadAgainWhatItRead(t *testing.T) {
+	f := recordingFixture(t)
+	send(t, f.h, "/other/t1", call{"before", noon, 1, 1, 1, 1})
+	fl := follow(t, f.h, "/", `{"path":"/quiet","cursor":"0"}`)
+	fl.none()
+	recordAnew(t)
+	send(t, f.h, "/other/t1", call{"change", noon, 1, 1, 1, 1})
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		queries := unions()
+		for _, args := range queries {
+			// The third argument is the sequence number after which the read
+			// takes the exports of the path.
+			if args[2] != int64(1) {
+				t.Fatalf("the read takes the exports of the path after %v, want after 1", args[2])
+			}
+		}
+		if len(queries) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the change of the store made no read")
+		}
+	}
+	send(t, f.h, "/quiet/t1", call{"mine", noon, 1, 1, 1, 1})
+	if got := models(t, fl, 1); got != "mine" {
+		t.Fatalf("the export of the path is %q, want mine", got)
+	}
+}

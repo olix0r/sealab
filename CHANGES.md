@@ -10,6 +10,14 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: Follow of a narrow path reads less of a large telemetry store
+
+### New
+
+`Follow` of a path with few exports, such as one task, or with none, no longer reads the whole export table of the telemetry store.
+On a large store, `sealab view span` and the other views that call `Follow` answer sooner.
+`Follow` with `last`, and `Follow` of a wide path such as `/`, also answer sooner.
+
 ## 2027-01-01: sealab's tools look at new names of services
 
 ### New

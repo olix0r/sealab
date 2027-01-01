@@ -254,6 +254,10 @@ SELECT trace_id, span_id, path, start, facts, seq FROM span
 WHERE speaker = '%s' AND name = '%s' AND instr(',' || facts, ',%s=') = 0 ORDER BY seq DESC LIMIT %d;`,
 	speakerSystem, otlp.ConnectionSpanName, refusedKey, maxConnections)
 
+// narrowMost is the count of the exports of a path from which a read of them
+// walks the exports of all paths by their sequence numbers (see exportsOf).
+const narrowMost = 20000
+
 // removeAtOnce is the most exports that one step of a removal reads.
 const removeAtOnce = 64
 
@@ -1237,47 +1241,90 @@ func (s *store) trace(ctx context.Context, path, traceID string, afterStart, aft
 // number, at or below the path, of an export that is gone, or 0 for none.
 // Both are of one state of the store.
 //
+// seen is a sequence number up to which the path sent no export of the signals
+// after the cursor, or 0. It returns the next one: the newest sequence number
+// up to upto when it returns fewer than limit, and else seen. It bounds the
+// exports of the path alone: an export of a server gets its call of the path
+// when the record of the connection comes, which can be after a read passed it
+// by, so the read takes those after the cursor.
+//
 // The service removes the oldest exports of all paths first, so every export
 // that the store holds comes after every one that is gone: a reader whose
 // cursor is at gone has missed nothing that is kept.
-func (s *store) after(ctx context.Context, path string, signals []string, cursor, upto int64, limit int) (seqs []int64, gone int64, err error) {
+func (s *store) after(ctx context.Context, path string, signals []string, cursor, seen, upto int64, limit int) (seqs []int64, gone, next int64, err error) {
 	from, before := span(key(path))
 	tx, err := s.r.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	defer tx.Rollback()
 	if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(upto), 0) FROM gone WHERE path >= ? AND path < ?", from, before).Scan(&gone); err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
-	query, args := exportsOf(from, before, cursor, upto, signals)
+	newest, err := last(ctx, tx)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	upto = min(upto, newest)
+	query, args, err := exportsOf(ctx, tx, from, before, cursor, seen, upto, signals)
+	if err != nil {
+		return nil, 0, 0, err
+	}
 	rows, err := tx.QueryContext(ctx, query+" ORDER BY 1 LIMIT ?", append(args, limit)...)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var seq int64
 		if err := rows.Scan(&seq); err != nil {
-			return nil, 0, err
+			return nil, 0, 0, err
 		}
 		seqs = append(seqs, seq)
 	}
-	return seqs, gone, rows.Err()
+	if len(seqs) < limit {
+		seen = upto
+	}
+	return seqs, gone, seen, rows.Err()
 }
 
 // exportsOf returns the query of the sequence numbers that after reads, with
 // its arguments: the exports of the signals that a path of the range from and
-// before sent, and those that hold a call of such a path, after cursor and up
-// to upto.
-func exportsOf(from, before string, cursor, upto int64, signals []string) (string, []any) {
+// before sent, after cursor and seen, and those that hold a call of such a
+// path, after cursor, both up to upto.
+//
+// The exports of the path have two plans, and each is slow where the other is
+// fast. The index export_path reads every export of the path, and sorts them:
+// it suits a path with few. A walk by seq ends at the limit of the query: it
+// suits a path with many, and reads the whole table for a path with none.
+// SQLite takes the walk for both, so the query names the index for a path with
+// fewer than narrowMost exports. A short range of seq needs no count.
+func exportsOf(ctx context.Context, q querier, from, before string, cursor, seen, upto int64, signals []string) (string, []any, error) {
+	own := max(cursor, seen)
+	table := "export"
+	if upto-own > narrowMost {
+		var n int
+		if err := q.QueryRowContext(ctx, "SELECT count(*) FROM (SELECT 1 FROM export INDEXED BY export_path WHERE path >= ? AND path < ? LIMIT ?)", from, before, narrowMost).Scan(&n); err != nil {
+			return "", nil, err
+		}
+		if n < narrowMost {
+			table += " INDEXED BY export_path"
+		}
+	}
 	in := "signal IN (?" + strings.Repeat(", ?", len(signals)-1) + ")"
-	args := []any{from, before, cursor, upto}
+	args := []any{from, before, own, upto}
 	for _, sig := range signals {
 		args = append(args, sig)
 	}
-	return "SELECT seq FROM export WHERE path >= ? AND path < ? AND seq > ? AND seq <= ? AND " + in +
-		" UNION SELECT e.seq FROM served v JOIN export e ON e.seq = v.seq WHERE v.caller >= ? AND v.caller < ? AND v.seq > ? AND v.seq <= ? AND e." + in, append(args, args...)
+	args = append(args, from, before, cursor, upto)
+	for _, sig := range signals {
+		args = append(args, sig)
+	}
+	// The second part selects v.seq and joins with CROSS JOIN, so that it reads
+	// served in the order of seq and ends at the limit. With e.seq it sorts
+	// each row after the cursor, and with export first it reads every export.
+	return "SELECT seq FROM " + table + " WHERE path >= ? AND path < ? AND seq > ? AND seq <= ? AND " + in +
+		" UNION SELECT v.seq FROM served v CROSS JOIN export e ON e.seq = v.seq WHERE v.caller >= ? AND v.caller < ? AND v.seq > ? AND v.seq <= ? AND e." + in, args, nil
 }
 
 // before returns the cursor that starts the answer of Follow with the nth
@@ -1286,8 +1333,13 @@ func exportsOf(from, before string, cursor, upto int64, signals []string) (strin
 // sequence numbers alone.
 func (s *store) before(ctx context.Context, path string, signals []string, n int) (cursor int64, err error) {
 	from, upto := span(key(path))
-	query, args := exportsOf(from, upto, 0, math.MaxInt64, signals)
-	err = s.r.QueryRowContext(ctx, "SELECT seq - 1 FROM ("+query+") ORDER BY seq DESC LIMIT 1 OFFSET ?", append(args, n-1)...).Scan(&cursor)
+	query, args, err := exportsOf(ctx, s.r, from, upto, 0, 0, math.MaxInt64, signals)
+	if err != nil {
+		return 0, err
+	}
+	// The order and the limit are those of the union itself: a query around it
+	// makes SQLite read the whole union.
+	err = s.r.QueryRowContext(ctx, "SELECT seq - 1 FROM ("+query+" ORDER BY 1 DESC LIMIT 1 OFFSET ?)", append(args, n-1)...).Scan(&cursor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
