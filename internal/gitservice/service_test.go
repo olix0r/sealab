@@ -608,3 +608,144 @@ func TestFetchRefusesANameThatIsNoRef(t *testing.T) {
 }
 
 var discardLog = slog.New(slog.DiscardHandler)
+
+// forwardOnly is a world whose service pushes each ref, and fast-forwards
+// alone those that patterns name. The remote holds two at main, and one is its
+// parent.
+func forwardOnly(t *testing.T, patterns ...string) (w *world, one, two string) {
+	t.Helper()
+	w = newWorldOf(t, Config{Allow: []string{"refs/*"}, ForwardOnly: patterns})
+	one = w.at("refs/heads/main")
+	two = w.commit("two")
+	sh(t, w.env, w.outside, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	return w, one, two
+}
+
+// child commits text on parent in the outside clone.
+func (w *world) child(parent, text string) string {
+	w.t.Helper()
+	sh(w.t, w.env, w.outside, "checkout", "--quiet", "--detach", parent)
+	return w.commit(text)
+}
+
+func TestPushRefusesAMoveOfAForwardOnlyRefThatIsNoFastForward(t *testing.T) {
+	w, one, two := forwardOnly(t, "refs/heads/main", "refs/tags/*")
+	side := w.child(one, "side")
+	sh(t, w.env, w.outside, "tag", "-a", "-m", "v1", "v1", one)
+	sh(t, w.env, w.outside, "push", "--quiet", "origin", "v1")
+	v1 := w.at("refs/tags/v1")
+	sh(t, w.env, w.outside, "tag", "-a", "-m", "v2", "v2", two)
+	v2 := sh(t, w.env, w.outside, "rev-parse", "v2")
+	w.post("/r", "Refs", strings.NewReader("{}"))
+	for name, c := range map[string]struct {
+		u    update
+		want string
+	}{
+		"a rewind":                 {update{two, one, "refs/heads/main"}, "no fast-forward"},
+		"a commit beside the tip":  {update{two, side, "refs/heads/main"}, "no fast-forward"},
+		"an old that no one holds": {update{strings.Repeat("ab", 20), two, "refs/heads/main"}, "has no commit"},
+		"a tag that takes a newer": {update{v1, v2, "refs/tags/v1"}, "no commit"},
+	} {
+		var body bytes.Buffer
+		writeUpdates(&body, []update{c.u, {zeroID, side, "refs/heads/other"}})
+		if err := writeBundle(context.Background(), w.env, filepath.Join(w.outside, ".git"), &body,
+			[]head{{c.u.New, c.u.Ref}, {side, "refs/heads/other"}}, []string{two}); err != nil {
+			t.Fatal(err)
+		}
+		resp := w.post("/r", "Push", &body)
+		var e struct {
+			service.Error
+			Refs []pushed
+		}
+		decode(t, resp, &e)
+		if resp.StatusCode != 400 || e.Code != service.InvalidArgument || !strings.Contains(e.Message, c.u.Ref) ||
+			!strings.Contains(e.Message, "--forward-only") || !strings.Contains(e.Message, c.want) {
+			t.Errorf("%s: %d %+v", name, resp.StatusCode, e)
+		}
+		if w.at("refs/heads/main") != two || w.at("refs/tags/v1") != v1 || w.at("refs/heads/other") != "" {
+			t.Fatalf("%s: the remote changed: main %s, v1 %s, other %q", name, w.at("refs/heads/main"), w.at("refs/tags/v1"), w.at("refs/heads/other"))
+		}
+	}
+}
+
+func TestPushFastForwardsAndMakesAForwardOnlyRef(t *testing.T) {
+	w, one, two := forwardOnly(t, "refs/heads/*")
+	three := w.commit("three")
+	out := w.pushOf([]update{{two, three, "refs/heads/main"}, {zeroID, one, "refs/heads/new"}}, two)
+	if !out.Refs[0].Landed || !out.Refs[1].Landed || w.at("refs/heads/main") != three || w.at("refs/heads/new") != one {
+		t.Fatalf("%+v, main %s, new %q", out.Refs, w.at("refs/heads/main"), w.at("refs/heads/new"))
+	}
+	// A ref that the caller takes as new, and that the remote holds, stays.
+	out = w.pushOf([]update{{zeroID, one, "refs/heads/main"}}, three)
+	if out.Refs[0].Landed || w.at("refs/heads/main") != three {
+		t.Errorf("%+v, main %s", out.Refs, w.at("refs/heads/main"))
+	}
+}
+
+func TestPushMovesARefThatForwardOnlyDoesNotNameInAnyWay(t *testing.T) {
+	w, one, two := forwardOnly(t, "refs/heads/main")
+	sh(t, w.env, w.outside, "push", "--quiet", "origin", two+":refs/heads/dev")
+	out := w.pushOf([]update{{two, one, "refs/heads/dev"}}, two)
+	if !out.Refs[0].Landed || w.at("refs/heads/dev") != one || w.at("refs/heads/main") != two {
+		t.Errorf("%+v", out.Refs)
+	}
+}
+
+// The remote moves the ref after the caller read OLD, which is all that the
+// service's check reads: before git reads the remote for the push, where the
+// lease holds, and after, where the remote's own update holds. Its hook runs
+// there.
+func TestAForwardOnlyRefThatMovesBeforeThePushLandsStays(t *testing.T) {
+	for _, when := range []string{"before the push", "during the push"} {
+		t.Run(when, func(t *testing.T) {
+			w, one, two := forwardOnly(t, "refs/heads/main")
+			side := w.child(one, "side")
+			sh(t, w.env, w.outside, "push", "--quiet", "origin", side+":refs/heads/side")
+			three := w.child(two, "three")
+			w.post("/r", "Refs", strings.NewReader("{}"))
+			body := w.pushBody([]update{{two, three, "refs/heads/main"}}, two)
+			if when == "during the push" {
+				hook := "#!/bin/sh\nunset GIT_QUARANTINE_PATH\nexec git update-ref refs/heads/main " + side + "\n"
+				if err := os.WriteFile(filepath.Join(w.remote, "hooks", "pre-receive"), []byte(hook), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				sh(t, w.env, w.remote, "update-ref", "refs/heads/main", side)
+			}
+			var out pushOutput
+			decode(t, w.post("/r", "Push", body), &out)
+			if len(out.Refs) != 1 || out.Refs[0].Landed || w.at("refs/heads/main") != side {
+				t.Errorf("%+v, main %s, want %s", out.Refs, w.at("refs/heads/main"), side)
+			}
+		})
+	}
+}
+
+// git takes a name that the remote lacks for a ref whose name ends in it, and
+// gives a ref of a push the lease of another whose name ends the other's.
+func TestPushMovesNoForwardOnlyRefByAnotherName(t *testing.T) {
+	w, one, two := forwardOnly(t, "refs/tags/*", "refs/remotes/*")
+	side := w.child(one, "side")
+	sh(t, w.env, w.outside, "push", "--quiet", "origin", two+":refs/tags/refs/heads/a", two+":refs/a/x", two+":refs/remotes/refs/a/x")
+	out := w.pushOf([]update{{two, one, "refs/heads/a"}}, two)
+	if out.Refs[0].Landed || w.at("refs/tags/refs/heads/a") != two {
+		t.Errorf("a name that the remote lacks: %+v, the tag is at %s", out.Refs, w.at("refs/tags/refs/heads/a"))
+	}
+	w.pushOf([]update{{two, two, "refs/a/x"}, {one, side, "refs/remotes/refs/a/x"}}, two)
+	if got := w.at("refs/remotes/refs/a/x"); got != two {
+		t.Errorf("the lease of another ref: the ref is at %s, want %s", got, two)
+	}
+}
+
+func TestTheServiceStatesAndChecksItsForwardOnlyPatterns(t *testing.T) {
+	w, _, _ := forwardOnly(t, "refs/heads/main")
+	d := servicetest.Check(t, w.h, "git.test")
+	if said := d.Endpoints[2].Description; !strings.Contains(said, "Except a ref that matches refs/heads/main: it moves by a fast-forward alone") {
+		t.Errorf("the description of Push: %q", said)
+	}
+	c := w.svc.c
+	c.ForwardOnly = []string{"heads/main"}
+	if _, err := New(c); err == nil || !strings.Contains(err.Error(), "heads/main") {
+		t.Errorf("New with a pattern that is no ref: %v", err)
+	}
+}

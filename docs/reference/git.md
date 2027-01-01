@@ -16,7 +16,8 @@ Its description states the protocol `sealab.olix0r.net/git/v1` (the constant `gi
   `OLD` is the ID that the caller expects at the remote, or 40 zeros for a ref that must not exist.
   The service refuses the entire push if any ref is outside its configuration, and the error message names the ref and the patterns.
   The service also refuses the entire push if the body exceeds its limit, if a `NEW` ID is not a head of the bundle, if the copy lacks a bundle prerequisite, if `git index-pack --strict` refuses the bundle's pack, or if bytes follow the pack.
-  Otherwise, the service pushes each ref to the remote with a lease on `OLD`: a ref lands only when the remote has `OLD`, and then it can move in any way.
+  The service also refuses the entire push if a ref that `--forward-only` names would move by anything but a fast-forward (see "A ref that only goes forward").
+  Otherwise, the service pushes each ref to the remote with a lease on `OLD`: a ref lands only when the remote has `OLD`, and then a ref that `--forward-only` does not name can move in any way.
   The response reports for each ref whether it landed or why it did not.
 
 A bundle uses git's version 2 bundle format, as defined in `gitformat-bundle(5)`.
@@ -42,6 +43,22 @@ Nothing from a push enters the copy; the next `Refs` call fetches what landed fr
 
 Concurrent calls keep the copy intact.
 The service fetches into the copy under a single lock; each push writes its pack into its own quarantine and pushes to the remote by its URL, which does not write any ref in the copy.
+
+### A ref that only goes forward
+
+A ref that a pattern of `--forward-only` matches moves by a fast-forward alone: `OLD` and `NEW` are commits, and the history of `NEW` holds `OLD`.
+So a tag object never moves, and neither does a tag of a tree or a blob.
+With an `OLD` of 40 zeros, the push can make the ref, and moves no ref that exists.
+The caller's force and lease change nothing in this.
+
+The service checks `OLD` against `NEW`, and it reads no ref of the remote for the check.
+The lease on `OLD` holds the check until the ref moves: git refuses the push when the remote no longer has `OLD`, and the remote replaces `OLD` by `NEW` in one step, which fails when the ref moved after git read it.
+
+git takes a ref name that the remote lacks, such as `refs/heads/a`, for a ref whose name ends in it, such as `refs/tags/refs/heads/a`.
+With `--forward-only`, the service gives git a lease of no value on each such name too, so a push moves no ref but those that it names.
+
+The pattern matches the name that the push gives.
+A symbolic ref at the remote is another name for its target: when one points to a forward-only ref and `--allow` matches it, name it with `--forward-only` too.
 
 ## The helper
 
@@ -103,6 +120,7 @@ bin/sealab realm new top --bind /git=/git/sealab --volume src:src --workdir /vol
 - If the realm `svc` or `svc/git` already exists, use `realm bind` instead of `realm new` to give it the word and the tether, such as `bin/sealab realm bind svc --image git --tether /net/git`.
 - The realm `svc/git` owns the two volumes and lends them to `svc/git/sealab`, because tasks in a realm do not receive volumes that the realm owns.
 - The realm `svc/git/sealab` has the key, so do not give it any other name or run any other task in it.
+  `docs/reference/volumes.md`, "A secret for a daemon", gives the rules for such a realm.
 - The tether reaches only port 22 on the host.
   The task finds the host at `host.sealab.internal`, so `--address` passes that name to SSH while the remote stays as written.
 - For a remote on another host, point the tether at that host, such as `out tcp to example.org:22`, and omit `--address`.
@@ -134,7 +152,10 @@ The program requires `--name`, `--state`, and `--remote`.
   A pattern is a full ref name, such as `refs/heads/main`, or a name with a single `*` that matches any sequence of characters (including `/`), as in a git refspec pattern.
   Each pattern starts with `refs/`.
   Without any pattern, the service does not push any refs.
-  To let the service update `main` in a repository, pass `--allow refs/heads/main`.
+  To let the service update `main` in a repository, pass `--allow refs/heads/main`, and keep `main` from a rewind with `--forward-only refs/heads/main`.
+- `--forward-only PATTERN` can be repeated, and takes the patterns that `--allow` takes.
+  A ref that such a pattern matches moves by a fast-forward alone (see "A ref that only goes forward").
+  The flag lets no caller push a ref: `--allow` does that.
 - `--max-push BYTES` sets the maximum number of bytes the service reads for a push, with a default of 67108864 (64 MiB).
   The service refuses any larger push, and the error message names the limit.
 - `--timeout DURATION` ends a call after the given duration, even while its body is still transferring, with a default of 10m.

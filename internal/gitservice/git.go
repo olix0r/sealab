@@ -114,9 +114,9 @@ func gitCommand(ctx context.Context, env []string, dir string, args ...string) *
 func gitError(verb string, err error, stderr string) error {
 	msg := oneLine(stderr, 600)
 	if msg == "" {
-		return fmt.Errorf("git %s: %v", verb, err)
+		return fmt.Errorf("git %s: %w", verb, err)
 	}
-	return fmt.Errorf("git %s: %v: %s", verb, err, msg)
+	return fmt.Errorf("git %s: %w: %s", verb, err, msg)
 }
 
 // oneLine joins the lines of s that are not blank with "; ", with each run of

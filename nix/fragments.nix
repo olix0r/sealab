@@ -328,9 +328,14 @@ in
   # a task every two minutes that renews a login within its margin, with
   # the image of the word `agy-login`. A person makes the first login with that
   # image (`docs/reference/install.md`, "A fragment").
+  #
+  # `access` is a second directory of the host, for the access file, which
+  # holds no token that renews the login. With it, the daemon of the renewal
+  # writes that file, and the service has this directory and not `secret`.
   antigravity =
     {
       secret,
+      access ? null,
       name ? "antigravity",
       realm ? name,
     }:
@@ -377,12 +382,15 @@ in
           ];
           inherit (out.realm) networks;
           tethers = out.realm.tethers ++ outLogin.realm.tethers;
-          directories."${name}.key" = secret;
+          directories = {
+            "${name}.key" = secret;
+          }
+          // lib.optionalAttrs (access != null) { "${name}.access" = access; };
           realms.${realm} = {
             bind = spans config lib;
             images = [ "antigravity" ];
             inherit (out.realm) tethers networks;
-            volumes = [ "${name}.key:key:ro" ];
+            volumes = [ "${name}.${if access == null then "key" else "access"}:key:ro" ];
             daemons.${realm} = {
               image = "antigravity";
               inherit (out.daemon) network;
@@ -398,12 +406,15 @@ in
           realms."${realm}-login" = {
             images = [ "agy-login" ];
             inherit (outLogin.realm) tethers networks;
-            volumes = [ "${name}.key:key" ];
+            volumes = [ "${name}.key:key" ] ++ lib.optional (access != null) "${name}.access:access";
             daemons.renew = {
               image = "agy-login";
               inherit (outLogin.daemon) network;
               cron = "*/2 * * * *";
-              env.SEALAB_AGY_LOGIN_DIR = "/vol/key";
+              env = {
+                SEALAB_AGY_LOGIN_DIR = "/vol/key";
+              }
+              // lib.optionalAttrs (access != null) { SEALAB_AGY_ACCESS_DIR = "/vol/access"; };
               args = [
                 "sealab-agy-login"
                 "--renew"

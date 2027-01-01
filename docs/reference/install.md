@@ -581,6 +581,18 @@ The task does nothing if the login lasts more than 230 seconds, and runs as root
 Until a login exists, each task logs that there is none to renew; `sealab task list --realm svc/antigravity-login` lists the tasks, and `sealab task output` shows a task's output.
 If renewal keeps failing on a working network, create a new login with the same command.
 
+The optional `access` of the fragment is a second directory like `secret`, for the access file, which holds no token that renews the login (`docs/reference/inference.md`, "The renewal"):
+
+```
+(sealab.lib.fragments.antigravity {
+  secret = "/home/me/.config/sealab/secrets/antigravity";
+  access = "/home/me/.config/sealab/secrets/antigravity-access";
+})
+```
+
+With it, the `renew` daemon writes the access file, and the service mounts that directory alone, so it serves once `renew` has run after the first login.
+If `svc/antigravity` and `svc/antigravity-login` exist when you add `access`, switch, remove both with `sealab realm remove`, and restart the unit with `systemctl --user restart sealab-apply`, because a switch adds no mount to a realm that exists.
+
 A fragment of an inference service brings its harness.
 Each agent image in the description includes the harnesses listed in `harnesses`: `anthropic` adds `claude`, `openai` adds `codex`, and `antigravity` adds `agy`.
 With one fragment, the images include one harness; with all three fragments, they include all three.

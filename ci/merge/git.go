@@ -100,16 +100,17 @@ func (m *mirror) fetch(ctx context.Context) error {
 	return err
 }
 
-// push moves branch at the remote to commit. lease is what
-// --force-with-lease takes, or empty for a push that may rewind the branch.
-func (m *mirror) push(ctx context.Context, commit, branch, lease string) error {
+// push moves branch at the remote to commit. With force, it may rewind the
+// branch. Without, git refuses a move that is no fast-forward. A lease does not
+// do that: with one, git rewinds a branch that holds what the lease names.
+func (m *mirror) push(ctx context.Context, commit, branch string, force bool) error {
 	ctx, cancel := context.WithTimeout(ctx, m.limit)
 	defer cancel()
-	force := "--force"
-	if lease != "" {
-		force = "--force-with-lease=refs/heads/" + branch + ":" + lease
+	ref := commit + ":refs/heads/" + branch
+	if force {
+		ref = "+" + ref
 	}
-	_, err := m.run(ctx, "", "push", "-q", force, m.remote, commit+":refs/heads/"+branch)
+	_, err := m.run(ctx, "", "push", "-q", m.remote, ref)
 	return err
 }
 
@@ -117,25 +118,6 @@ func (m *mirror) push(ctx context.Context, commit, branch, lease string) error {
 func (m *mirror) resolve(ctx context.Context, rev string) (string, error) {
 	out, err := m.run(ctx, "", "rev-parse", "--verify", "--quiet", rev+"^{commit}")
 	return strings.TrimSpace(out), err
-}
-
-// commits gives the number of commits whose ids start with prefix.
-func (m *mirror) commits(ctx context.Context, prefix string) (int, error) {
-	out, err := m.run(ctx, "", "rev-parse", "--disambiguate="+prefix)
-	if err != nil {
-		return 0, err
-	}
-	n := 0
-	for id := range strings.Lines(out) {
-		kind, err := m.run(ctx, "", "cat-file", "-t", strings.TrimSpace(id))
-		if err != nil {
-			return 0, err
-		}
-		if strings.TrimSpace(kind) == "commit" {
-			n++
-		}
-	}
-	return n, nil
 }
 
 // holds says whether the history of rev has commit.

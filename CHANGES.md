@@ -48,6 +48,43 @@ podman images --format '{{.Repository}}:{{.Tag}}' | grep '^localhost/sealab-boun
 The command of "The daemons" in `sealab skill upgrade` needs the names that the newer Runner gives.
 After the step back, restart each daemon whose task started before it.
 
+## 2026-12-31: the renewal of the login of `agy` can write an access file beside the login
+
+### New
+
+When `SEALAB_AGY_ACCESS_DIR` names a directory, each run of `sealab-agy-login` keeps an access file there, at the name `antigravity-oauth-token`.
+The access file holds `auth_method`, `token.access_token` and `token.expiry` of the login, and nothing else.
+`sealab-svc-antigravity` serves from it, so the service needs no view of the token that renews the login.
+A run writes the login first and the access file second, and the next run repairs an access file that is missing or differs from the login.
+Without the variable, the program does what it did before.
+With Nix, give the `antigravity` fragment a second directory, `access`, to turn this on.
+
+### Do
+
+Nothing, when you keep one directory.
+To use two, build the image of the renewal again, give the renewal the second directory, and give the service that directory in place of the directory of the login.
+A realm gets its volumes when it is made, so remove the realms of the service and of the renewal and make them again.
+With the Nix fragment, set `access`, switch, remove `svc/antigravity` and `svc/antigravity-login`, and restart `sealab-apply` (`docs/reference/install.md`, "A fragment").
+
+### Going back
+
+An older `sealab-agy-login` writes no access file.
+Before you go back, give the service the directory of the login again.
+
+## 2026-12-31: the git service can refuse a rewind of the refs that `--forward-only` names
+
+### New
+
+`sealab-svc-git` takes `--forward-only PATTERN`, which may repeat and takes the patterns that `--allow` takes.
+A push of a ref that such a pattern matches lands only when it is a fast-forward from a commit to a commit, or when the ref does not exist at the remote.
+The service refuses any other push of the ref, also a forced one, and the remote does not change.
+The option lets no caller push a ref: `--allow` does that.
+Without the option, the service pushes as before.
+
+### Do
+
+To keep `main` from a rewind, give the service that may push it `--forward-only refs/heads/main`.
+
 ## 2026-12-31: the tests leave no podman volume behind
 
 ### New

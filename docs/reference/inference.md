@@ -147,6 +147,7 @@ After you rename the new file into place, the service sends the new key starting
 This works because the volume is the key's directory: mounting only the file pins the old file until a restart.
 Writing a new key directly into the same file, as in the second command above, creates a window during which calls fail; renaming leaves no such window.
 Nothing protects the key at rest: anyone who can read the file as the host user has the key.
+`docs/reference/volumes.md`, "A secret for a daemon", says which realms can reach it.
 
 ## The count of tokens
 
@@ -410,7 +411,7 @@ The steps for logging in and renewing the login appear at the end of this sectio
 
 - The command is `sealab-svc-antigravity --name SERVICE --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   It has no `--kind` flag: the login is the only credential kind, and the service does not use an API key.
-  `--key` names the login file written by `agy`.
+  `--key` names the login file written by `agy`, or the access file of that login ("The renewal").
 - The service declares `google.com/antigravity/v1` and provides the six endpoints listed for the `antigravity` kind in the table of `docs/reference/agents.md`, "The proxy".
 
   Each endpoint goes to the corresponding path in that table at `https://daily-cloudcode-pa.googleapis.com`, the service's only origin.
@@ -424,6 +425,7 @@ The steps for logging in and renewing the login appear at the end of this sectio
   `agy models` renews a unified login only when that session file is present; without it, `agy` says "Please sign in" and does not make a call.
   `agy` sends `X-Aicode-Account-Track: consumer` only when its login has `"unified":true`.
   `sealab-agy-login` places either kind under the single name `antigravity-oauth-token` in the secret directory, and the service reads that name.
+  With an access directory, the service reads the access file of the same name there instead ("The renewal").
   The service reads only three fields on each call (`auth_method`, `token.access_token`, and `token.expiry`), and never writes to the file or renews the login.
   When `agy` renews the login, it puts a new mode 0600 file in its place, which serves starting with the next call.
   The file can be at most 64 KiB.
@@ -468,6 +470,8 @@ The steps below apply to a host that builds its images from the Containerfiles.
 The `sealab-agy-login` program in the agent image (see `docs/reference/agents.md`, "The agent image") creates and renews the login.
 It runs `agy` with a private home directory and writes the login into the secret directory as a new mode 0600 file before renaming it into place, so the service never reads a partial file.
 The directory contains only the login file.
+To keep the token that renews the login out of the service's view, use a second directory for an access file ("The renewal").
+The login steps stay the same, because the next run of the renewal writes the access file.
 
 1. Create a directory with mode 0700 at an absolute path: `mkdir -p -m 0700 ~/.config/sealab/secrets/antigravity`.
    The steps below call it `DIR`.
@@ -531,6 +535,38 @@ bin/sealab daemon new renew --realm antigravity-login --cron '*/2 * * * *' --env
 Run `bin/sealab task list --realm antigravity-login` to list the tasks, and `bin/sealab task output --realm antigravity-login TASK` to view a task's output line.
 Each start runs on a scheduled minute, so the program's 230-second margin holds.
 On a host that makes no tether, give the realm a network instead ("The network").
+
+When `SEALAB_AGY_ACCESS_DIR` names a second directory, each run of `sealab-agy-login` keeps an access file there, at the name `antigravity-oauth-token`.
+The access file holds `auth_method`, `token.access_token` and `token.expiry` of the login, and nothing else.
+The service serves from it, so it needs no view of the directory of the login, which holds the token that renews the login.
+The program writes the login first and the access file second, as a new mode 0600 file that it renames into place.
+Under `--renew`, it also writes the access file before it looks at the age of the login.
+So the next run repairs an access file that is missing or differs from the login, and a login that a person made reaches the service.
+A run writes no file that is already equal.
+The program writes no access file from a login in which one of the three members is missing or is not a string.
+It exits with one line when it cannot write the access file, and a failed write does not stop a renewal of the login.
+It refuses to run when the two directories are the same.
+Without the variable, the program writes the login alone.
+
+To use two directories, create the second one with mode 0700: `mkdir -p -m 0700 ~/.config/sealab/secrets/antigravity-access`.
+The renewal mounts both directories writable, and the service mounts the access directory alone.
+If the two realms of the steps above exist, remove them first with `bin/sealab realm remove antigravity` and `bin/sealab realm remove antigravity-login`, because a realm gets its volumes when it is made.
+Then build the image of the renewal again from a new agent image, and start the renewal:
+
+```
+bin/sealab volume new antigravity.access --dir ~/.config/sealab/secrets/antigravity-access
+bin/sealab realm new antigravity-login --image login=agy-login --tether /net/antigravity-login --volume antigravity.key:key --volume antigravity.access:access
+bin/sealab daemon new renew --realm antigravity-login --cron '*/2 * * * *' --env SEALAB_AGY_LOGIN_DIR=/vol/key --env SEALAB_AGY_ACCESS_DIR=/vol/access login -- sealab-agy-login --renew
+```
+
+When a run of the renewal has written the access file, start the service:
+
+```
+bin/sealab realm new antigravity --image svc=antigravity --tether /net/antigravity --volume antigravity.access:key:ro --bind /telemetry/write
+bin/sealab daemon new antigravity --realm antigravity --serve antigravity svc -- --name antigravity --key /vol/key/antigravity-oauth-token
+```
+
+The root's bind of `/antigravity` from the steps above stays.
 
 `sealab-agy-login` unsets `CLOUD_CODE_URL` before running `agy`, so `agy` connects to Google instead of the proxy address.
 It sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so `agy` does not fetch releases of itself.

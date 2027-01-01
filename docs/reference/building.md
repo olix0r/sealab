@@ -578,12 +578,12 @@ It serves one name with three endpoints. Run `sealab service describe` on the na
 
 | Endpoint | What it does |
 |---|---|
-| `Merge` | Takes `branch`, `commit` (a full or short ID), `message`, `author` (`Name <address>`), and `host_checked`. It joins the line, and keeps the call open until there is an answer |
+| `Merge` | Takes `branch`, `commit` (the full ID), `message`, `author` (`Name <address>`), and `host_checked`. It joins the line, and keeps the call open until there is an answer |
 | `List` | Returns the try under way and its step, the branches that wait in order, and the latest answers |
 | `Drop` | Takes the branch of `commit` out of the line, or ends its try. It cannot end the run of the gate, and says so |
 
 ```
-sealab service call /merge/Merge branch=dev/x commit=3f9c2a1b message='x: what it does'
+sealab service call /merge/Merge branch=dev/x commit=3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345 message='x: what it does'
 sealab service call /merge/List
 sealab service call /merge/Drop commit=3f9c2a1b
 ```
@@ -606,6 +606,9 @@ To learn the answer after a call broke, call `Merge` again with the same commit.
 You get the kept answer while `main` is where that answer left it, and else the queue tries the commit anew.
 
 The queue takes the commit that the caller names, also when the branch moved since. The commit must be on a branch of the remote.
+`Merge` takes the full ID of the commit alone, and refuses a shorter one before it fetches.
+A branch can come to hold another commit with the same first digits, which the caller never read.
+`Drop` lands nothing, and also takes a short ID.
 A commit that `main` already holds is `merged` at once.
 A commit that holds the tip of `main` lands as it is.
 Else the queue makes a merge commit, with the tip of `main` as the first parent and `message` as the message.
@@ -619,9 +622,16 @@ The rule holds only when the head of the file is the same on both sides, and eac
 Each other conflict goes back to the caller.
 The queue joins commits in a bare copy of the remote, so it runs no code of a branch.
 
-The queue pushes the joined commit to the working branch, `dev/merge`, and calls `Check` of the gate with its ID.
-When the gate passes, it pushes that commit to `main` with a lease on the tip that it joined with.
-`main` only goes forward. When `main` moved in the meantime, the try starts again from the new `main`, and the branch keeps its place.
+The queue pushes the joined commit to the working branch, `queue/try`, and calls `Check` of the gate with its ID.
+Each realm of a team may push `dev/*`.
+The working branch is outside `dev/*`, so that no such realm can move it from under the gate and stall the queue.
+When the gate passes, it fetches again, and pushes that commit to `main` with no force and no lease.
+`main` only goes forward: git refuses a push that is no fast-forward. When `main` moved in the meantime, the try starts again from the new `main`, and the branch keeps its place.
+A push that fails tells nothing by itself, so the queue fetches. When the fetch fails, the remote does not answer, and the queue waits. When the tip of `main` is not the one that the queue joined with, `main` moved.
+The queue does not see a move of `main` to a commit that the joined commit holds, when it comes after that last fetch and before git reads the remote for the push.
+The push then lands, and takes no commit out of `main`.
+When that move was a rewind, the push puts back what the rewind took out.
+When `main` moves after git reads the remote for the push, git refuses the push.
 
 While the gate or the remote is away, the try waits, and `trouble` of `List` says why.
 The queue also waits while the git service refuses a push. `Drop` ends such a wait.
@@ -634,7 +644,8 @@ The line holds at most 64 branches, and the queue keeps the last 200 answers.
 ### Setup of the queue
 
 The queue runs in the realm `sealab/ci/merge`, with `/ci/gate` and a git service.
-The git service must allow the branch that `--main` names and the working branch, as with `--allow refs/heads/main --allow 'refs/heads/dev/*'` (`docs/reference/git.md`).
+The git service must allow the branch that `--main` names and the working branch, as with `--allow refs/heads/main --allow refs/heads/queue/try` (`docs/reference/git.md`).
+Give it `--forward-only refs/heads/main` too, so that no push through it rewinds `main`.
 
 **A realm that holds the queue's name can move `main`, so lend the name with care.**
 The commands below give it to `sealab` as `/merge`, outside `/ci`, so a realm that holds `/ci` does not get it.
@@ -651,11 +662,11 @@ sealab daemon new merge --realm sealab/ci/merge --serve merge dev -- /vol/state/
 sealab realm bind sealab --bind /merge=./ci/merge/merge
 ```
 
-To try the queue on another branch, make the branch at the remote, and add `--main dev/merge-trial` to the arguments of the daemon.
+To try the queue on another branch, make the branch at the remote, and add `--main dev/merge-trial --try dev/merge-trial-try` to the arguments of the daemon.
 A git service that allows `dev/*` alone is enough for that.
 
 The program requires `--name`, the name it serves, and `--state`, its state directory.
-`--remote` is the git remote (`sealab::git` by default), `--gate` the name of the gate (`/ci/gate` by default), `--main` the branch that the queue moves (`main` by default), and `--try` the working branch (`dev/merge` by default).
+`--remote` is the git remote (`sealab::git` by default), `--gate` the name of the gate (`/ci/gate` by default), `--main` the branch that the queue moves (`main` by default), and `--try` the working branch (`queue/try` by default).
 Each try can rewind the working branch, so give it no other use, and give each queue its own.
 
 The state directory contains the line, the step under way, and the answers.
@@ -866,7 +877,7 @@ A commit that changes those values produces a new image, and running `nix run .#
 
 `nix run .#work-env -- --text TRACK` prints the realm text and does nothing else.
 The text specifies the exact state of `sealab/TRACK`: any variable, word, or volume that the realm has but the text omits is removed.
-To see what an existing realm has, run `sealab task run --realm sealab IMAGE -- sealab realm apply --print`.
+To see what an existing realm has, run `sealab realm show sealab/TRACK` on the host.
 
 The command exits with status 3 if any difference remains, and lists each remaining difference:
 

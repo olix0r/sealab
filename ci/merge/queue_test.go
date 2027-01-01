@@ -118,7 +118,7 @@ func newHarness(t *testing.T) *harness {
 	h.commit("main", map[string]string{"a.go": "package a\n\nconst A = 1\n", "CHANGES.md": head + "## one\n\nOne.\n"})
 	linker := connecttest.New(t)
 	linker.Serve("/ci/gate", "h2c", h.gate)
-	h.cfg = config{Name: "merge", State: t.TempDir(), Remote: h.remote, Gate: "/ci/gate", Main: "main", Try: "dev/merge", Socket: linker.Socket}
+	h.cfg = config{Name: "merge", State: t.TempDir(), Remote: h.remote, Gate: "/ci/gate", Main: "main", Try: "queue/try", Socket: linker.Socket}
 	h.start()
 	// A hook that still holds a push ends with the test.
 	t.Cleanup(func() { h.release("hold-pre"); h.release("hold-post") })
@@ -279,11 +279,11 @@ func TestABranchThatHoldsMainLandsAsItself(t *testing.T) {
 	id := h.commit("dev/x", map[string]string{"x.go": "package a\n"})
 	// The queue takes the commit that the caller named, not the branch's tip.
 	h.commit("dev/x", map[string]string{"later.go": "package a\n"})
-	a := h.merge(mergeInput{Commit: id[:8]})
+	a := h.merge(mergeInput{Commit: id})
 	if a.Result != merged || a.Commit != id || a.Main != id || a.Branch != "dev/x" || h.tip("main") != id {
 		t.Errorf("%+v, main %s", a, h.tip("main"))
 	}
-	if !slices.Equal(h.gate.calls(), []string{id}) || h.tip("dev/merge") != id {
+	if !slices.Equal(h.gate.calls(), []string{id}) || h.tip("queue/try") != id {
 		t.Errorf("the gate ran %v", h.gate.calls())
 	}
 }
@@ -320,7 +320,7 @@ func TestAFailedGateLeavesMain(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 	// A caller that asks again gets the kept answer while main is where it was.
-	if again := h.merge(mergeInput{Commit: id[:10], Message: "x"}); again.Result != failed || len(h.gate.calls()) != 1 {
+	if again := h.merge(mergeInput{Commit: id, Message: "x"}); again.Result != failed || len(h.gate.calls()) != 1 {
 		t.Errorf("%+v, %d calls", again, len(h.gate.calls()))
 	}
 	h.commit("main", map[string]string{"more.go": "package a\n"})
@@ -368,8 +368,8 @@ func TestAMainThatMovesDuringTheRunStartsTheTryAgain(t *testing.T) {
 	}
 }
 
-// The push of main names the tip that the queue joined with: a main that
-// somebody rewound meanwhile does not take the old joined commit.
+// A push of the old joined commit fast-forwards a main that somebody rewound,
+// and puts back what the rewind took out: the queue joins the new tip.
 func TestAMainThatIsRewoundDuringTheRunIsJoinedAnew(t *testing.T) {
 	h := newHarness(t)
 	first := h.tip("main")
@@ -592,7 +592,7 @@ func TestWhatMergeRefuses(t *testing.T) {
 		code string
 	}{
 		"no branch holds it": {mergeInput{Branch: "dev/gone", Commit: gone, Message: "g"}, service.NotFound},
-		"no commit":          {mergeInput{Branch: "dev/x", Commit: "0123456789", Message: "x"}, service.NotFound},
+		"no commit":          {mergeInput{Branch: "dev/x", Commit: strings.Repeat("0123456789", 4), Message: "x"}, service.NotFound},
 		"not an id":          {mergeInput{Branch: "dev/x", Commit: "main", Message: "x"}, service.InvalidArgument},
 		"no branch":          {mergeInput{Commit: id, Message: "x"}, service.InvalidArgument},
 		"author":             {mergeInput{Branch: "dev/x", Commit: id, Message: "x", Author: "Grace"}, service.InvalidArgument},
@@ -604,6 +604,63 @@ func TestWhatMergeRefuses(t *testing.T) {
 	}
 	if len(h.gate.calls()) != 0 || h.tip("main") != main {
 		t.Errorf("ran %v", h.gate.calls())
+	}
+}
+
+// A branch can come to hold another commit with the same first digits, which
+// the caller never read, so Merge takes no short id. It refuses one before it
+// fetches, and also while the try of the commit goes on.
+func TestMergeTakesAFullIDAlone(t *testing.T) {
+	h := newHarness(t)
+	id, _ := h.diverged()
+	refused := func() {
+		t.Helper()
+		// A call that joins a held try ends with its context.
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		for _, n := range []int{4, 8, 39} {
+			_, err := h.q.merge(ctx, mergeInput{Branch: "dev/x", Commit: id[:n], Message: "x"})
+			if code(err) != service.InvalidArgument || !strings.Contains(err.Error(), "give the full id") {
+				t.Errorf("%d digits: %v", n, err)
+			}
+		}
+	}
+	// With the remote away, a call that fetches answers unavailable.
+	if err := os.Rename(h.remote, h.remote+".away"); err != nil {
+		t.Fatal(err)
+	}
+	refused()
+	var examples []string
+	for _, e := range h.q.services()[0].Endpoints {
+		if e.Name == "Merge" {
+			for _, x := range e.Examples {
+				examples = append(examples, x.Input)
+			}
+		}
+	}
+	for _, x := range examples {
+		var in mergeInput
+		if err := json.Unmarshal([]byte(x), &in); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.q.merge(t.Context(), in); code(err) != service.Unavailable {
+			t.Errorf("the example %s: %v", x, err)
+		}
+	}
+	if len(examples) == 0 {
+		t.Error("Merge has no example")
+	}
+	if err := os.Rename(h.remote+".away", h.remote); err != nil {
+		t.Fatal(err)
+	}
+	hold := make(chan struct{})
+	h.gate.hold = hold
+	whole := h.ask(mergeInput{Commit: id, Message: "x"})
+	await(t, "call", func() bool { return len(h.gate.calls()) == 1 })
+	refused()
+	close(hold)
+	if r := <-whole; r.err != nil || r.a.Result != merged {
+		t.Errorf("%+v, %v", r.a, r.err)
 	}
 }
 
@@ -648,7 +705,7 @@ func TestTheLineIsFirstComeFirstServedAndDropTakesABranchOut(t *testing.T) {
 	// A caller that ends ends no try, and a second caller shares it.
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := h.q.merge(ended, mergeInput{Branch: "dev/0", Commit: ids[0][:9]}); code(err) != service.Unavailable {
+	if _, err := h.q.merge(ended, mergeInput{Branch: "dev/0", Commit: ids[0]}); code(err) != service.Unavailable {
 		t.Errorf("an ended call: %v", err)
 	}
 	shared := ask(0)
@@ -840,7 +897,7 @@ func TestDropBeforeTheCallOfTheGateHasNoNote(t *testing.T) {
 	h := newHarness(t)
 	id, _ := h.diverged()
 	hook := filepath.Join(h.remote, "hooks", "update")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\n[ \"$1\" != refs/heads/dev/merge ]\n"), 0o700); err != nil {
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\n[ \"$1\" != refs/heads/queue/try ]\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	h.ask(mergeInput{Commit: id, Message: "x"})
@@ -878,5 +935,53 @@ func TestASecondCallerChecksTheHostForABranchThatWaits(t *testing.T) {
 		if r := <-c; r.err != nil || r.a.Result != merged {
 			t.Errorf("%+v", r)
 		}
+	}
+}
+
+// git itself refuses to rewind main: the queue's own look at main is not the
+// only thing that keeps it.
+func TestAPushOfMainDoesNotRewindIt(t *testing.T) {
+	h := newHarness(t)
+	h.stop()
+	old := h.tip("main")
+	tip := h.commit("main", map[string]string{"y.go": "package a\n"})
+	if err := h.q.git.fetch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.q.git.push(t.Context(), old, "main", false); err == nil || h.tip("main") != tip {
+		t.Errorf("main is at %s, want %s: %v", h.tip("main"), tip, err)
+	}
+}
+
+// main moves after the queue's last look at it, and before its push reads the
+// remote: a git on PATH moves it there, once. A push with force would take the
+// move back.
+func TestAMainThatMovesBeforeThePushIsJoinedAnew(t *testing.T) {
+	h := newHarness(t)
+	id, _ := h.diverged()
+	other := h.commit("dev/other", map[string]string{"other.go": "package a\n"})
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, once := t.TempDir(), filepath.Join(h.marks, "move")
+	h.mark("move")
+	script := fmt.Sprintf(`#!/bin/sh
+case "$*" in *" push "*:refs/heads/main)
+  [ -e %[1]s ] && rm %[1]s && %[2]s -C %[3]s update-ref refs/heads/main %[4]s ;;
+esac
+exec %[2]s "$@"
+`, once, git, h.remote, other)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	a := h.merge(mergeInput{Commit: id, Message: "x"})
+	calls := h.gate.calls()
+	if h.marked("move") || a.Result != merged || len(calls) != 2 || h.tip("main") != calls[1] {
+		t.Fatalf("%+v, ran %v, main %s", a, calls, h.tip("main"))
+	}
+	if parents := h.in(h.remote, "log", "-1", "--format=%P", "main"); parents != other+" "+id {
+		t.Errorf("the parents: %s", parents)
 	}
 }

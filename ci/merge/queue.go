@@ -164,6 +164,10 @@ func replace(path string, data []byte) error {
 }
 
 var (
+	// Merge takes fullID alone: a branch can come to hold another commit with
+	// the same first digits, which the caller never read. Drop lands nothing,
+	// and takes commitID.
+	fullID     = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	commitID   = regexp.MustCompile(`^[0-9a-f]{4,40}$`)
 	authorForm = regexp.MustCompile(`^[^<>\n\x00]*[\pL\pN][^<>\n\x00]* <[^<>\s\x00]+>$`)
 )
@@ -199,8 +203,8 @@ func (q *queue) share(in mergeInput) *call {
 // merge answers for the commit of in, from the state or from a try.
 func (q *queue) merge(ctx context.Context, in mergeInput) (Answer, error) {
 	switch {
-	case !commitID.MatchString(in.Commit):
-		return Answer{}, service.Errorf(service.InvalidArgument, "commit is not an id: 4 to 40 of 0-9 and a-f")
+	case !fullID.MatchString(in.Commit):
+		return Answer{}, service.Errorf(service.InvalidArgument, "commit is not a full id: give the full id, 40 of 0-9 and a-f")
 	case in.Branch == "" || len(in.Branch) > maxBranch:
 		return Answer{}, service.Errorf(service.InvalidArgument, "branch is not the name of a branch: 1 to %d bytes", maxBranch)
 	case in.Author != "" && !authorForm.MatchString(in.Author):
@@ -297,9 +301,6 @@ func (q *queue) look(ctx context.Context, id string) (full, main string, err err
 	}
 	full, err = q.git.resolve(ctx, id)
 	if err != nil {
-		if n, err := q.git.commits(ctx, id); err == nil && n > 1 {
-			return "", "", service.Errorf(service.InvalidArgument, "the id %s names more than one commit: give more of it", id)
-		}
 		return "", "", service.Errorf(service.NotFound, "no commit %s on a branch of the remote", id)
 	}
 	on, err := q.git.onBranch(ctx, full)
@@ -517,7 +518,7 @@ func (q *queue) join(ctx context.Context, e *entry, main string) (*Answer, error
 // result. A commit that passed has no answer yet.
 func (q *queue) ask(ctx context.Context, e *entry) (*Answer, error) {
 	q.step(e, stepGate)
-	if err := q.git.push(ctx, e.Joined, q.cfg.Try, ""); err != nil {
+	if err := q.git.push(ctx, e.Joined, q.cfg.Try, true); err != nil {
 		return nil, err
 	}
 	q.set(e, func() { e.Asked = true })
@@ -541,11 +542,18 @@ func (q *queue) ask(ctx context.Context, e *entry) (*Answer, error) {
 }
 
 // move pushes the commit that the gate passed to main. main only goes forward:
-// the commit holds the tip that it was joined with, and the push lands only
-// while the remote still holds that tip.
+// the push has no force, so it lands only while the commit holds the tip that
+// the remote has. A main that somebody rewound holds less than the commit, and
+// the push would put back what the rewind took out, so the queue looks at main
+// again first.
 func (q *queue) move(ctx context.Context, e *entry) (*Answer, error) {
 	if ok, err := q.git.holds(ctx, e.Joined, e.Base); err != nil || !ok {
 		return nil, fault{cmp.Or(err, fmt.Errorf("%s does not hold %s", e.Joined, e.Base))}
+	}
+	if main, err := q.tip(ctx); err != nil {
+		return nil, err
+	} else if main != e.Base {
+		return nil, errMoved
 	}
 	q.step(e, stepPush)
 	q.mu.Lock()
@@ -559,15 +567,14 @@ func (q *queue) move(ctx context.Context, e *entry) (*Answer, error) {
 	if err != nil {
 		return nil, err
 	}
-	perr := q.git.push(ctx, e.Joined, q.cfg.Main, e.Base)
+	perr := q.git.push(ctx, e.Joined, q.cfg.Main, false)
 	if perr == nil {
 		return q.landed(e, e.Joined), nil
 	}
-	// The push can have landed although git says that it failed.
-	if err := q.git.fetch(ctx); err != nil {
-		return nil, err
-	}
-	main, err := q.git.resolve(ctx, "refs/heads/"+q.cfg.Main)
+	// The push can have landed although git says that it failed. A remote
+	// that does not answer fails the fetch too, and the queue waits for it.
+	// One that answers says by its tip whether main moved.
+	main, err := q.tip(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -581,6 +588,14 @@ func (q *queue) move(ctx context.Context, e *entry) (*Answer, error) {
 		return nil, errMoved
 	}
 	return nil, perr
+}
+
+// tip fetches the remote, and gives the tip of main.
+func (q *queue) tip(ctx context.Context) (string, error) {
+	if err := q.git.fetch(ctx); err != nil {
+		return "", err
+	}
+	return q.git.resolve(ctx, "refs/heads/"+q.cfg.Main)
 }
 
 // keep adds a to the answers. The caller holds q.mu.
