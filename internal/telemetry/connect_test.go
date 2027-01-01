@@ -375,3 +375,18 @@ func TestFollowHasOneResourceForEachCallerAndName(t *testing.T) {
 		t.Errorf("Follow gives the resources %q, want %q", got, want)
 	}
 }
+
+// A server's span can come before the record of its connection. A caller that
+// follows gets nothing at that time, and it gets the span when the record is
+// there: no read that found nothing moves its cursor past the server's export.
+func TestAQuietFollowGetsACallWhoseRecordComesLater(t *testing.T) {
+	f := newFixture(t, nil)
+	fl := follow(t, f.h, "/ab/t1", `{}`)
+	sendSpans(t, f.h, "/svc/s1", linkedCall(2, 1, true, noon.Add(time.Second), "counts"))
+	fl.none()
+	connectionEndsAs(t, f.h, 1, "/ab/t1", "/svc/s1")
+	first := fl.next()
+	if first["cursor"] != "1" {
+		t.Fatalf("the first line is %v, want the export of the server, with the cursor 1", first)
+	}
+}

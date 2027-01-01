@@ -532,6 +532,9 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 	// saidLoss is true from a line of a loss until the next export: the
 	// lost exports between two exports that the reader gets are one loss.
 	saidLoss := false
+	// seen is the place up to which the reads found no more exports of the
+	// path: see store.after. The cursor stays at the last line.
+	var seen int64
 	// A write waits for a reader that does not read, and a stop must not
 	// wait for that reader: the stop sets a deadline that ends the write.
 	// The controller is of use only while the handler runs, so the handler
@@ -570,11 +573,12 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 		if !once {
 			changed = s.store.wait()
 		}
-		seqs, gone, err := s.store.after(ctx, path.String(), names, cursor, end, followAtOnce)
+		seqs, gone, next, err := s.store.after(ctx, path.String(), names, cursor, seen, end, followAtOnce)
 		if err != nil {
 			fail(err)
 			return
 		}
+		seen = next
 		// A loss is said at its place, and one run of lost exports is
 		// one loss. A reader with no cursor asks for what is kept, so it
 		// has lost nothing before the first export that it gets: fresh is
