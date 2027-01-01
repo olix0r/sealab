@@ -292,7 +292,7 @@ A call does not wait for the export.
 The server sends the spans that wait in one export, with at most 64 spans in each, and it does not wait to fill an export.
 At most 256 spans wait.
 The server drops a span that finds 256 spans waiting.
-It writes one line with the count of the dropped spans, at most one each minute and one at its stop, but none in the 10 minutes after an ask for `/telemetry/write` is answered `not_found`.
+It writes one line with the count of the dropped spans, at most one each minute and one at its stop, but none in the 10 minutes after an ask for `/s/telemetry` is answered `not_found`.
 The telemetry service reads the speaker only from `CONNECT`, never from the `Sealab-Speaker` header.
 
 | Member of the server's span | Value |

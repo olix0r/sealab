@@ -83,6 +83,7 @@ bin/sealab realm remove first
 The first command gives the root the word `base` for the image; a realm directly below the root references an image by a word of the root (see `docs/reference/realms.md`, "The words of the root").
 Without `--memory` or `--processes`, `realm new` gives a realm directly below the root 2 GiB of memory and 512 processes (see `docs/reference/realms.md`, "Names, labels, limits and depth").
 Because no daemon serves a name yet, the root has only the system names: those below `/sys`, plus `/telemetry/read` and `/telemetry/write`.
+No install makes a name below `/s`: see "The names below /s".
 When a task then starts, the Linker's log shows `connection` lines with `status=404` and an empty `service` while the task's proxy checks for `/sys/service`, a model, and telemetry; this is not a fault.
 
 Commands in these documents appear as `bin/sealab` or `sealab`: to use the second form, link the binary into a directory in your `PATH`, as `ln -s "$PWD/bin/sealab" ~/.local/bin/sealab` does.
@@ -208,6 +209,36 @@ You can also run the second command to replace a key; `docs/reference/inference.
 You can choose any name for the service: where another document writes `main.anthropic`, write `anthropic` on this host.
 The secret directory name does not need to match the service name.
 `docs/reference/inference.md`, "Install a service", explains what each command does and how to remove the service.
+
+### The names below /s
+
+sealab's tools look for some services at `/s/JOB` (`docs/realm-contract.md`, "The names of services").
+No install and no Linker makes such a name: you bind it on the host, as you bind any service.
+Bind each one that this host offers and `sealab realm show` does not list: the root refuses a second bind of a name.
+For the spans of sealab's servers, and for the service of "An agent with a model":
+
+```
+sealab realm bind --bind /s/telemetry=./sys/telemetry/write
+sealab realm bind --bind /s/messages=./anthropic/anthropic
+```
+
+A bind with no realm takes a local path, so the source starts with `./`.
+With a fragment of the Nix module, the source of a model is `./svc/NAME/NAME`, such as `/s/messages=./svc/anthropic/anthropic`.
+A realm below the root that binds the intake itself states `/s/telemetry=/sys/telemetry/write`.
+
+| Name | What it is for |
+|---|---|
+| `/s/telemetry` | sealab's servers send their spans there. Skip it on a host with no telemetry service. |
+| `/s/messages`, `/s/responses`, `/s/agy`, `/s/tinker` | The model's service of Claude Code, Codex, agy and Tinker. The source is the realm and the served name of your own service. |
+| `/s/git`, `/s/items` | Git for the gate and the merge queue, and the list of open items of the gate. Where `/git` or `/items` is a set, a realm takes one server in it, as with `--bind /s/git=/git/NAME`. With the `git` fragment of the Nix module, it takes `--bind /s/git=/svc/git`. |
+
+A realm takes a name of the root with `--bind /s/NAME`.
+A realm that runs a server needs `/s/telemetry` too: `sealab realm bind REALM --bind /s/telemetry`.
+Without the root's line, no realm takes `/s/telemetry` by its short form.
+A server whose realm lacks the name sends no span.
+A server of package `service` then writes one line in its log, and a server of `sealab.serve` writes none.
+
+To see that a name works, `sealab realm explain /s/telemetry` shows its path to the server `write` of `sys/telemetry`, and `sealab realm show REALM` lists the name in a realm that takes it.
 
 ### An agent that works on your files
 

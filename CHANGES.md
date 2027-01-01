@@ -15,26 +15,26 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 ### New
 
 A convention names services: `/s/...` is a job that a client depends on, `/sys/...` is sealab, and any other path is the project's own (`docs/realm-contract.md`, "The names of services").
-The tools look at `/s/agy`, `/s/telemetry` and `/sys/telemetry/read`, and no longer at `/s/antigravity`, `/telemetry/write` and `/telemetry/read`.
+The tools look at `/s/agy`, `/s/telemetry` and `/sys/telemetry/read`, and no longer at `/s/antigravity`, `/telemetry/write` and `/telemetry/read`, and a server of package `service` pauses after a `not_found` for `/s/telemetry`.
 The gate and the queue take `sealab::s/git` with no `--remote`, and the gate files at `/s/items` when its realm holds a list there, else in one that it finds by protocol, as before.
 
 ### Do
 
-Bind before you install, and before a gate or a queue builds this version: a realm that holds `OLD=SOURCE` gets `NEW=SOURCE` beside it with `sealab realm bind REALM --bind NEW=SOURCE`, a realm before the realms below it.
+The pairs of `OLD` and `NEW` are `/git` and `/s/git`, `/items/NAME` and `/s/items`, `/s/antigravity` and `/s/agy`, `/telemetry/write` and `/s/telemetry`, and `/telemetry/read` and `/sys/telemetry/read`.
+Bind before you install, and before a gate or a queue builds this version: a realm directly below the root that holds `OLD=SOURCE` gets `NEW=SOURCE` beside it with `sealab realm bind REALM --bind NEW=SOURCE`, where SOURCE is the member `given` of `sealab realm show REALM --json`, and not the column `SOURCE`; then each realm below it that holds `OLD` gets `NEW`, from the top down, with `--bind NEW`, or with `--bind NEW=PATH` where the realm above holds the service at another PATH.
 Keep each old bind, also in a text of `sealab realm apply`, which removes a bind that the text omits.
-Where `OLD` is a set, `NEW` takes one server in it, such as `/s/git=/git/sealab`; a realm with the set `/sys` binds `/s/telemetry=/sys/telemetry/write`, and one with the set `/telemetry` binds `/s/telemetry=/telemetry/write` and `/sys/telemetry/read=/telemetry/read`.
-At the root, `/s/telemetry` leads to `/sys/telemetry/write`, so that a realm can take it with `--bind /s/telemetry`; a second run of this line is refused with `already_exists`:
-
+Where `OLD` is a set, `NEW` takes one server in it, such as `/s/git=/git/sealab`; on a host with telemetry, a realm with the set `/sys` binds `/s/telemetry=/sys/telemetry/write`, and one with the set `/telemetry` binds `/s/telemetry=/telemetry/write` and `/sys/telemetry/read=/telemetry/read`.
+At the root, bind each name below `/s` that the host offers and `sealab realm show` does not list yet, as you bind `/s/messages`: no install and no Linker makes one (`docs/reference/install.md`, "The names below /s"). For the spans of sealab's servers:
 ```
 sealab realm bind --bind /s/telemetry=./sys/telemetry/write
 ```
-
+`sealab realm show` then lists `/s/telemetry`, and a realm takes it with `--bind /s/telemetry`; without it, no realm takes that short form, and a server whose realm lacks the name sends no span: one of package `service` writes one line in its log.
 Then install, build the images again, and make each daemon again whose arguments name an old path.
 In a Nix description, state the new names: its fragments bind only their servers' realms, and give the root `/svc/NAME`.
 
 ### Going back
 
-Install the version before, and build its images: the old binds still serve it, and the new ones can stay.
+Before the step back, bind the old names in each realm that was made with the new names alone; then install the version before, and build its images: the old binds serve it, and the new ones can stay.
 
 ## 2027-01-01: an open span in a trace shows how long it has run
 
