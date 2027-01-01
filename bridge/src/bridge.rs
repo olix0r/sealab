@@ -340,8 +340,10 @@ impl Shared {
     /// Makes a proven connection of the peer the link, and takes each of its
     /// streams until the connection ends.
     async fn serve_link(self: Arc<Self>, conn: Connection) {
-        log!("link up: {}", path(&conn));
+        // The link takes deliveries before the log says that it is up, so a
+        // delivery that follows the line finds the link.
         self.links.send_modify(|l| l.open.push(conn.clone()));
+        log!("link up: {}", path(&conn));
         let reason = loop {
             match conn.accept_bi().await {
                 Ok((send, recv)) => drop(tokio::spawn(self.clone().inbound(send, recv))),
