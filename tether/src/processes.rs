@@ -814,10 +814,13 @@ pub mod tests {
     /// text of `var::FOR`, without the name of the process. The program is the
     /// shell, so the name is the script that it runs, which writes lines until
     /// its pipe is full or closed. A first byte says that it runs, so its
-    /// command line is there to read.
+    /// command line is there to read. The name ends in `sh`: a shell of busybox,
+    /// as in the sandbox of Nix, runs what the last part of its `argv[0]` names.
     fn argv0(text: Option<&str>) -> String {
-        let script = format!("sealab-tether-test-{}-argv0", std::process::id());
-        let script = std::env::temp_dir().join(script);
+        let dir = format!("sealab-tether-test-{}-argv0", std::process::id());
+        let dir = std::env::temp_dir().join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("sh");
         std::fs::write(&script, "while echo >&2; do :; done\n").unwrap();
         let name = script.to_str().unwrap();
         let mut child =
@@ -831,7 +834,7 @@ pub mod tests {
         let first = String::from_utf8(first.to_vec()).unwrap();
         let row = first.strip_suffix(&format!(": {name}"));
         let row = row.unwrap_or_else(|| panic!("no name in {first:?}"));
-        let _ = std::fs::remove_file(&script);
+        let _ = std::fs::remove_dir_all(&dir);
         row.to_string()
     }
 
