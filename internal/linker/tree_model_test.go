@@ -325,7 +325,7 @@ func (m *pmodel) sourceHolds(p *prealm, name string) bool {
 	return ok
 }
 
-// newRealm is sealab.realm/New of the host.
+// newRealm is /sys/realm/New of the host.
 func (m *pmodel) newRealm(key string, a pargs) (*prealm, string) {
 	var p *prealm
 	if i := strings.LastIndex(key, "/"); i >= 0 {
@@ -392,7 +392,7 @@ func (m *pmodel) newRealm(key string, a pargs) (*prealm, string) {
 	return r, ""
 }
 
-// bind is sealab.realm/Bind of the host.
+// bind is /sys/realm/Bind of the host.
 func (m *pmodel) bind(key string, a pargs) (*prealm, string) {
 	if len(a.bind) == 0 && len(a.images) == 0 && len(a.volumes) == 0 && len(a.env) == 0 && a.workdir == "" && a.mem == 0 && a.procs == 0 && a.cpu == 0 && !a.exact {
 		return nil, codeInvalid
@@ -540,7 +540,7 @@ func addsOnlyM(old, next prec) bool {
 		old.mem == next.mem && old.procs == next.procs && old.cpu == next.cpu
 }
 
-// removeRealm is sealab.realm/Remove of the host.
+// removeRealm is /sys/realm/Remove of the host.
 func (m *pmodel) removeRealm(key string) (removal, string) {
 	r := m.realms[key]
 	if r == nil {
@@ -595,7 +595,7 @@ func (m *pmodel) spawn(key, word string) (*ptask, string) {
 	return t, ""
 }
 
-// newVolume is sealab.volume/New of the host, with realm.
+// newVolume is /sys/volume/New of the host, with realm.
 func (m *pmodel) newVolume(key, name string) string {
 	r := m.realms[key]
 	if r == nil {
@@ -609,7 +609,7 @@ func (m *pmodel) newVolume(key, name string) string {
 	return ""
 }
 
-// removeVolume is sealab.volume/Remove of the host, with realm. A volume that
+// removeVolume is /sys/volume/Remove of the host, with realm. A volume that
 // a realm directly below holds, whole or in part, stays.
 func (m *pmodel) removeVolume(key, name string) string {
 	r := m.realms[key]

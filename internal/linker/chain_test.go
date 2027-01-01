@@ -132,7 +132,7 @@ func TestAChainThatMovesToAnotherNameOfItsDaemonShowsThatProtocol(t *testing.T) 
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	for _, n := range []string{"svc", "svc/bsky", "svc/bsky/mods"} {
-		newNamed(t, root, `{"name":"`+n+`","bind":["/sealab.realm","/sealab.task"],"images":{"img":"img"}}`)
+		newNamed(t, root, `{"name":"`+n+`","bind":["/sys/realm","/sys/task"],"images":{"img":"img"}}`)
 	}
 	d := callOK(t, root, taskSvc+"/NewDaemon", `{"name":"mods","realm":"svc/bsky/mods","image":"img","args":["run"],"serve":["inbox","outbox"]}`)["id"].(string)
 	f.daemonLive(t, d)
@@ -188,8 +188,8 @@ func TestAMakersInwardBindIsChecked(t *testing.T) {
 	if own := f.sourcesOf(t, "svc"); len(own) != 0 {
 		t.Errorf("svc holds %v", own)
 	}
-	// A name of today is a path like any other on the left of an inward bind.
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"/sealab.task":"./bsky/mods"}}`)
+	// A path of the system is a path like any other on the left of an inward bind.
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"/sys/task":"./bsky/mods"}}`)
 	if got, want := f.sourcesOf(t, "svc"), (map[string]string{sysTask: "bsky/mods"}); !maps.Equal(got, want) {
 		t.Errorf("svc holds %v, want %v", got, want)
 	}
@@ -214,7 +214,7 @@ func TestAnExactBindOfTheMakerKeepsAChain(t *testing.T) {
 	callOK(t, f.root, taskSvc+"/StopDaemon", `{"realm":"svc/bsky/mods","daemon":"mods"}`)
 	// The answer of StopDaemon can come before the Linker lets go of the task.
 	waitFor(t, func() bool { return !f.taskLives() })
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","exact":true,"images":{"img":"img"},"memory_max":4294967296,"bind":{"/sealab.task":"/sealab.task"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","exact":true,"images":{"img":"img"},"memory_max":4294967296,"bind":{"/sys/task":"/sys/task"}}`)
 	if got, want := f.sourcesOf(t, "svc"), (map[string]string{"bsky.mods": "bsky/mods/inbox", sysTask: ""}); !maps.Equal(got, want) {
 		t.Errorf("svc holds %v, want %v", got, want)
 	}

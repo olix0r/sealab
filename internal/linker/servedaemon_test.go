@@ -94,8 +94,6 @@ func TestNewDaemonRefusesAServeThatBreaksARule(t *testing.T) {
 		{"a name twice", serveBody("x2", "x", "x"), http.StatusBadRequest, "invalid_argument"},
 		{"no service name", serveBody("x3", "Bad Name"), http.StatusBadRequest, "invalid_argument"},
 		{"an empty name", serveBody("x4", ""), http.StatusBadRequest, "invalid_argument"},
-		{"a name that is read as a path of the system", serveBody("x5", "sealab.task"), http.StatusBadRequest, "invalid_argument"},
-		{"a name that is read as a path of the telemetry service", serveBody("x6", "sealab.telemetry.read"), http.StatusBadRequest, "invalid_argument"},
 		{"a name that the maker bound", serveBody("x7", "test.B"), http.StatusConflict, "already_exists"},
 		{"an inward name", serveBody("x8", "bot"), http.StatusConflict, "already_exists"},
 		{"a name that another daemon serves", serveBody("x9", "taken"), http.StatusConflict, "already_exists"},

@@ -37,7 +37,7 @@ func TestTheEndsOfTheTestsWithPodmanSpeakToTheLinker(t *testing.T) {
 		t.Errorf("the other stand-in answers %q", got)
 	}
 	var tasks struct{ Tasks []shownTask }
-	root.call(t, "List", "/sealab.task/List", `{}`, &tasks)
+	root.call(t, "List", "/sys/task/List", `{}`, &tasks)
 
 	far := connecttest.New(t)
 	far.Serve("/far", "h2c", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +53,7 @@ func TestTheEndsOfTheTestsWithPodmanSpeakToTheLinker(t *testing.T) {
 	}
 	t.Cleanup(func() { svc.Close() })
 	root, realms := newOpenLinker(t, serveTelemetry(t, svc))
-	root.call(t, "Bind of an image", "/sealab.realm/Bind", `{"images":{"base":"localhost/base"}}`, &struct{}{})
+	root.call(t, "Bind of an image", "/sys/realm/Bind", `{"images":{"base":"localhost/base"}}`, &struct{}{})
 	relay(t, root, realms, "base", far.Socket, "/far", "sleep", "infinity")
 	if got := root.raw(t, "Messages", "/"+relayName+"/Messages", `{}`); got != "/Messages []" {
 		t.Errorf("the relay answers %q", got)

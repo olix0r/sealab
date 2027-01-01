@@ -217,7 +217,7 @@ func TestAPathOfTheRealmServiceToAnotherServiceActsOnNoRealm(t *testing.T) {
 }
 
 // Point 3: a refusal for a caller that reaches no realm service names the
-// path of the root, and no name of today.
+// path of the root, and no name from before.
 func TestTheRefusalOfACallerWithNoRealmServiceNamesThePath(t *testing.T) {
 	f := newServeFixture(t)
 	newNamed(t, rootCaller(f.l), `{"name":"one","bind":["/sys/task"]}`)
@@ -323,77 +323,9 @@ func TestTheRootBindsNoPathOfTheSystems(t *testing.T) {
 	callOK(t, root, "/t/List", `{}`)
 }
 
-var todaysNames = map[string]string{
-	"sealab.realm":           "/sys/realm",
-	"sealab.task":            "/sys/task",
-	"sealab.volume":          "/sys/volume",
-	"sealab.telemetry.write": "/telemetry/write",
-	"sealab.telemetry.read":  "/telemetry/read",
-}
-
-// Point 5: a name of today in a bind and in the path of a request is read as
-// its path, and Show and the record give the path.
-func TestTodaysNamesAreReadAsTheirPaths(t *testing.T) {
-	f := newServeFixture(t)
-	hostIn(f.l).put(TelemetryReadPath, answering(TelemetryReadPath))
-	root := rootCaller(f.l)
-	list := newNamed(t, root, `{"name":"list","bind":["/sealab.realm","/sealab.task","/sealab.volume","/sealab.telemetry.write","/sealab.telemetry.read"]}`)
-	object := newNamed(t, root, `{"name":"object","bind":{"/sealab.realm":"/sealab.realm","/sealab.task":"/sealab.task"}}`)
-	newNamed(t, root, `{"name":"other","bind":{"/t":"/sealab.task","/sys/realm":"/sys/realm"}}`)
-	check := func() {
-		t.Helper()
-		hostIn(f.l).put(TelemetryReadPath, answering(TelemetryReadPath))
-		root := rootCaller(f.l)
-		var want []string
-		for name, path := range todaysNames {
-			want = append(want, path+"="+path)
-			for _, c := range []caller{root, f.taskIn(t, "list")} {
-				old, now := mustCall(t, c, "GET", "/"+name, ""), mustCall(t, c, "GET", path, "")
-				// The stand-in for the intake has no description.
-				described := strings.Contains(string(now.body), `"service":"`+path+`"`) || path == "/telemetry/write" && now.status == http.StatusServiceUnavailable
-				if old.status != now.status || string(old.body) != string(now.body) || !described {
-					t.Errorf("GET /%s answers %d %s, and GET %s answers %d %s", name, old.status, old.body, path, now.status, now.body)
-				}
-			}
-		}
-		slices.Sort(want)
-		if got := bindsOf(t, root, "list"); !slices.Equal(got, want) {
-			t.Errorf("Show of list gives %v, want %v", got, want)
-		}
-		got := servicesOf(t, f.l, list)
-		for _, path := range todaysNames {
-			if got[path] != path {
-				t.Errorf("the record of list holds %v, which lacks %s", got, path)
-			}
-		}
-		if got := servicesOf(t, f.l, object); len(got) != 2 || got["/sys/realm"] != "/sys/realm" || got["/sys/task"] != "/sys/task" {
-			t.Errorf("the record of object holds %v", got)
-		}
-		in := f.taskIn(t, "object")
-		callOK(t, in, "/sealab.task/List", `{}`)
-		callOK(t, in, "/sealab.realm/List", `{}`)
-		reaches(t, in, "/sealab.volume/List", "not_found")
-		reaches(t, f.taskIn(t, "list"), "/sealab.telemetry.read/Usage", hostAnswer(TelemetryReadPath, "/Usage"))
-		// A realm that holds the service under another path alone answers
-		// not_found, and the message names that path.
-		in = f.taskIn(t, "other")
-		callOK(t, in, "/t/List", `{}`)
-		if m := refusedWith(t, in, "/sealab.task/List", `{}`, "not_found"); !strings.Contains(m, "/t") || !strings.Contains(m, "/sys/task") {
-			t.Errorf("the refusal of /sealab.task in other is %q, want one that names /sys/task and /t", m)
-		}
-		if m := refusedWith(t, f.taskIn(t, "list"), "/sealab.task/None", `{}`, "not_found"); strings.Contains(m, "/sys") {
-			t.Errorf("the refusal of an endpoint that is not there is %q", m)
-		}
-	}
-	check()
-	f.restart(t, nil)
-	check()
-}
-
-// Point 5: a record of today's form restores, for the root, a realm and a realm
-// below, each answers as before, and the next change of a realm writes its
-// record in the new form.
-func TestARecordOfTodaysFormRestoresAndIsWrittenAnewAtAChange(t *testing.T) {
+// Point 5: a record from before restores, for a realm and a realm below, the
+// start writes it in paths, and each answers at the paths as before.
+func TestARecordFromBeforeRestoresAndIsWrittenInPaths(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	f.realms(t, "svc")
@@ -403,36 +335,32 @@ func TestARecordOfTodaysFormRestoresAndIsWrittenAnewAtAChange(t *testing.T) {
 	kid := newNamed(t, root, `{"name":"top/kid","bind":["/sys/task","/sys/realm"]}`)
 	f.restart(t, map[string]map[string]any{
 		rootRecordID: {"own": map[string]string{"team.x": "svc/x"}},
-		top:          {"services": map[string]string{"sealab.realm": "sealab.realm", "sealab.task": "sealab.task", "sealab.volume": "sealab.volume", "team.x": "team.x", "sealab.telemetry.write": "sealab.telemetry.write"}},
-		kid:          {"services": map[string]string{"/sealab.task": "/sealab.task", "/sealab.realm": "/sealab.realm"}},
+		top:          {"paths": nil, "services": map[string]string{"sealab.realm": "sealab.realm", "sealab.task": "sealab.task", "sealab.volume": "sealab.volume", "team.x": "team.x", "sealab.telemetry.write": "sealab.telemetry.write"}},
+		kid:          {"paths": nil, "services": map[string]string{"/sealab.task": "/sealab.task", "/sealab.realm": "/sealab.realm"}},
 	})
 	f.daemonIn(t, "svc", "srv2", "y")
 	root = rootCaller(f.l)
 	reaches(t, root, "/team.x/Call", "svc /x/Call")
-	callOK(t, root, "/sealab.realm/List", `{}`)
+	reaches(t, root, "/sealab.realm/List", "not_found")
 	callOK(t, root, "/sys/realm/List", `{}`)
 	for _, realm := range []string{"top", "top/kid"} {
 		in := f.taskIn(t, realm)
-		for _, p := range []string{"/sealab.task", "/sys/task", "/sealab.realm", "/sys/realm"} {
+		for _, p := range []string{"/sys/task", "/sys/realm"} {
 			callOK(t, in, p+"/List", `{}`)
 		}
 	}
 	in := f.taskIn(t, "top")
-	callOK(t, in, "/sealab.volume/List", `{}`)
+	callOK(t, in, "/sys/volume/List", `{}`)
 	reaches(t, in, "/team.x/Call", "svc /x/Call")
-	reaches(t, in, "/sealab.telemetry.write/v1/traces", "{}")
+	reaches(t, in, "/telemetry/write/v1/traces", "{}")
 	reaches(t, f.taskIn(t, "top/kid"), "/sys/volume/List", "not_found")
 	want := []string{"/sys/realm=/sys/realm", "/sys/task=/sys/task", "/sys/volume=/sys/volume", "/team.x=/team.x", "/telemetry/write=/telemetry/write"}
 	if got := bindsOf(t, root, "top"); !slices.Equal(got, want) {
 		t.Errorf("Show of top gives %v, want %v", got, want)
 	}
-	// A change writes the record in the new form.
-	callOK(t, root, "/sys/realm/Bind", `{"realm":"top/kid","bind":["/team.x"]}`)
-	if got := servicesOf(t, f.l, kid); len(got) != 3 || got["/sys/task"] != "/sys/task" || got["/sys/realm"] != "/sys/realm" {
-		t.Errorf("the record of kid after a change holds %v", got)
+	if got := servicesOf(t, f.l, kid); len(got) != 2 || got["/sys/task"] != "/sys/task" || got["/sys/realm"] != "/sys/realm" {
+		t.Errorf("the record of kid holds %v", got)
 	}
-	f.restart(t, nil)
-	callOK(t, f.taskIn(t, "top/kid"), "/sealab.task/List", `{}`)
 }
 
 // The Linker does not start with a record of the root that binds /sys, /telemetry

@@ -99,7 +99,7 @@ A whole body ('{...}', @FILE, -) replaces KEY=VALUE; an endpoint with no schemas
 In Python: `+"`sealab.call(SERVICE, ENDPOINT, BODY)`"+`.
 
 - `+"`sealab task run`"+` ends the task with your call. When a task runs longer than your tool call may, add `+"`--detach`"+`, then read its result with `+"`sealab task wait --output --for 5m helper`"+`. At `+"`deadline_exceeded`"+` the task runs on: wait again.
-- An agent's realm needs its model at /s/NAME: %[3]s for Claude Code, %[4]s for Codex, %[6]s for agy.
+- An agent's realm needs its model at a path: %[3]s for Claude Code, %[4]s for Codex, %[6]s for agy.
 
 Read more: %[5]s
 `+"`sealab --help`"+` lists each command, and "sealab NOUN VERB --help" describes one.
@@ -262,11 +262,11 @@ You open a view, and the person in Rex drives it.
 		return fmt.Sprintf(`# Agents
 
 `+"`agent`"+` is the realm's word for the image of the agents, and the program after `+"`--`"+`, `+"`claude`, `codex`"+` or `+"`agy`"+`, chooses the harness.
-An agent's realm must hold the service of its harness at `+"`/s/NAME`"+`:
+An agent's realm must hold the service of its harness at a path:
 
-- Claude Code: NAME is %[1]s, with the protocol %[2]s.
-- Codex: NAME is %[4]s, with the protocol %[5]s.
-- agy: NAME is %[7]s, with the protocol %[8]s.
+- Claude Code: %[1]s, with the protocol %[2]s.
+- Codex: %[4]s, with the protocol %[5]s.
+- agy: %[7]s, with the protocol %[8]s.
 
 `+"`--env %[3]s=PATH`"+`, %[6]s or %[9]s names another path.
 

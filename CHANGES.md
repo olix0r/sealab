@@ -10,6 +10,26 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: the prefix or the spelling of a service name gives it no meaning
+
+### New
+
+The Linker, `sealab service call`, `sealab service describe` and the module for Python no longer read `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write` and `sealab.telemetry.read` as paths: each is a name like any other, and a daemon or a task can serve it.
+The proxy of the agents takes the value of `SEALAB_PROXY_ANTHROPIC_SERVICE`, `SEALAB_PROXY_OPENAI_SERVICE`, `SEALAB_PROXY_ANTIGRAVITY_SERVICE` and `SEALAB_PROXY_TINKER_SERVICE` as a path, also a value with no `/`.
+A volume name can start with `sealab`.
+At its first start, the new Linker rewrites each record from before that holds one of the five names to hold its path, and a name that a caller gives after that stays as it is.
+
+### Do
+
+Before you install, write the path in each script, unit, Nix description and text of `sealab realm apply` that gives one of the five names: `/sys/realm`, `/sys/task`, `/sys/volume`, `/telemetry/write` and `/telemetry/read`.
+Write the value of a variable of the proxy as a path, such as `/s/NAME` for `NAME`.
+Then install, and build the images again.
+
+### Going back
+
+A version before reads each of the five names as a path again: before the step back, take away each service that you gave one of them.
+A version before offers no volume whose name starts with `sealab`: copy what you need out of such a volume before the step back.
+
 ## 2027-01-01: the gate skips the Nix checks for a change that they cannot see
 
 ### New

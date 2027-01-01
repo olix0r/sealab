@@ -18,9 +18,9 @@ type Layout int
 const (
 	// Paths serves each service at its path alone.
 	Paths Layout = iota
-	// Names serves today's names alone.
+	// Names serves the names of an earlier Linker alone.
 	Names
-	// Other serves today's names, and at each path a description with another
+	// Other serves those names, and at each path a description with another
 	// protocol.
 	Other
 )
@@ -118,12 +118,12 @@ func (s *Stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		json.NewEncoder(w).Encode(map[string]any{"about": "a realm", "realm": map[string]any{"name": "work", "task": "t1"}, "services": entries})
 		return
-	case r.URL.Path == "/s" && s.Layout != Names:
+	case r.URL.Path == "/s/messages" && s.Layout != Names:
 		protocol := anthropic
 		if s.Layout == Other {
 			protocol = "example.com/other/v1"
 		}
-		json.NewEncoder(w).Encode(map[string]any{"entries": []any{description("/s/messages", protocol)}})
+		json.NewEncoder(w).Encode(description("/s/messages", protocol))
 		return
 	}
 	if protocol, ok := s.Described[r.URL.Path]; ok {

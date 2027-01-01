@@ -90,7 +90,7 @@ func TestSpawnRefusesAServeThatBreaksARule(t *testing.T) {
 	f.daemonLive(t, f.daemon)
 	spawnIn(t, root, servingBody("a", strings.Repeat("x", maxServeName)))
 	n := started(f.fr)
-	for _, serve := range [][]string{{"x", "x"}, {"Bad Name"}, {""}, {"sealab.task"}, {"sealab.volume"}, {strings.Repeat("x", maxServeName+1)}} {
+	for _, serve := range [][]string{{"x", "x"}, {"Bad Name"}, {""}, {strings.Repeat("x", maxServeName+1)}} {
 		a := mustCall(t, root, "POST", taskSvc+"/Spawn", servingBody("a", serve...))
 		wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
 		if !strings.Contains(string(a.body), "serve gives") {

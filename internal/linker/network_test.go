@@ -218,14 +218,14 @@ func TestARecordFromBeforeTheNetworksRestoresUnchanged(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	realm := newNamed(t, root, `{"name":"top","bind":["/sealab.task"],"env":{"A":"1"},"workdir":"/work"}`)
+	realm := newNamed(t, root, `{"name":"top","bind":["/sys/task"],"env":{"A":"1"},"workdir":"/work"}`)
 	task := spawnIn(t, root, `{"realm":"top","image":"img","label":"one"}`)
 	before := []any{showOf(t, root, "top"), taskShown(t, root, "top", task)}
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
 	old := map[string]string{
-		realm: `{"id":"` + realm + `","parent":"root","name":"top","services":{"sealab.task":"sealab.task"},"images":{"img":"localhost/img"},"env":{"A":"1"},"workdir":"/work","memory_max":2147483648,"processes_max":512,"no_run":true}`,
+		realm: `{"id":"` + realm + `","parent":"root","name":"top","services":{"/sys/task":"/sys/task"},"images":{"img":"localhost/img"},"env":{"A":"1"},"workdir":"/work","memory_max":2147483648,"processes_max":512,"no_run":true}`,
 		task:  "",
 	}
 	rec := readRecordMap(t, l, task)

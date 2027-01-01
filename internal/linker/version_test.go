@@ -132,8 +132,7 @@ func TestTheEndOfTheCallerEndsTheCallOfTheRunner(t *testing.T) {
 }
 
 // A realm holds /sys/version when its maker binds it, under the path or another,
-// or binds the set /sys, and no other realm does. A name of today of the path
-// is none.
+// or binds the set /sys, and no other realm does.
 func TestARealmHoldsTheVersionWhenItsMakerBindsIt(t *testing.T) {
 	linkerBuild(t)
 	f := newServeFixture(t)
@@ -217,9 +216,9 @@ func TestTheDescriptionOfTheVersionService(t *testing.T) {
 	}
 }
 
-// The path has no name of today: sealab.version reaches nothing, in a request
-// and in a bind.
-func TestTheVersionHasNoNameOfToday(t *testing.T) {
+// sealab.version is no name of the version service: it reaches nothing, in a
+// request and in a bind.
+func TestTheVersionHasNoDottedName(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	newNamed(t, root, `{"name":"set","bind":["/sys"]}`)

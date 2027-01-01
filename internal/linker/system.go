@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/service"
@@ -48,24 +47,12 @@ const (
 // The record of the root does not hold them, and no call takes or replaces one.
 var systemBinds = map[string]string{SystemRealm: SystemRealm, "telemetry": SystemRealm + "/telemetry"}
 
-// systemPaths holds each key with the name of today of its service, and is the
-// one list of them: a bind, a record and the path of a request that hold the
-// name are read as the path. The version service and the service of
-// /sys/service have no name of today.
-var systemPaths = []struct{ key, name string }{
-	{RealmPath, RealmService},
-	{TaskPath, TaskService},
-	{VolumePath, VolumeService},
-	{VersionPath, VersionPath},
-	{ServicePath, ServicePath},
-	{TelemetryReadPath, host.TelemetryReadName},
-	{TelemetryWritePath, host.TelemetryWriteName},
-}
+// systemPaths holds the keys of the services of sys, and is the one list of
+// them.
+var systemPaths = []string{RealmPath, TaskPath, VolumePath, VersionPath, ServicePath, TelemetryReadPath, TelemetryWritePath}
 
 // systemPath reports whether key is one of systemPaths.
-func systemPath(key string) bool {
-	return slices.ContainsFunc(systemPaths, func(s struct{ key, name string }) bool { return s.key == key })
-}
+func systemPath(key string) bool { return slices.Contains(systemPaths, key) }
 
 // systemWay returns the local path of the root, without its "./", that the key
 // of systemPaths leads to by systemBinds.
@@ -156,32 +143,6 @@ func namedParts(caller *child, name string) ([]string, error) {
 // errSystemRealm refuses each call that names the realm sys or one below it.
 var errSystemRealm = service.Errorf(service.InvalidArgument, "the realm %s is the Linker's own: it takes no bind, no realm and no task, and no call changes it; /%s of the root leads to it", SystemRealm, SystemRealm)
 
-// todayKey returns the key of the path that key is read as when it is a name
-// of today, and key itself otherwise.
-func todayKey(key string) string {
-	for _, s := range systemPaths {
-		if s.name == key {
-			return s.key
-		}
-	}
-	return key
-}
-
-// todayParts returns the parts of key, a key of systemPaths, and then rest.
-func todayParts(key string, rest []string) []string {
-	i := strings.IndexByte(key, '/')
-	return append(append(make([]string, 0, 2+len(rest)), key[:i], key[i+1:]), rest...)
-}
-
-// PathOfToday returns the path that name is read as when it is a name of
-// today, with or without "/" first, and name itself otherwise.
-func PathOfToday(name string) string {
-	if key := todayKey(strings.TrimPrefix(name, "/")); key != strings.TrimPrefix(name, "/") {
-		return "/" + key
-	}
-	return name
-}
-
 // meetsSystem returns the left side of a bind of systemBinds that the key is, is
 // above or is below. It asks also on a host with no telemetry service, so that
 // the root has no bind of its own there when the host gets one.
@@ -226,8 +187,8 @@ func (h *heldSet) reached(svc string) []string {
 	r := &reach{at: map[string][]string{}}
 	r.versions = h.versions()
 	t := h.tree()
-	for _, s := range systemPaths {
-		r.at[s.key] = t.leadingTo(s.key)
+	for _, key := range systemPaths {
+		r.at[key] = t.leadingTo(key)
 	}
 	if r.stands(h) {
 		h.reach.Store(r)

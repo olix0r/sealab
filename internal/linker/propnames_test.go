@@ -301,6 +301,11 @@ func (d *nmDriver) ownOp() *nmOp {
 		realms, rel := d.under(p)
 		for i, c := range realms {
 			for _, n := range c.held() {
+				// A target at a path of the system is refused: see
+				// belowserver_test.go.
+				if n == RealmService {
+					continue
+				}
 				op := &nmOp{kind: "own", realm: p, name: name, target: rel[i] + "/" + n}
 				if strings.Contains(rel[i], "/") && d.m.takes(r, op.target) {
 					deep = append(deep, op)

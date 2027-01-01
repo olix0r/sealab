@@ -276,10 +276,10 @@ func TestPoint5TheGuardNarrowsOneNameOfASet(t *testing.T) {
 	f.daemonIn(t, "svc/ant", "anthropic", "anthropic")
 	f.daemonIn(t, "svc/llama", "llama", "llama")
 	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/model/anthropic":"./svc/ant/anthropic","/model/llama":"./svc/llama/llama"}}`)
-	newNamed(t, root, `{"name":"foo","bind":["/model","/sealab.realm","/sealab.task"]}`)
-	newNamed(t, root, `{"name":"foo/guard","bind":["/model/anthropic","/sealab.realm","/sealab.task"]}`)
+	newNamed(t, root, `{"name":"foo","bind":["/model","/sys/realm","/sys/task"]}`)
+	newNamed(t, root, `{"name":"foo/guard","bind":["/model/anthropic","/sys/realm","/sys/task"]}`)
 	budget := f.daemonIn(t, "foo/guard", "budget", "budget")
-	newNamed(t, root, `{"name":"foo/work","bind":{"/model":"/model","/model/anthropic":"./guard/budget","/sealab.realm":"/sealab.realm"}}`)
+	newNamed(t, root, `{"name":"foo/work","bind":{"/model":"/model","/model/anthropic":"./guard/budget","/sys/realm":"/sys/realm"}}`)
 	newNamed(t, root, `{"name":"foo/trusted","bind":["/model"]}`)
 	newNamed(t, root, `{"name":"foo/work/below","bind":["/model"]}`)
 	const ant, llama, guarded = "svc/ant /anthropic/Call", "svc/llama /llama/Call", "foo/guard /budget/Call"

@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// ownFixture has the realm a, which holds sealab.realm, the realm a/b below it,
+// ownFixture has the realm a, which holds /sys/realm, the realm a/b below it,
 // and a daemon in a/b that serves inbox and other.
 type ownFixture struct {
 	*serveFixture
@@ -19,7 +19,7 @@ func newOwnFixture(t *testing.T) *ownFixture {
 	t.Helper()
 	f := &ownFixture{serveFixture: newServeFixture(t)}
 	root := rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["/sealab.realm"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["/sys/realm"]}`)
 	f.daemon2 = callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srv2","realm":"a/b","image":"img","args":["run"],"serve":["inbox","other"]}`)["id"].(string)
 	return f
 }
@@ -41,7 +41,7 @@ func ownOf(t *testing.T, f *ownFixture) map[string]any {
 	return own
 }
 
-// A task of a realm that holds sealab.realm gives its own realm a name for a
+// A task of a realm that holds /sys/realm gives its own realm a name for a
 // name that a daemon of a realm below serves, and calls it.
 func TestATaskBindsAServedNameOfARealmBelowAndCallsIt(t *testing.T) {
 	f := newOwnFixture(t)
@@ -82,7 +82,7 @@ func TestATaskBindsAServedNameOfARealmBelowAndCallsIt(t *testing.T) {
 	}
 }
 
-// A task that holds no sealab.realm is refused. The host binds for the root,
+// A task that holds no /sys/realm is refused. The host binds for the root,
 // which has no realm b directly below it.
 func TestABindWithNoRealmNeedsARealmThatTheCallerHolds(t *testing.T) {
 	f := newOwnFixture(t)
@@ -192,7 +192,7 @@ func TestAnOwnBindOnlyAdds(t *testing.T) {
 func TestAnOwnBindCountsTowardTheBound(t *testing.T) {
 	f := newOwnFixture(t)
 	root := rootCaller(f.l)
-	// a holds serviceA, test.B and sealab.realm: leave room for one more.
+	// a holds serviceA, test.B and /sys/realm: leave room for one more.
 	bind := map[string]string{}
 	for i := 0; i < maxNames-4; i++ {
 		bind["/m"+strings.Repeat("x", 1)+string(rune('a'+i/26))+string(rune('a'+i%26))] = "/test.B"
@@ -269,7 +269,7 @@ func TestInwardBindThatIsRecordedAnswersWithNoError(t *testing.T) {
 	a := newAnswerBuffer()
 	bind := httptest.NewRequest("POST", "/Bind", strings.NewReader(`{"bind":{"/bot":"./b/inbox"}}`))
 	bind.Header.Set("Content-Type", "application/json")
-	m.serveCall(a, bind, m.readParts([]string{RealmService}), callTrace{})
+	m.serveCall(a, bind, strings.Split(RealmService, "/"), callTrace{})
 	if got := ownOf(t, f); got["bot"] == "b/inbox" && a.status != http.StatusOK {
 		t.Fatalf("the record of a holds bot=b/inbox, and Bind answered %d %s", a.status, a.body.Bytes())
 	}

@@ -88,8 +88,8 @@ func (r *rootInfo) names() []string {
 }
 
 // samePath reports whether a and b name one path: a name alone is the path of
-// that one part, and today's name of a service of the system is its path.
-func samePath(a, b string) bool { return find.Path(a) == find.Path(b) }
+// that one part.
+func samePath(a, b string) bool { return find.URL(a) == find.URL(b) }
 
 // reach is what the caller's realm can lend: the paths that it holds.
 type reach []string
@@ -103,7 +103,7 @@ func (r reach) holds(source string) bool {
 }
 
 // isBelow reports whether the path of a is below the path of b.
-func isBelow(a, b string) bool { return strings.HasPrefix(find.Path(a), find.Path(b)+"/") }
+func isBelow(a, b string) bool { return strings.HasPrefix(find.URL(a), find.URL(b)+"/") }
 
 // reachOf returns what the caller's realm, which the list describes as here, can
 // lend of the paths sources. It asks Show only when the list holds nothing for a
@@ -234,7 +234,7 @@ func (c *client) holds(r *rootInfo, s find.Service) bool {
 // system's services, or nil when the caller holds it or cannot tell. It names
 // the realm and the service.
 func (c *client) lacks(svc string) error {
-	if allows[find.Path(svc)] == "" {
+	if allows[find.URL(svc)] == "" {
 		return nil
 	}
 	r, err := c.here()
@@ -242,7 +242,7 @@ func (c *client) lacks(svc string) error {
 		// The realm lacks /sys/service: the service alone says that it is
 		// not held.
 		if _, err := c.describe(svc); isNotFound(err) {
-			return failf("not_found", "the caller's realm does not hold %s", find.Path(svc))
+			return failf("not_found", "the caller's realm does not hold %s", find.URL(svc))
 		}
 		return nil
 	}
@@ -250,9 +250,9 @@ func (c *client) lacks(svc string) error {
 		return nil
 	}
 	if r.Realm.Name == "" {
-		return failf("not_found", "the caller's realm does not hold %s", find.Path(svc))
+		return failf("not_found", "the caller's realm does not hold %s", find.URL(svc))
 	}
-	return failf("not_found", "realm %s does not hold %s", r.Realm.Name, find.Path(svc))
+	return failf("not_found", "realm %s does not hold %s", r.Realm.Name, find.URL(svc))
 }
 
 // print prints an answer: as it came with --json, and else by render.

@@ -398,7 +398,7 @@ func isNotFound(err error) bool {
 // their answers are about the caller, so the answer would not be about the
 // realm.
 func mayCallAs(svc, realm string) error {
-	if realm == "" || allows[find.Path(svc)] == "" {
+	if realm == "" || allows[find.URL(svc)] == "" {
 		return nil
 	}
 	return usagef(

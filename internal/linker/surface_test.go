@@ -81,7 +81,7 @@ func TestTheHostRunsATaskOnlyInANamedRealm(t *testing.T) {
 func TestATaskInsideARealmRunsATaskWithItsOwnNames(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	newI(t, root, `{"name":"work","bind":{"/anthropic":"/`+serviceA+`","/sealab.task":"/sealab.task"}}`)
+	newI(t, root, `{"name":"work","bind":{"/anthropic":"/`+serviceA+`","/sys/task":"/sys/task"}}`)
 	t1 := spawnIn(t, root, `{"realm":"work","image":"i"}`)
 	inside := socketCaller(socketOf(dir, t1))
 	t2 := spawnIn(t, inside, `{"image":"i"}`)

@@ -35,42 +35,37 @@ calls that failed go to standard error. Each such line is for one code of
 sealab's own that the realm socket answered, and it comes once for each kind
 and code.
 
-At its start the proxy reads once what the realm holds: the set of models at
-the path /s, and each path that a variable names. It serves a local address
-for each kind of provider that the realm holds. A realm with no /sys/service
-describes no set: the proxy then looks for each kind at its path. The realm's
-name of a kind is the path /s/ and the name below, or the path that the
-variable of the kind gives. A call of one of the provider's paths on that
-address becomes a call of the realm's name on the realm socket. The kinds are:
+At its start the proxy reads once what the realm holds at the path of each kind.
+It serves a local address for each kind of provider that the realm holds. The
+path of a kind is the value of its variable, or the default when the variable is
+not set. A call of one of the provider's paths on that address becomes a call of
+the kind's path on the realm socket. The kinds are:
 
 ` + kindsHelp() + `
-The name of a kind in the set is the value of its variable, or the default
-when the variable is not set; a value with a / first is a path of the realm,
-and the proxy looks for it in no set. A variable that is empty is not set. A value that is
-neither a path of the realm nor a valid name of a service ends the proxy before
-COMMAND starts. The proxy
-finds each kind by its name. The name must also have the kind's protocol, a
-check that only catches a name bound to a service of another API and grants
-nothing. For each kind:
+A value with no / first is the same path with it. A variable that is empty is
+not set. A value that is no path ends the proxy before COMMAND starts. The
+service at the path must also have the kind's protocol, a check that only
+catches a path bound to a service of another API and grants nothing. For each
+kind:
 
   required     the variable is set, or --require names the kind. The proxy
                ends before COMMAND starts, with one line, when it cannot serve
-               the kind: the realm socket gives no answer, the name is absent
+               the kind: the realm socket gives no answer, the path is absent
                or has another protocol, or the address cannot be made. The
                line says what the maker of the realm does.
   not required the variable is not set and --require does not name the kind.
-               The proxy serves the kind when the default name is there with
+               The proxy serves the kind when the default path is there with
                the protocol. Otherwise it says why on standard error in one
-               line, except when the realm holds no default name, and COMMAND
+               line, except when the realm holds no default path, and COMMAND
                runs either way.
 
 The entry point of the agent image requires no kind: the program that it runs
 checks for the address that it needs.
 When the realm socket gives no answer and no kind is required, no kind is
 served, and COMMAND runs. An address that another proxy of the container serves
-already, for the same kind and the same name of the realm, is left as it is:
+already, for the same kind and the same path of the realm, is left as it is:
 that proxy serves it, and this proxy removes nothing of it. An address that a program holds that is no such proxy, or a proxy
-of another name, is a failed listen: an error for a required kind, and a line
+of another path, is a failed listen: an error for a required kind, and a line
 on standard error for any other.
 
 Exit status: that of COMMAND, or 128 and the number of the signal that ended
@@ -104,7 +99,7 @@ func kindsHelp() string {
 			}
 			fmt.Fprintf(&b, "             call %s, endpoint %s\n", call, endpoint)
 		}
-		fmt.Fprintf(&b, "             variable %s, default name %s\n             address %s %s\n",
+		fmt.Fprintf(&b, "             variable %s, default path %s\n             address %s %s\n",
 			k.ServiceVar(), k.DefaultService, k.Network, proxyAddress(k))
 	}
 	return b.String()

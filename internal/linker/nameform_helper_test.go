@@ -10,6 +10,13 @@ func asPaths(bind map[string]string) map[string]string {
 	}
 	out := make(map[string]string, len(bind))
 	for left, right := range bind {
+		// The key of a service of the system has a "/" and is a given path.
+		if systemPath(left) {
+			left = "/" + left
+		}
+		if systemPath(right) {
+			right = "/" + right
+		}
 		if write, ok := paths.NameForm(left, false); ok {
 			left = write
 		}

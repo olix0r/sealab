@@ -110,14 +110,14 @@ var (
 		to   map[string]string
 	}{
 		{},
-		{`["/sealab.realm","/sealab.task"]`, map[string]string{RealmService: RealmService, TaskService: TaskService}},
-		{`["/sealab.realm"]`, map[string]string{RealmService: RealmService}},
-		{`["/sealab.task"]`, map[string]string{TaskService: TaskService}},
+		{`["/sys/realm","/sys/task"]`, map[string]string{RealmService: RealmService, TaskService: TaskService}},
+		{`["/sys/realm"]`, map[string]string{RealmService: RealmService}},
+		{`["/sys/task"]`, map[string]string{TaskService: TaskService}},
 		{`["/test.A"]`, map[string]string{serviceA: serviceA}},
 		{`{"/x":"/test.A"}`, map[string]string{"x": serviceA}},
 		{`["/x"]`, map[string]string{"x": "x"}},
 		{`{"/test.A":"/x"}`, map[string]string{serviceA: "x"}},
-		{`{"/sealab.realm":"/sealab.realm","/sealab.task":"/sealab.task","/x":"/test.A"}`, map[string]string{RealmService: RealmService, TaskService: TaskService, "x": serviceA}},
+		{`{"/sys/realm":"/sys/realm","/sys/task":"/sys/task","/x":"/test.A"}`, map[string]string{RealmService: RealmService, TaskService: TaskService, "x": serviceA}},
 	}
 	// imageSets holds the images of New and Bind: each word with the word of
 	// the realm above, or of the root. The last set gives a full name.

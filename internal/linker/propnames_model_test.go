@@ -266,7 +266,7 @@ func (m *nm) planBind(r *nmRealm, bind map[string]string, exact bool) (string, f
 	up := map[string]string{}
 	bind = maps.Clone(bind)
 	for name, s := range bind {
-		if strings.Contains(s, "/") {
+		if strings.Contains(s, "/") && s != RealmService {
 			up[name] = s
 			delete(bind, name)
 		} else if !slices.Contains(src, s) {
@@ -348,9 +348,7 @@ func (m *nm) refusal(r *nmRealm, target string) string {
 		case r.servedBy(part, true) != nil:
 			return "not_found"
 		case next == nil:
-			// A realm holds a service of the system under its path, so a part
-			// that is the name of today lands on no bind.
-			if _, bound := r.services[part]; bound && keyShown(part) == part || r.own[part] != "" {
+			if _, bound := r.services[part]; bound || r.own[part] != "" {
 				return "invalid_argument"
 			}
 			return "not_found"

@@ -195,7 +195,7 @@ func TestADescriptionOfAServiceWhoseProgramDoesNotAnswerSaysSo(t *testing.T) {
 	if got := entryError(t, readRoot(t, mustCall(t, root, "GET", "/", "")), "team.down"); got != want {
 		t.Fatalf("the root's entry says %q, want %q", got, want)
 	}
-	newNamed(t, root, `{"name":"a","bind":{"/anthropic":"/team.down","/sealab.task":"/sealab.task"}}`)
+	newNamed(t, root, `{"name":"a","bind":{"/anthropic":"/team.down","/sys/task":"/sys/task"}}`)
 	task := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"a","image":"img"}`)))
 	if got := entryError(t, readRoot(t, mustCall(t, task, "GET", "/", "")), "anthropic"); got != "the program that serves anthropic does not answer" {
 		t.Fatalf("the task's entry says %q", got)

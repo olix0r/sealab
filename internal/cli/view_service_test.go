@@ -19,7 +19,7 @@ func TestViewServiceOpenOpensAPaneForTheRealmAndTheHost(t *testing.T) {
 	id := h.realmID(t, "daftpunk")
 	s := rextest.New(t, "")
 	for i, args := range [][]string{{"--realm", "daftpunk"}, {"--realm", id}, {}, {"--json"}} {
-		code, out, errb := inRex(h.root, s, append([]string{"view", "service", "--open", "right"}, append(args, "sealab.task")...)...)
+		code, out, errb := inRex(h.root, s, append([]string{"view", "service", "--open", "right"}, append(args, "sys/task")...)...)
 		want := "block:00000000-0000-0000-0000-00000000000" + string(rune('1'+i)) + "\n"
 		if len(args) == 1 && args[0] == "--json" {
 			want = `{"pane":"` + strings.TrimSuffix(want, "\n") + `"}` + "\n"
@@ -45,14 +45,14 @@ func TestViewServiceOfNoRealmOrNoNameOpensNoPane(t *testing.T) {
 	withProgram(t)
 	h := newTaskHost(t)
 	s := rextest.New(t, "")
-	code, _, errb := inRex(h.root, s, "view", "service", "--open", "right", "--realm", "nothere", "sealab.task")
+	code, _, errb := inRex(h.root, s, "view", "service", "--open", "right", "--realm", "nothere", "sys/task")
 	wcode, _, werrb := h.sealab("realm", "show", "nothere")
 	if code == 0 || code != wcode || errb != werrb {
 		t.Errorf("view service: exit %d, %q; realm show: exit %d, %q", code, errb, wcode, werrb)
 	}
-	for _, args := range [][]string{{"--realm", "daftpunk", "nothere"}, {"nothere"}} {
+	for _, args := range [][]string{{"--realm", "daftpunk", "nothere"}, {"nothere"}, {"--realm", "daftpunk", "sealab.task"}} {
 		code, out, errb := inRex(h.root, s, append([]string{"view", "service", "--open", "right"}, args...)...)
-		if code != 1 || out != "" || !strings.HasPrefix(errb, "sealab: not_found: ") || !strings.Contains(errb, "holds no") || !strings.Contains(errb, "nothere") {
+		if code != 1 || out != "" || !strings.HasPrefix(errb, "sealab: not_found: ") || !strings.Contains(errb, "holds no") || !strings.Contains(errb, args[len(args)-1]) {
 			t.Errorf("%q: exit %d, stdout %q, stderr %q", args, code, out, errb)
 		}
 	}

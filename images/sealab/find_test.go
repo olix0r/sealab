@@ -28,7 +28,7 @@ func behind(t *testing.T, h http.HandlerFunc) *linker {
 }
 
 // call and stream take a name or a path and call it as it is, with no
-// description read first: the Linker reads today's name as the path.
+// description read first.
 func TestThePythonClientCallsAServiceAsItIsNamed(t *testing.T) {
 	const program = `
 import json, sealab

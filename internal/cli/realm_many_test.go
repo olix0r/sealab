@@ -290,7 +290,7 @@ func TestSeveralRealmsMisused(t *testing.T) {
 // and in a task, so remove finds a realm below another by either.
 func TestRemoveOfSeveralRealmsOnAHost(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "team", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "team", "--bind", "/sys/realm", "--bind", "/sys/task", "--image", "runs")
 	h.must(t, "realm", "new", "team/a")
 	h.must(t, "realm", "new", "team/a/b")
 	h.must(t, "realm", "new", "team2")

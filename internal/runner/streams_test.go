@@ -90,14 +90,14 @@ func TestATaskResultIsItsStandardOutputAndItsLogItsStandardError(t *testing.T) {
 	// c. Output gives each stream alone: the result by default, the log with
 	// stream stderr.
 	var shown shownTask
-	root.call(t, "c. Show of the task", "/sealab.task/Show", `{"task":"two","realm":"streams"}`, &shown)
+	root.call(t, "c. Show of the task", "/sys/task/Show", `{"task":"two","realm":"streams"}`, &shown)
 	for _, c := range []struct{ body, want string }{
 		{fmt.Sprintf(`{"task":%q}`, shown.ID), "the result\n"},
 		{fmt.Sprintf(`{"task":%q,"stream":"stdout"}`, shown.ID), "the result\n"},
 		{fmt.Sprintf(`{"task":%q,"stream":"stderr"}`, shown.ID), "the log\n"},
 		{fmt.Sprintf(`{"task":%q,"stream":"stderr","follow":true}`, shown.ID), "the log\n"},
 	} {
-		if got := root.raw(t, "c. Output "+c.body, "/sealab.task/Output", c.body); got != c.want {
+		if got := root.raw(t, "c. Output "+c.body, "/sys/task/Output", c.body); got != c.want {
 			t.Errorf("c. Output %s gives %q, and not %q", c.body, got, c.want)
 		}
 	}

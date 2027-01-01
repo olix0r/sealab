@@ -52,6 +52,7 @@ func TestNewMakesARealmWithNoTaskAndNoSocket(t *testing.T) {
 		"services":   map[string]any{"anthropic": serviceA, sysTask: sysTask},
 		"memory_max": float64(268435456), "processes_max": float64(128),
 		"images": map[string]any{"img": "@root:img"},
+		"paths":  true,
 	}
 	if !reflect.DeepEqual(rec, wantRec) {
 		t.Fatalf("the record is %s, want %v", data, wantRec)
@@ -350,7 +351,7 @@ func TestARecordAndTheRunnerThatDisagreeOnTheKindGo(t *testing.T) {
 	waitClosed(t, dir, kept)
 }
 
-// Each example of sealab.realm and sealab.task is a call that works: its input,
+// Each example of /sys/realm and /sys/task is a call that works: its input,
 // sent in the order of a realm's life, succeeds, and the answer fits the
 // endpoint's output schema. An id in an example names the task or the realm
 // whose id an earlier example's output gives.
@@ -387,7 +388,8 @@ func TestEveryExampleOfTheSystemsServicesIsACallThatWorks(t *testing.T) {
 		if a.status != http.StatusOK {
 			t.Fatalf("%s, example %d, %s: answer %d %s", endpoint, i, in, a.status, a.body)
 		}
-		svc, name, _ := strings.Cut(endpoint, "/")
+		at := strings.LastIndex(endpoint, "/")
+		svc, name := endpoint[:at], endpoint[at+1:]
 		servicetest.Output(t, rootHandler(l), svc, name, a.body)
 		type names struct {
 			ID       string

@@ -30,8 +30,8 @@ import (
 )
 
 // The command line's tests run against the real Linker, in process, with a
-// stand-in for the Runner, so that a change of the surface of sealab.realm
-// or sealab.task breaks them.
+// stand-in for the Runner, so that a change of the surface of /sys/realm
+// or /sys/task breaks them.
 
 // memRunner keeps tasks, realms, events and output in memory, as the
 // Runner keeps them, and runs nothing. A task does what the test's plan for

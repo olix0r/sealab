@@ -247,11 +247,11 @@ func TestARightSideThatEndsAtAnEndpoint(t *testing.T) {
 // as their bytes, also across two binds below one server.
 func TestNoPartOfARightSideOrARestIsReadAsAName(t *testing.T) {
 	f := newBelowFixture(t)
-	newNamed(t, f.root, `{"name":"c","bind":{"/x":"/peers/apple/sealab.task"}}`)
-	reaches(t, f.taskIn(t, "c"), "/x", "/apple/sealab.task")
-	newNamed(t, f.root, `{"name":"c/d","bind":{"/y":"/x/sealab.realm"}}`)
-	reaches(t, f.taskIn(t, "c"), "/x/sealab.task/Run", "/apple/sealab.task/sealab.task/Run")
-	reaches(t, f.taskIn(t, "c/d"), "/y/sealab.task", "/apple/sealab.task/sealab.realm/sealab.task")
+	newNamed(t, f.root, `{"name":"c","bind":{"/x":"/peers/apple/sys/task"}}`)
+	reaches(t, f.taskIn(t, "c"), "/x", "/apple/sys/task")
+	newNamed(t, f.root, `{"name":"c/d","bind":{"/y":"/x/sys/realm"}}`)
+	reaches(t, f.taskIn(t, "c"), "/x/sys/task/Run", "/apple/sys/task/sys/task/Run")
+	reaches(t, f.taskIn(t, "c/d"), "/y/sys/task", "/apple/sys/task/sys/realm/sys/task")
 }
 
 // Point 6: an own bind goes on below a served name too, and the root has own

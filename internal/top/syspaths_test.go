@@ -38,3 +38,16 @@ func TestAnExportAtThePathOfTheIntakeIsNoCall(t *testing.T) {
 		}
 	}
 }
+
+// A call of a path that is spelled as a name of before is no call of the task
+// service, and the view has its spans as of any other service.
+func TestANameOfBeforeIsNoServiceOfTheSystem(t *testing.T) {
+	call := sp("/", "system", sid(1), "", "sealab.task/Spawn", 0, 5)
+	life := sp("/r/a", "system", sid(2), sid(1), otlp.TaskSpanName, 10, 100)
+	if got := picture(buildTree([]readapi.Span{call, life}).lines(nil)); len(got) != 2 {
+		t.Errorf("a call of sealab.task/Spawn: %q", got)
+	}
+	if spanless("sealab.realm") {
+		t.Error("the view takes sealab.realm to have no spans")
+	}
+}

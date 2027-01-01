@@ -109,7 +109,7 @@ bin/sealab volume remove main.scratch
 
 `volume new` creates a podman volume with the `sealab.volume` label set to the volume's name.
 Its podman name is `sealab-vol-` followed by the volume name with every `.` replaced by `-`: `main.src` becomes `sealab-vol-main-src`, matching the name in `units/sealab-vol-main-src.volume`.
-The name must be a service name of at most 48 bytes that does not start with `sealab` in any case.
+The name must be a service name of at most 48 bytes.
 A service name consists of one or more parts joined by `.`, where each part starts with an ASCII letter followed by ASCII letters, digits, or `_`.
 `new` returns `already_exists` if the host already offers a volume with that name.
 `volume list` shows each volume with its owner and the realms directly below the host that have it.
@@ -287,7 +287,7 @@ bin/sealab realm remove build
 bin/sealab volume remove main.scratch
 ```
 
-The name of a realm-owned volume (the `NAME` in `sealab volume new NAME`) must be a service name of at most 48 bytes that does not start with `sealab` in any case.
+The name of a realm-owned volume (the `NAME` in `sealab volume new NAME`) must be a service name of at most 48 bytes.
 A realm can own at most 64 volumes, and all realms on the host can own at most 512 volumes in total.
 These limits are fixed in sealab, and the operator cannot change them.
 A realm that already has a volume under a name cannot own a volume with the same name.

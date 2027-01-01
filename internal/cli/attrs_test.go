@@ -29,7 +29,7 @@ func TestTheAttrFlagIsRefusedByName(t *testing.T) {
 func TestApplyRefusesTheMemberAttrs(t *testing.T) {
 	h := newTestHost(t)
 	h.must(t, "realm", "bind", "--image", "runs=localhost/runs:dev")
-	h.must(t, "realm", "new", "blog", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "blog", "--bind", "/sys/realm", "--bind", "/sys/task", "--image", "runs")
 	socket := h.realms + "/" + h.task(t, "blog") + "/sealab.sock"
 	for _, attrs := range []string{`{"sealab.telemetry/facts":"enabled"}`, `{}`} {
 		text := `{"protocol":"sealab.olix0r.net/realm/v1","realms":{` +

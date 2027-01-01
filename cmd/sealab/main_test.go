@@ -118,7 +118,7 @@ func TestUnderTheProxysNameTheBinaryRunsTheCommandAndExitsWithItsStatus(t *testi
 	if stdout.String() != "one two\n" || cmd.ProcessState.ExitCode() != 4 {
 		t.Errorf("stdout %q, status %d", stdout.String(), cmd.ProcessState.ExitCode())
 	}
-	if !strings.Contains(stderr.String(), "no kind that the proxy looks for in the set is served") {
+	if !strings.Contains(stderr.String(), "a kind is not served, because the proxy cannot read its path: cannot reach the realm socket /nonexistent.sock") {
 		t.Errorf("stderr %q", stderr.String())
 	}
 }

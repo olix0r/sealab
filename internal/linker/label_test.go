@@ -29,7 +29,7 @@ func TestAServedNameIsALabelOrOfTheEarlierForm(t *testing.T) {
 	}
 	for _, name := range []string{
 		"a-" + strings.Repeat("b", 62), "a-", "-a", "1-a", "A-b", "a-B", "a_b-c", "a.b-c", "a--", "a/b",
-		"sealab.task", strings.Repeat("x", maxServeName+1),
+		strings.Repeat("x", maxServeName+1),
 	} {
 		var e *service.Error
 		if err := checkServe([]string{name}, ""); !errors.As(err, &e) || e.Code != service.InvalidArgument {

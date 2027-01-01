@@ -14,10 +14,9 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// The telemetry service has a name of today, and a program of the host
-// serves it. A realm binds it as it binds a service of the Linker's own, and
-// as it binds any name: under its own name, under another, and beside
-// another name that starts with sealab.
+// A program of the host serves the telemetry service. A realm binds it as it
+// binds a service of the Linker's own, and as it binds any name: under its own
+// path, under another, and beside a name that starts with sealab.
 func TestARealmBindsTheTelemetryServiceAsAnyName(t *testing.T) {
 	for name, c := range map[string]struct {
 		bound boundNames

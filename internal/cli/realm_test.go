@@ -54,7 +54,7 @@ func TestRealmVerbsOnTheHost(t *testing.T) {
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
 	stopOther := h.serve(t, "team.other", "example.org/other/v1")
 
-	out := h.must(t, "realm", "new", "daftpunk", "--bind", "/anthropic=/team.anthropic", "--bind", "/sealab.task", "--memory", "1G", "--image", "runs")
+	out := h.must(t, "realm", "new", "daftpunk", "--bind", "/anthropic=/team.anthropic", "--bind", "/sys/task", "--memory", "1G", "--image", "runs")
 	wantLines(t, "realm new", out,
 		`realm   daftpunk`, `id      [a-z0-9]{8}`, `limits  memory 1G, processes 512, cpus -, live -`,
 		`SERVICE +PROTOCOL +SOURCE`, `/anthropic +anthropic\.com/messages/v1 +/zz/team\.anthropic`, `/sys/task +sealab\.olix0r\.net/task/v1 +/sys/task`)
@@ -129,7 +129,7 @@ func TestARealmTakesImagesByWordAndByRepeatedFlags(t *testing.T) {
 func TestRealmShowWithJSONInATaskGivesTheImages(t *testing.T) {
 	h := newTestHost(t)
 	h.must(t, "realm", "bind", "--image", "agent=localhost/sealab-agent:dev")
-	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "/sealab.task", "--image", "agent", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "/sys/task", "--image", "agent", "--image", "runs")
 	code, out, errb := h.in(h.task(t, "dev"), "realm", "show", "--json")
 	var shown struct {
 		Images []struct{ Image, Source string }
@@ -139,18 +139,18 @@ func TestRealmShowWithJSONInATaskGivesTheImages(t *testing.T) {
 	}
 }
 
-// With --json, each verb of realm prints what sealab.realm answered.
+// With --json, each verb of realm prints what /sys/realm answered.
 func TestRealmVerbsPrintTheAnswerWithJSON(t *testing.T) {
 	h := newTestHost(t)
 	var made struct {
 		ID, Name string
 		Services []struct{ Name, To string }
 	}
-	out := h.must(t, "realm", "new", "--json", "daftpunk", "--bind", "/sealab.task")
+	out := h.must(t, "realm", "new", "--json", "daftpunk", "--bind", "/sys/task")
 	if json.Unmarshal([]byte(out), &made) != nil || made.Name != "daftpunk" || len(made.Services) != 1 || made.Services[0].To != "/sys/task" {
 		t.Fatalf("realm new --json: %s", out)
 	}
-	for _, args := range [][]string{{"realm", "list"}, {"realm", "show", "daftpunk"}, {"realm", "bind", "daftpunk", "--bind", "/sealab.realm"}, {"realm", "remove", "daftpunk"}} {
+	for _, args := range [][]string{{"realm", "list"}, {"realm", "show", "daftpunk"}, {"realm", "bind", "daftpunk", "--bind", "/sys/realm"}, {"realm", "remove", "daftpunk"}} {
 		code, out, errb := h.sealab(append(args, "--json")...)
 		var v map[string]any
 		if code != 0 || errb != "" || json.Unmarshal([]byte(out), &v) != nil || strings.Count(out, "\n") != 1 {
@@ -167,7 +167,7 @@ func TestRealmVerbsPrintTheAnswerWithJSON(t *testing.T) {
 func TestRealmListOfARealmKeepsEachMemberOfItsEntry(t *testing.T) {
 	h := newTestHost(t)
 	h.must(t, "realm", "bind", "--network", "inet=pasta", "--device", "gpu=nvidia.com/gpu=0", "--tether", "/providers/eq=out a=b")
-	h.must(t, "realm", "new", "team", "--bind", "/sealab.task", "--network", "inet", "--device", "gpu", "--tether", "/providers")
+	h.must(t, "realm", "new", "team", "--bind", "/sys/task", "--network", "inet", "--device", "gpu", "--tether", "/providers")
 	whole := h.must(t, "realm", "list", "--json")
 	for _, want := range []string{`"networks":[{"network":"inet","source":"pasta"}]`, `"devices":[{"device":"gpu","source":"nvidia.com/gpu=0"}]`, `"tethered":true`} {
 		if !strings.Contains(whole, want) {
@@ -182,7 +182,7 @@ func TestRealmListOfARealmKeepsEachMemberOfItsEntry(t *testing.T) {
 func TestRealmVerbsInsideARealm(t *testing.T) {
 	h := newTestHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	h.must(t, "realm", "new", "daftpunk", "--bind", "/sys/service", "--bind", "/anthropic=/team.anthropic", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--memory", "1G", "--image", "runs")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/sys/service", "--bind", "/anthropic=/team.anthropic", "--bind", "/sys/realm", "--bind", "/sys/task", "--memory", "1G", "--image", "runs")
 	id := h.task(t, "daftpunk")
 
 	code, out, errb := h.in(id, "realm", "show")
@@ -216,7 +216,7 @@ func TestRealmVerbsInsideARealm(t *testing.T) {
 	if out != realmHeader {
 		t.Errorf("realm list inside: %q", out)
 	}
-	code, out, errb = h.in(id, "realm", "new", "helper", "--bind", "/sys/service", "--bind", "/anthropic", "--bind", "/sealab.task")
+	code, out, errb = h.in(id, "realm", "new", "helper", "--bind", "/sys/service", "--bind", "/anthropic", "--bind", "/sys/task")
 	if code != 0 {
 		t.Fatalf("realm new inside: exit %d, %s", code, errb)
 	}
@@ -232,7 +232,7 @@ func TestRealmVerbsInsideARealm(t *testing.T) {
 	wantLines(t, "realm list inside", out, `REALM +ID +HOLDS +RUNNING +ENDED`, `helper +[a-z0-9]{8} +/anthropic, /sys/service, /sys/task +0 +0`)
 	_, out, _ = h.in(id, "realm", "show", "helper")
 	wantLines(t, "realm show helper inside", out, `realm   helper`, `/anthropic +anthropic\.com/messages/v1 +/anthropic`)
-	_, out, _ = h.in(id, "realm", "bind", "helper", "--bind", "/sealab.realm")
+	_, out, _ = h.in(id, "realm", "bind", "helper", "--bind", "/sys/realm")
 	wantLines(t, "realm bind inside", out, `SERVICE +PROTOCOL +SOURCE`, `/sys/realm +sealab\.olix0r\.net/realm/v1 +/sys/realm`)
 	_, out, _ = h.in(id, "realm", "remove", "helper")
 	if out != "realm helper removed\n" {
@@ -247,8 +247,8 @@ func TestRealmVerbsInsideARealm(t *testing.T) {
 // of its realm and of each realm above it.
 func TestRealmShowInsideGivesTheLeastCPUBound(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "upper", "--bind", "/sys/service", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--cpus", "1", "--image", "runs")
-	h.must(t, "realm", "new", "upper/lower", "--bind", "/sys/service", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--cpus", "8", "--image", "runs")
+	h.must(t, "realm", "new", "upper", "--bind", "/sys/service", "--bind", "/sys/realm", "--bind", "/sys/task", "--cpus", "1", "--image", "runs")
+	h.must(t, "realm", "new", "upper/lower", "--bind", "/sys/service", "--bind", "/sys/realm", "--bind", "/sys/task", "--cpus", "8", "--image", "runs")
 	id := h.task(t, "upper/lower")
 
 	code, out, errb := h.in(id, "realm", "show")
@@ -320,7 +320,7 @@ func TestARealmThatLacksAServiceNamesIt(t *testing.T) {
 	}
 	// The maker's command works, and the task reaches the name at its next
 	// call.
-	h.must(t, "realm", "bind", "bare", "--bind", "/sealab.task")
+	h.must(t, "realm", "bind", "bare", "--bind", "/sys/task")
 	// The task that asks runs itself: the list says that none runs below it.
 	if code, out, errb := h.in(id, "task", "list"); code != 0 || out != taskHeader {
 		t.Errorf("task list after the bind: exit %d, stdout %q, stderr %q", code, out, errb)
@@ -386,7 +386,7 @@ func TestRealmRefusals(t *testing.T) {
 	wantRefusal(t, "show of no realm", code, out, errb, 1, "not_found: realm nosuch not found", "")
 	code, out, errb = h.sealab("realm", "remove", "nosuch")
 	wantRefusal(t, "remove of no realm", code, out, errb, 1, "not_found: realm nosuch not found", "")
-	h.must(t, "realm", "new", "maker", "--bind", "/sys/service", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "maker", "--bind", "/sys/service", "--bind", "/sys/realm", "--bind", "/sys/task", "--image", "runs")
 	code, out, errb = h.in(h.task(t, "maker"), "realm", "new", "x", "--bind", "/a=/team.nosuch")
 	wantRefusal(t, "a source that the realm of a task does not hold", code, out, errb, 1,
 		"not_found: the caller holds no name /team.nosuch to bind; the caller holds /sys/realm, /sys/service, /sys/task", "")
@@ -425,8 +425,8 @@ func TestRealmShowAndTaskListGiveThePictureOfATree(t *testing.T) {
 	h.runner.plan["localhost/hello:dev"] = memPlan{out: "helper in a\n", exit: exitCode(0)}
 	h.runner.plan["localhost/fail:dev"] = memPlan{out: "refused\n", exit: exitCode(1)}
 	h.must(t, "realm", "bind", "--image", "hello=localhost/hello:dev", "--image", "fail=localhost/fail:dev")
-	h.must(t, "realm", "new", "proj", "--memory", "1G", "--bind", "/sealab.task", "--image", "runs", "--image", "hello", "--image", "fail")
-	h.must(t, "realm", "new", "proj/a", "--bind", "/sealab.task", "--image", "runs", "--image", "hello")
+	h.must(t, "realm", "new", "proj", "--memory", "1G", "--bind", "/sys/task", "--image", "runs", "--image", "hello", "--image", "fail")
+	h.must(t, "realm", "new", "proj/a", "--bind", "/sys/task", "--image", "runs", "--image", "hello")
 	h.must(t, "realm", "new", "proj/b", "--image", "fail")
 	outer := h.task(t, "proj/a", "--label", "outer")
 	code, out, errb := h.in(outer, "task", "run", "--detach", "hello")
@@ -489,7 +489,7 @@ func TestRealmShowPrintsTheSourceOfAPartWithItsPath(t *testing.T) {
 // among its head lines, and prints no such line for a realm that owns none.
 func TestRealmShowSaysWhichVolumesTheRealmOwns(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--bind", "/sealab.volume", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "/sys/realm", "--bind", "/sys/task", "--bind", "/sys/volume", "--image", "runs")
 	if out := h.must(t, "realm", "show", "dev"); strings.Contains(out, "owns") {
 		t.Errorf("realm show of a realm that owns none:\n%s", out)
 	}
@@ -506,9 +506,9 @@ func TestRealmShowSaysWhichVolumesTheRealmOwns(t *testing.T) {
 	if !strings.Contains(out, `"owned":["abe","zed"]`) {
 		t.Errorf("realm show --json in the task: %s", out)
 	}
-	_, out, _ = h.in(id, "service", "call", "sealab.realm/Show")
+	_, out, _ = h.in(id, "service", "call", "/sys/realm/Show")
 	if !strings.Contains(out, `"owned":["abe","zed"]`) {
-		t.Errorf("service call sealab.realm/Show in the task: %s", out)
+		t.Errorf("service call /sys/realm/Show in the task: %s", out)
 	}
 }
 
@@ -516,7 +516,7 @@ func TestRealmShowSaysWhichVolumesTheRealmOwns(t *testing.T) {
 // for it, and a task of it sees them.
 func TestRealmShowInATaskSaysTheVolumesOfARealmWithoutTheVolumeService(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "/sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "/sys/task", "--image", "runs")
 	h.must(t, "volume", "new", "notes", "--realm", "dev")
 	_, out, _ := h.in(h.task(t, "dev"), "realm", "show")
 	wantLines(t, "realm show in the task", out, `(?m)^owns    notes$`)
@@ -526,16 +526,16 @@ func TestRealmShowInATaskSaysTheVolumesOfARealmWithoutTheVolumeService(t *testin
 // with no empty id; it adds only server, to an entry that a task describes.
 func TestRealmShowJSONHoldsTheMembersOfShow(t *testing.T) {
 	h, _ := servedHost(t)
-	h.must(t, "realm", "bind", "team", "--bind", "/sealab.realm")
-	h.must(t, "realm", "bind", "team/kid", "--bind", "/sealab.realm")
+	h.must(t, "realm", "bind", "team", "--bind", "/sys/realm")
+	h.must(t, "realm", "bind", "team/kid", "--bind", "/sys/realm")
 	kid := h.task(t, "team/kid")
 	code, own, errb := h.in(kid, "realm", "show", "--json")
 	if code != 0 {
 		t.Fatalf("realm show --json: exit %d: %s", code, errb)
 	}
-	code, shown, errb := h.in(kid, "service", "call", "sealab.realm/Show", "{}")
+	code, shown, errb := h.in(kid, "service", "call", "/sys/realm/Show", "{}")
 	if code != 0 {
-		t.Fatalf("sealab.realm/Show: exit %d: %s", code, errb)
+		t.Fatalf("/sys/realm/Show: exit %d: %s", code, errb)
 	}
 	k1, k2 := keys(t, own), keys(t, shown)
 	if !slices.Equal(k1, k2) {

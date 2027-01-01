@@ -59,7 +59,7 @@ func TestEachPostCallOfTheKindTinkerReachesItsEndpointWithItsBodyUnchanged(t *te
 		t.Fatalf("the realm saw %d requests, want %d", len(seen), len(tinkerPosts))
 	}
 	for i, c := range tinkerPosts {
-		if want := "/tinker/" + c.endpoint + "?a=1"; seen[i].method != http.MethodPost || seen[i].uri != want ||
+		if want := "/s/tinker/" + c.endpoint + "?a=1"; seen[i].method != http.MethodPost || seen[i].uri != want ||
 			seen[i].sum != sha256.Sum256(body) || seen[i].header.Get("Content-Encoding") != "zstd" || seen[i].header.Get("Content-Type") != "application/x-protobuf" {
 			t.Errorf("the realm saw %s %s", seen[i].method, seen[i].uri)
 		}
@@ -70,10 +70,10 @@ func TestTheTwoGetCallsOfTheKindTinkerReachTheirEndpoints(t *testing.T) {
 	rl := &realm{}
 	client, _, _ := proxyKind(t, rl, "tinker", linker.StillTimeout, nil)
 	for _, c := range []struct{ path, target string }{
-		{"/api/v1/get_server_capabilities", "/tinker/GetServerCapabilities"},
-		{"/api/v1/get_server_capabilities?x=1", "/tinker/GetServerCapabilities?x=1"},
-		{"/api/v1/samplers/abc-1_2:3.4", "/tinker/Samplers?id=abc-1_2%3A3.4"},
-		{"/api/v1/samplers/abc?x=1", "/tinker/Samplers?id=abc&x=1"},
+		{"/api/v1/get_server_capabilities", "/s/tinker/GetServerCapabilities"},
+		{"/api/v1/get_server_capabilities?x=1", "/s/tinker/GetServerCapabilities?x=1"},
+		{"/api/v1/samplers/abc-1_2:3.4", "/s/tinker/Samplers?id=abc-1_2%3A3.4"},
+		{"/api/v1/samplers/abc?x=1", "/s/tinker/Samplers?id=abc&x=1"},
 	} {
 		resp, err := client.Get("http://localhost" + c.path)
 		if err != nil {
@@ -162,7 +162,8 @@ func TestTheKeyOfTheTaskNeverReachesTheProviderOfTheService(t *testing.T) {
 	handler := service.Handler(svc.Services()...)
 	rl := &realm{through: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set(service.ScopeHeader, "/ab/cd")
-		handler.ServeHTTP(w, r)
+		// The Linker passes the path below the set to the server.
+		http.StripPrefix("/s", handler).ServeHTTP(w, r)
 	})}
 	client, _, _ := proxyKind(t, rl, "tinker", linker.StillTimeout, nil)
 	for _, c := range []struct{ method, path string }{

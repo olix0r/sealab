@@ -14,7 +14,7 @@ import (
 // chainFixture: svc/bsky/mods, where the daemon serves inbox, and team.
 
 const (
-	holdsSystem = `"bind":["/sealab.realm","/sealab.task"]`
+	holdsSystem = `"bind":["/sys/realm","/sys/task"]`
 	rootPath    = "svc/bsky/mods/inbox"
 )
 
@@ -24,7 +24,7 @@ func (f *chainFixture) taskIn(t *testing.T, realm string) caller {
 	return socketCaller(socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"`+realm+`","image":"img"}`)))
 }
 
-// hold gives the realm sealab.realm and sealab.task.
+// hold gives the realm /sys/realm and sealab.task.
 func (f *chainFixture) hold(t *testing.T, realm string) {
 	t.Helper()
 	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"`+realm+`",`+holdsSystem+`}`)
@@ -209,7 +209,7 @@ func TestABindSaysWhichPartOfAPathIsMissing(t *testing.T) {
 // it is there and the last one offers the name, and drops it else. An exact
 // Bind that gives the path as the realm holds it keeps it, whatever it leads to.
 func TestAnExactBindKeepsAPathAsItKeepsAnInwardName(t *testing.T) {
-	const rest = `"images":{"img":"img"},"bind":{"/sealab.realm":"/sealab.realm","/sealab.task":"/sealab.task"`
+	const rest = `"images":{"img":"img"},"bind":{"/sys/realm":"/sys/realm","/sys/task":"/sys/task"`
 	for _, c := range []struct {
 		name  string
 		gone  string // what goes before the Bind: a realm, the daemon or nothing

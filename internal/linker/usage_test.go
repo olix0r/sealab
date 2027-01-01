@@ -11,12 +11,12 @@ import (
 // List and Show with usage give the memory and the processor time of a
 // running task as the Runner gives them, 0 as a value, and neither for a
 // task that does not run, whatever the Runner's answer holds. Without
-// usage, and in Wait and Show of sealab.realm, no task has them.
+// usage, and in Wait and Show of /sys/realm, no task has them.
 func TestListAndShowWithUsageGiveTheUsageOfARunningTask(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"dev","bind":["/sealab.task"]}`)
+	newNamed(t, root, `{"name":"dev","bind":["/sys/task"]}`)
 	id := spawnIn(t, root, `{"realm":"dev","image":"img"}`)
 	mem, cpu := uint64(16<<20), uint64(0)
 	fr.mu.Lock()
@@ -74,14 +74,14 @@ func realmUsage(fr *fakeRunner, id string, mem, cpu uint64) {
 	fr.set(id, a)
 }
 
-// List of sealab.realm with usage gives each realm the memory and the
+// List of /sys/realm with usage gives each realm the memory and the
 // processor time of its run, 0 as a value; without usage, it gives none, and
 // it reads no usage.
 func TestRealmListWithUsageGivesTheUsageOfEachRealm(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	id := newNamed(t, root, `{"name":"dev","bind":["/sealab.task"]}`)
+	id := newNamed(t, root, `{"name":"dev","bind":["/sys/task"]}`)
 	realmUsage(fr, id, 16<<20, 0)
 	first := func(in string) map[string]any {
 		return callOK(t, root, realmSvc+"/List", in)["realms"].([]any)[0].(map[string]any)
@@ -98,14 +98,14 @@ func TestRealmListWithUsageGivesTheUsageOfEachRealm(t *testing.T) {
 	}
 }
 
-// Show of sealab.realm with a realm and usage gives the realm the figures of
+// Show of /sys/realm with a realm and usage gives the realm the figures of
 // its own run, and the realms below it none. Without usage, and without
 // realm, it gives none.
 func TestRealmShowWithUsageGivesTheUsageOfTheRealm(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	id := newNamed(t, root, `{"name":"dev","bind":["/sealab.task"]}`)
+	id := newNamed(t, root, `{"name":"dev","bind":["/sys/task"]}`)
 	below := newBelow(t, root, `{"name":"dev/sub"}`)
 	realmUsage(fr, id, 5, 6)
 	realmUsage(fr, below, 7, 8)
@@ -131,7 +131,7 @@ func TestRealmShowWithUsageWhenTheRunnerHasNoRealm(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	id := newNamed(t, root, `{"name":"dev","bind":["/sealab.task"]}`)
+	id := newNamed(t, root, `{"name":"dev","bind":["/sys/task"]}`)
 	fr.forget(id)
 	got := callOK(t, root, realmSvc+"/Show", `{"realm":"dev","usage":true}`)
 	if got["id"] != id || got["memory_bytes"] != nil || got["cpu_usec"] != nil {
@@ -145,7 +145,7 @@ func TestRealmListAndShowWithUsageFailWhenTheRunnerFails(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"dev","bind":["/sealab.task"]}`)
+	newNamed(t, root, `{"name":"dev","bind":["/sys/task"]}`)
 
 	fr.listErr = errDown
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/List", `{"usage":true}`), http.StatusServiceUnavailable, service.Unavailable)

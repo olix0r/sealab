@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 )
 
@@ -14,12 +13,11 @@ import (
 // realm with the empty target that no live daemon and no live task serves, which are no part of
 // the text. It calls List and Show of /sys/realm alone. A word of an image, a
 // network or a device that Show gives no source word for has the source "",
-// and so has the image of a daemon with no word. The last list holds each name
-// that the caller's realm holds.
-func (c *client) liveInside() (*realmText, map[string]map[string]daemonOut, []string, []string, error) {
+// and so has the image of a daemon with no word.
+func (c *client) liveInside() (*realmText, map[string]map[string]daemonOut, []string, error) {
 	var own realmOut
 	if _, err := c.call(realmService, "Show", struct{}{}, &own); err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 	bind, unserved := inwardNames(&own)
 	t := &realmText{Protocol: linker.RealmProtocol, Volumes: slices.Sorted(slices.Values(own.Owned)), Bind: bind, Realms: map[string]statedRealm{}}
@@ -27,7 +25,7 @@ func (c *client) liveInside() (*realmText, map[string]map[string]daemonOut, []st
 		Realms []realmEntry `json:"realms"`
 	}
 	if _, err := c.call(realmService, "List", struct{}{}, &list); err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 	daemons := map[string]map[string]daemonOut{}
 	for _, e := range list.Realms {
@@ -36,7 +34,7 @@ func (c *client) liveInside() (*realmText, map[string]map[string]daemonOut, []st
 		}
 		var out realmOut
 		if _, err := c.call(realmService, "Show", map[string]string{"realm": e.Name}, &out); err != nil {
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, err
 		}
 		t.Realms[e.Name] = stated(&out)
 		daemons[e.Name] = map[string]daemonOut{}
@@ -44,11 +42,7 @@ func (c *client) liveInside() (*realmText, map[string]map[string]daemonOut, []st
 			daemons[e.Name][d.Name] = d
 		}
 	}
-	var held []string
-	for _, s := range own.Services {
-		held = append(held, find.URL(s.Name))
-	}
-	return t, daemons, unserved, held, nil
+	return t, daemons, unserved, nil
 }
 
 // inwardNames returns the inward names in the answer of Show about the caller's

@@ -78,10 +78,6 @@ _caller = contextvars.ContextVar("sealab_caller", default=None)
 # What follows the endpoint in the path of the call that serve answers, or None.
 _rest = contextvars.ContextVar("sealab_rest", default=None)
 
-# The names that the Linker reads as a path of the system
-# (docs/realm-contract.md, "The system's paths"): serve takes none of them.
-_SYSTEM_NAMES = ("sealab.realm", "sealab.task", "sealab.volume", "sealab.telemetry.write", "sealab.telemetry.read")
-
 # The codes of docs/realm-contract.md, "Errors", with their statuses. A client
 # reads any other code as internal.
 _STATUS = {
@@ -903,13 +899,12 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
         not isinstance(name, str)
         or len(name.encode("utf-8")) > _MAX_SERVE_NAME
         or not (len(name) <= _MAX_LABEL and _LABEL.fullmatch(name) or _SERVICE_NAME.fullmatch(name))
-        or name in _SYSTEM_NAMES
     ):
         raise ValueError(
             "%r is not a name that a daemon or a task serves: it is a label, which is a lower-case letter, "
             "then lower-case letters, digits or -, with a letter or a digit last, of at most 63 bytes, or a name "
             "of the earlier form, of at most 84 bytes, which is parts joined by dots, each a letter and then "
-            "letters, digits and underscores, and it is not read as a path of the system" % (name,)
+            "letters, digits and underscores" % (name,)
         )
     if protocol is not None and (
         not isinstance(protocol, str) or len(protocol) > _MAX_PROTOCOL or _PROTOCOL.fullmatch(protocol) is None
