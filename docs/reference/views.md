@@ -523,7 +523,10 @@ Calls that started multiple tasks or ended in an error still appear on their own
 Passing an omitted call's ID to `--span` selects its task's line instead.
 The bar represents the span's duration relative to the full trace (from the earliest span start to the latest span end) and is at least one cell wide.
 Any open span, and any trace containing one, extends to the current time.
-An open span displays `open` as its duration.
+An open span displays `open` and then its age, from its start to now, such as `open 2h14m`, and the age counts up while the view is open.
+The age has its two greatest units (`45s`, `14m05s`, `2h14m`, `3d04h`), and from 100 days on it has days alone (`100d`).
+The text has one width at every age, with `open` at its left.
+An open span shows `open` alone when the lists do not say that its task is starting or running, and in the view of a realm that was removed.
 Durations of one minute or more use hours, minutes, and whole seconds (such as `32m31s`); shorter durations use seconds (such as `1.6s`), and durations under a tenth of a second use milliseconds.
 
 **The initial view is folded.**

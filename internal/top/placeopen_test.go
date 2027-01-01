@@ -101,8 +101,8 @@ func lifeViewSetup(t *testing.T) (tcell.SimulationScreen, *rextest.Stub, string)
 	h := tracesHost(traces)
 	h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
 	sim, s, socket := withRex(t, h, rex.View{Kind: rex.Trace, ID: traceA})
-	wait(t, sim, "team lead open |")
-	selected(t, sim, "team lead open |")
+	wait(t, sim, "team lead open ")
+	selected(t, sim, "team lead open ")
 	return sim, s, socket
 }
 
@@ -189,7 +189,7 @@ func placeCases() []placeCase {
 		{"p", rex.View{Kind: rex.Output, ID: "tttt0001"}},
 		{"double click", life},
 	} {
-		cs = append(cs, placeCase{"trace view of a task", c.how, "team lead open |", lifeViewSetup, c.want})
+		cs = append(cs, placeCase{"trace view of a task", c.how, "team lead open ", lifeViewSetup, c.want})
 	}
 	realmTrace := rex.View{Kind: rex.Trace, ID: traceID, Span: sid(2)}
 	for _, c := range []struct {

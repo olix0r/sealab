@@ -10,6 +10,14 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: an open span in a trace shows how long it has run
+
+### New
+
+In the spans of `sealab top`, `sealab view trace`, `sealab view task` and `sealab view realm`, an open span shows `open` and then its age, such as `open 2h14m`, and the age counts up while the view is open.
+A line of repeats with no ended span shows the age of its earliest open span.
+An open span of a task that ended, or that the lists no longer hold, shows `open` alone.
+
 ## 2027-01-01: the gate runs the Nix checks
 
 ### New

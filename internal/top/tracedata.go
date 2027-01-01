@@ -76,7 +76,11 @@ type traceData struct {
 	// the tasks, and labels their labels.
 	taskAt map[string]taskInfo
 	known  map[string]bool
-	labels map[string]string
+	// running holds the ids of the tasks that start or run, by the lists. At a
+	// task's socket it holds "" too: the id of a span of the caller's own path,
+	// "/".
+	running map[string]bool
+	labels  map[string]string
 	// realmAt holds the whole names of the realms of the lists by their
 	// paths.
 	realmAt map[string]string
@@ -300,11 +304,14 @@ func (d *traceData) readTrace(reader, id, path string, room int) (spans []readap
 	}
 }
 
-// takeLists takes the tasks of the lists: their paths, ids and labels.
+// takeLists takes the tasks of the lists: their paths, ids, labels and which
+// of them run.
 func (d *traceData) takeLists(snap *snapshot) {
 	d.taskAt, d.known, d.labels, d.realmAt = map[string]taskInfo{}, map[string]bool{}, map[string]string{}, map[string]string{}
 	realmOf := map[string]string{}
+	d.running = map[string]bool{"": snap.self != ""}
 	for _, t := range snap.tasks {
+		d.running[t.ID] = t.State == "starting" || t.State == "running"
 		d.known[t.ID] = true
 		d.labels[t.ID] = t.Label
 		realmOf[t.ID] = t.Realm

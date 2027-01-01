@@ -226,7 +226,7 @@ func callCells(c intoCall, who caller, day bool) []string {
 		}
 		return bytesOf(uint64(n))
 	}
-	return []string{c.start.Local().Format(layout), who.name(), dash(c.endpoint), dash(c.status), durText(c.dur, false), bytes(c.up), bytes(c.down)}
+	return []string{c.start.Local().Format(layout), who.name(), dash(c.endpoint), dash(c.status), durText(c.dur), bytes(c.up), bytes(c.down)}
 }
 
 // otherDay says that a call is of another day than today.
