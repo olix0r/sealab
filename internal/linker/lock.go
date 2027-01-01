@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -25,6 +26,9 @@ import (
 // lock under l.mu, in the step that makes the change.
 
 var errLockedRealm = service.Errorf(service.PermissionDenied, "the realm is locked, because a daemon or a task there has a secret: a task can look at it, read output, and stop or remove what is in it, and the host alone can do more")
+
+// errLockedBelow refuses a change of a realm that is not locked itself.
+var errLockedBelow = service.Errorf(service.PermissionDenied, "the change reaches a realm below that is locked, because a daemon or a task there has a secret: the host alone can make this change")
 
 // secretRealmsLocked returns each realm that has a daemon, or a task that has
 // not ended, that has a secret. The caller holds l.mu.
@@ -67,17 +71,21 @@ func (l *Linker) checkLockLocked(caller, x *child) error {
 	return nil
 }
 
-// checkUnsandboxLocked refuses caller a Bind that takes the realm x out of
-// the sandbox when a locked realm is below x, and gets that from x. The caller
-// holds l.mu.
-func (l *Linker) checkUnsandboxLocked(caller, x *child) error {
+// checkSandboxLocked refuses caller a Bind of the realm x that takes a locked
+// realm below x out of the sandbox, or puts it under it. on says which the Bind
+// does. The caller holds l.mu.
+func (l *Linker) checkSandboxLocked(caller, x *child, on bool) error {
 	if caller == nil {
 		return nil
 	}
 	for r := range l.secretRealmsLocked() {
+		// A realm that is under the sandbox stays so.
+		if on && underSandbox(r) {
+			continue
+		}
 		for p := r; p != nil; p = p.parent {
 			if p == x {
-				return errLockedRealm
+				return errLockedBelow
 			}
 		}
 	}
@@ -132,44 +140,154 @@ func (l *Linker) checkLockedChangeLocked(caller *child, next map[*child]*held) e
 			return err
 		}
 	}
-	for x := range l.secretRealmsLocked() {
-		if altersHeld(x, next) {
-			return errLockedRealm
-		}
-	}
-	return nil
-}
-
-// altersHeld reports whether the held sets next change what the realm x holds, or
-// where one of its names leads.
-func altersHeld(x *child, next map[*child]*held) bool {
-	had := x.held.load()
-	if h, ok := next[x]; ok && !(reflect.DeepEqual(had.bound, h.bound) && slices.Equal(had.volumes, h.volumes) &&
-		maps.Equal(had.images, h.images) && maps.Equal(had.networks, h.networks) && maps.Equal(had.devices, h.devices) && maps.Equal(had.tethers, h.tethers)) {
-		return true
-	}
-	// The sets of x and of each realm above it, with next in their place.
 	changed := map[*heldSet]*held{}
 	for c, h := range next {
 		if c != nil {
 			changed[c.held] = h
 		}
 	}
-	var after func(s *heldSet) *heldSet
-	after = func(s *heldSet) *heldSet {
-		if s == nil {
-			return nil
+	for x := range l.secretRealmsLocked() {
+		if altersHeld(x, changed) {
+			return errLockedBelow
 		}
-		h, ok := changed[s]
-		if !ok {
-			h = s.load()
-		}
-		out := (&heldSet{}).of(s.id, after(s.up))
-		out.p.Store(h)
-		return out
 	}
-	was, is := x.held.tree(), after(x.held).tree()
-	return slices.ContainsFunc(had.names, func(name string) bool {
-		return was.route(name).target() != is.route(name).target()
-	})
+	return nil
+}
+
+// altersHeld reports whether the held sets changed alter what the realm x
+// holds, or where one of its names, or a path below one, leads.
+//
+// It walks up from x, and keeps the set of paths that arrive at each realm from
+// the names of x. A change of a bind there alters x only when such a path takes
+// that bind. The set grows with the binds on the way, and a list of the paths
+// of x would grow with their product: many paths of x arrive as one path above.
+func altersHeld(x *child, changed map[*heldSet]*held) bool {
+	had := x.held.load()
+	if h, ok := changed[x.held]; ok && !(reflect.DeepEqual(had.bound, h.bound) && slices.Equal(had.volumes, h.volumes) &&
+		maps.Equal(had.images, h.images) && maps.Equal(had.networks, h.networks) && maps.Equal(had.devices, h.devices) && maps.Equal(had.tethers, h.tethers)) {
+		return true
+	}
+	// top is the highest realm above x whose binds change.
+	var top *heldSet
+	for s := x.held.up; s != nil; s = s.up {
+		if h, ok := changed[s]; ok && !reflect.DeepEqual(s.load().bound, h.bound) {
+			top = s
+		}
+	}
+	if top == nil {
+		return false
+	}
+	arrive := &pathSet{}
+	for _, name := range had.names {
+		arrive.at(strings.Split(name, "/")).add(&pathSet{in: true})
+	}
+	for s := x.held; ; s = s.up {
+		was := s.load().bound
+		is := was
+		if h, ok := changed[s]; ok {
+			is = h.bound
+		}
+		// A bind with no right side is no bind.
+		lefts := map[string]bool{}
+		for _, bound := range []map[string]paths.Bind{was, is} {
+			for left, b := range bound {
+				if len(b.Right.Parts()) > 0 {
+					lefts[left] = true
+					arrive.at(strings.Split(left, "/"))
+				}
+			}
+		}
+		took := map[string]*pathSet{}
+		arrive.split("", lefts, took)
+		for left, set := range took {
+			if !reflect.DeepEqual(was[left], is[left]) && !set.empty() {
+				return true
+			}
+		}
+		if s == top {
+			return false
+		}
+		arrive = &pathSet{}
+		for left, set := range took {
+			// A local right side ends the way up, and so does a given one of
+			// a bind that the realm made for itself.
+			if b := was[left]; len(b.Right.Parts()) > 0 && !b.Right.Local() && !b.Own {
+				arrive.at(b.Right.Parts()).add(set)
+			}
+		}
+	}
+}
+
+// pathSet is a set of paths, as a tree of their parts. in says that the set
+// has the path of the node, and each path below it that no node below names.
+type pathSet struct {
+	in    bool
+	below map[string]*pathSet
+}
+
+// child returns the node of part below s. A new node changes nothing in the
+// set.
+func (s *pathSet) child(part string) *pathSet {
+	c := s.below[part]
+	if c == nil {
+		if s.below == nil {
+			s.below = map[string]*pathSet{}
+		}
+		c = &pathSet{in: s.in}
+		s.below[part] = c
+	}
+	return c
+}
+
+// at returns the node of the path parts below s.
+func (s *pathSet) at(parts []string) *pathSet {
+	for _, part := range parts {
+		s = s.child(part)
+	}
+	return s
+}
+
+// add adds the paths of o to s.
+func (s *pathSet) add(o *pathSet) {
+	for part, theirs := range o.below {
+		s.child(part).add(theirs)
+	}
+	if !o.in {
+		return
+	}
+	for part, c := range s.below {
+		if o.below[part] == nil {
+			c.add(&pathSet{in: true})
+		}
+	}
+	s.in = true
+}
+
+// split returns the paths of s, the node of the path at, that no left side of
+// lefts below at takes. took gets the paths that each of those takes, each as a
+// set of what follows the left side. Every left side is a node of s.
+func (s *pathSet) split(at string, lefts map[string]bool, took map[string]*pathSet) *pathSet {
+	rest := &pathSet{in: s.in}
+	for part, c := range s.below {
+		path := strings.TrimPrefix(at+"/"+part, "/")
+		kept := c.split(path, lefts, took)
+		if lefts[path] {
+			took[path], kept = kept, &pathSet{}
+		}
+		if rest.below == nil {
+			rest.below = map[string]*pathSet{}
+		}
+		rest.below[part] = kept
+	}
+	return rest
+}
+
+// empty reports whether s has no path.
+func (s *pathSet) empty() bool {
+	for _, c := range s.below {
+		if !c.empty() {
+			return false
+		}
+	}
+	return !s.in
 }

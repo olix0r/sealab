@@ -2,10 +2,12 @@ package linker
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
@@ -29,7 +31,9 @@ type lockFixture struct {
 	run    string // the id of the first task of the daemon in top/git
 }
 
-func newLockFixture(t *testing.T, state string) *lockFixture {
+// newTreeFixture is a lockFixture with its task, its volume data and the sets
+// good and evil alone.
+func newTreeFixture(t *testing.T) *lockFixture {
 	t.Helper()
 	f := &lockFixture{daemonTest: secretTest(t)}
 	callOK(t, f.root, realmSvc+"/Bind", `{"images":{"evil":"localhost/evil:latest"}}`)
@@ -37,12 +41,18 @@ func newLockFixture(t *testing.T, state string) *lockFixture {
 	f.socket = socketOf(f.dir, spawnIn(t, f.root, `{"realm":"top","image":"img"}`))
 	f.task = socketCaller(f.socket)
 	callOK(t, f.task, "/sys/volume/New", `{"name":"data"}`)
+	callOK(t, f.task, "/sys/realm/New", `{"name":"good"}`)
+	callOK(t, f.task, "/sys/realm/New", `{"name":"evil"}`)
+	return f
+}
+
+func newLockFixture(t *testing.T, state string) *lockFixture {
+	t.Helper()
+	f := newTreeFixture(t)
 	make := func(body string) {
 		t.Helper()
 		callOK(t, f.task, "/sys/realm/New", body)
 	}
-	make(`{"name":"good"}`)
-	make(`{"name":"evil"}`)
 	make(`{"name":"git","images":{"img":"img"},"volumes":["data/sub:data"]}`)
 	make(`{"name":"git/sub","images":{"img":"img"}}`)
 	make(`{"name":"beside","images":{"img":"img"}}`)
@@ -229,13 +239,22 @@ func TestARefusedLoanNamesTheVolumeAlone(t *testing.T) {
 	}
 }
 
-// lockBelow makes a daemon with a secret in the realm, and stops it, so that no
-// rule about a running task answers for the lock.
-func (f *lockFixture) lockBelow(t *testing.T, realm string) {
+// lockBelow makes a daemon with a secret in the realm, and brings it to state,
+// stopped or waiting, so that no rule about a running task answers for the
+// lock.
+func (f *lockFixture) lockBelow(t *testing.T, realm, state string) {
 	t.Helper()
 	named := `{"daemon":"server","realm":"` + realm + `"}`
+	starts, waits := len(f.fr.started()), f.clk.waiting()
 	callOK(t, f.root, taskSvc+"/NewDaemon", `{"name":"server","realm":"`+realm+`","image":"img","secrets":["k=sealab/git/main"]}`)
-	callOK(t, f.root, taskSvc+"/StopDaemon", named)
+	if state == daemonStopped {
+		callOK(t, f.root, taskSvc+"/StopDaemon", named)
+		return
+	}
+	f.starts(starts + 1)
+	run, _ := callOK(t, f.root, taskSvc+"/ShowDaemon", named)["task"].(string)
+	f.end(run, runner.StateExited, ptr(0))
+	f.clk.waitWaits(t, waits+1)
 }
 
 // A task of the locked realm holds no secret, and the lock holds for it too,
@@ -245,7 +264,7 @@ func TestTheLockRefusesATaskOfTheLockedRealm(t *testing.T) {
 	callOK(t, f.task, "/sys/realm/New", `{"name":"own","images":{"img":"img"},"bind":["/sys/realm","/sys/task","/sys/volume"]}`)
 	callOK(t, f.task, "/sys/realm/New", `{"name":"own/below"}`)
 	task := socketCaller(socketOf(f.dir, spawnIn(t, f.root, `{"realm":"top/own","image":"img"}`)))
-	f.lockBelow(t, "top/own")
+	f.lockBelow(t, "top/own", daemonStopped)
 	for _, c := range [][2]string{
 		{"/sys/task/Spawn", `{"image":"img"}`},
 		{"/sys/realm/New", `{"name":"x"}`},
@@ -259,33 +278,140 @@ func TestTheLockRefusesATaskOfTheLockedRealm(t *testing.T) {
 
 // A change of a realm above that reaches a locked realm is refused: an unbind
 // of the realm, an unbind above that uncovers another target, a bind with no
-// realm that leads a name elsewhere, and the end of a sandbox.
+// realm that leads a name elsewhere, and the end of a sandbox. So is a longer
+// bind that a realm above adds or takes away below a name that the locked realm
+// holds, or below a longer bind of that name.
 func TestTheLockRefusesAChangeAboveThatReaches(t *testing.T) {
-	f := newLockFixture(t, daemonStopped)
-	// The host has runsc, so a realm can be under sandbox.
-	f.fr.mu.Lock()
-	f.fr.version = runnerAnswers(runner.VersionOutput{Sandbox: true}, nil)
-	f.fr.mu.Unlock()
-	make := func(body string) {
-		t.Helper()
-		callOK(t, f.task, "/sys/realm/New", body)
+	for _, state := range []string{daemonStopped, daemonWaiting} {
+		t.Run(state, func(t *testing.T) {
+			f := newLockFixture(t, state)
+			// The host has runsc, so a realm can be under sandbox.
+			f.fr.mu.Lock()
+			f.fr.version = runnerAnswers(runner.VersionOutput{Sandbox: true}, nil)
+			f.fr.mu.Unlock()
+			make := func(body string) {
+				t.Helper()
+				callOK(t, f.task, "/sys/realm/New", body)
+			}
+			make(`{"name":"good/sub"}`)
+			make(`{"name":"up","images":{"img":"img"},"bind":{"/n":"./good","/n/sub":"./evil"}}`)
+			make(`{"name":"up/git","images":{"img":"img"},"bind":{"/k":"/n/sub"}}`)
+			callOK(t, f.task, "/sys/realm/Bind", `{"bind":{"/in":"./good","/out":"./evil"}}`)
+			make(`{"name":"follow","images":{"img":"img"},"bind":["/in"]}`)
+			make(`{"name":"box","images":{"img":"img"},"sandbox":true}`)
+			make(`{"name":"box/git","images":{"img":"img"}}`)
+			// Each of these locked realms holds the name /n, a prefix.
+			make(`{"name":"add","images":{"img":"img"},"bind":{"/n":"./good","/out":"/out"}}`)
+			make(`{"name":"add/git","images":{"img":"img"},"bind":["/n"]}`)
+			make(`{"name":"gone","images":{"img":"img"},"bind":{"/n":"./good","/n/sub":"./evil"}}`)
+			make(`{"name":"gone/git","images":{"img":"img"},"bind":["/n"]}`)
+			make(`{"name":"deep","images":{"img":"img"},"bind":{"/n":"./good","/side":"./good","/out":"/out"}}`)
+			make(`{"name":"deep/mid","images":{"img":"img"},"bind":{"/n":"/n","/n/a":"/side"}}`)
+			make(`{"name":"deep/mid/git","images":{"img":"img"},"bind":["/n"]}`)
+			for _, realm := range []string{"top/up/git", "top/follow", "top/box/git", "top/add/git", "top/gone/git", "top/deep/mid/git"} {
+				f.lockBelow(t, realm, state)
+			}
+			for _, body := range []string{
+				`{"realm":"git","unbind":{"images":["img"]}}`,
+				`{"realm":"up","unbind":{"bind":["/n/sub"]}}`,
+				`{"bind":{"/in":"./evil","/out":"./evil"},"exact":true}`,
+				`{"realm":"box","sandbox":false}`,
+				`{"realm":"add","sandbox":true}`,
+				`{"realm":"add","bind":{"/n/a":"/out"}}`,
+				`{"realm":"gone","unbind":{"bind":["/n/sub"]}}`,
+				`{"realm":"deep","bind":{"/side/x":"/out"}}`,
+			} {
+				msg := refusedWith(t, f.task, "/sys/realm/Bind", body, "permission_denied")
+				// git is locked itself, and each other realm here is above a
+				// locked one.
+				want := "reaches a realm below that is locked"
+				if strings.Contains(body, `"realm":"git"`) {
+					want = "the realm is locked"
+				}
+				if !strings.Contains(msg, want) {
+					t.Errorf("%s: the message is %q", body, msg)
+				}
+			}
+			// deep/mid binds /n/a itself, so no path of deep/mid/git takes
+			// this bind of deep.
+			callOK(t, f.task, "/sys/realm/Bind", `{"realm":"deep","bind":{"/n/a":"/out"}}`)
+		})
 	}
-	make(`{"name":"good/sub"}`)
-	make(`{"name":"up","images":{"img":"img"},"bind":{"/n":"./good","/n/sub":"./evil"}}`)
-	make(`{"name":"up/git","images":{"img":"img"},"bind":{"/k":"/n/sub"}}`)
+}
+
+// A Bind above locked realms costs about what it costs with none, at the bound
+// of names and of binds: with three realms above them, each with a longer bind
+// for each name below the one that they hold. A cost that grows with the
+// product of those binds, or with that of the names, the binds and the locked
+// realms, does not end in the time given.
+func TestTheCostOfABindAboveLockedRealms(t *testing.T) {
+	const locked = 16
+	f := newTreeFixture(t)
+	callOK(t, f.task, "/sys/realm/New", `{"name":"other","images":{"img":"img"}}`)
 	callOK(t, f.task, "/sys/realm/Bind", `{"bind":{"/in":"./good"}}`)
-	make(`{"name":"follow","images":{"img":"img"},"bind":["/in"]}`)
-	make(`{"name":"box","images":{"img":"img"},"sandbox":true}`)
-	make(`{"name":"box/git","images":{"img":"img"}}`)
-	for _, realm := range []string{"top/up/git", "top/follow", "top/box/git"} {
-		f.lockBelow(t, realm)
+	for depth, realm := range []string{"u", "u/u", "u/u/u"} {
+		to := "/n"
+		if depth == 0 {
+			to = "/in"
+		}
+		binds := []string{fmt.Sprintf(`"/n":%q`, to)}
+		for i := range maxNames - 3 {
+			binds = append(binds, fmt.Sprintf(`"/n/p%d":%q`, i, to))
+		}
+		callOK(t, f.task, "/sys/realm/New", `{"name":"`+realm+`","images":{"img":"img"},"bind":{`+strings.Join(binds, ",")+`}}`)
 	}
-	for _, body := range []string{
-		`{"realm":"git","unbind":{"images":["img"]}}`,
-		`{"realm":"up","unbind":{"bind":["/n/sub"]}}`,
-		`{"bind":{"/in":"./evil"},"exact":true}`,
-		`{"realm":"box","sandbox":false}`,
-	} {
-		refusedWith(t, f.task, "/sys/realm/Bind", body, "permission_denied")
+	names := []string{`"/n":"/n"`}
+	for i := range maxNames - 1 {
+		names = append(names, fmt.Sprintf(`"/m%d":"/n"`, i))
+	}
+	for i := range locked {
+		callOK(t, f.task, "/sys/realm/New", fmt.Sprintf(`{"name":"u/u/u/git%d","images":{"img":"img"},"bind":{%s}}`, i, strings.Join(names, ",")))
+	}
+
+	// A realm beside, a change of a realm above that changes no bind, and one
+	// that adds a bind that no locked realm holds.
+	turn := 0
+	bodies := map[string]func() string{
+		"beside": func() string { return fmt.Sprintf(`{"realm":"other","env":{"A":"%d"}}`, turn) },
+		"env":    func() string { return fmt.Sprintf(`{"realm":"u","env":{"A":"%d"}}`, turn) },
+		"bind":   func() string { return fmt.Sprintf(`{"realm":"u","bind":{"/q%d":"/in"}}`, turn%2) },
+	}
+	best := func(body func() string, limit time.Duration) time.Duration {
+		t.Helper()
+		var out time.Duration
+		for i := range 3 {
+			turn++
+			b := body()
+			done := make(chan answer, 1)
+			start := time.Now()
+			go func() { done <- mustCall(t, f.task, "POST", "/sys/realm/Bind", b) }()
+			select {
+			case a := <-done:
+				if a.status != 200 {
+					t.Fatalf("%s: answer %d %s", b, a.status, a.body)
+				}
+			case <-time.After(limit):
+				t.Fatalf("a Bind did not end in %v", limit)
+			}
+			if took := time.Since(start); i == 0 || took < out {
+				out = took
+			}
+		}
+		return out
+	}
+	without := map[string]time.Duration{}
+	for kind, body := range bodies {
+		without[kind] = best(body, time.Minute)
+	}
+	for i := range locked {
+		f.lockBelow(t, fmt.Sprintf("top/u/u/u/git%d", i), daemonStopped)
+	}
+	for kind, body := range bodies {
+		limit := 3*without[kind] + 200*time.Millisecond
+		took := best(body, 10*limit)
+		t.Logf("%s: %v with no locked realm, %v with %d", kind, without[kind], took, locked)
+		if took > limit {
+			t.Errorf("%s: %v with %d locked realms, and %v with none", kind, took, locked, without[kind])
+		}
 	}
 }

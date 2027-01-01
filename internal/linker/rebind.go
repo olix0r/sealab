@@ -161,8 +161,8 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 			err = l.checkLockedChangeLocked(caller, ch.held)
 		}
 		// Sandbox is the one limit that a realm below has from above.
-		if err == nil && x.rec.Sandbox && !ch.rec.Sandbox {
-			err = l.checkUnsandboxLocked(caller, x)
+		if err == nil && x.rec.Sandbox != ch.rec.Sandbox {
+			err = l.checkSandboxLocked(caller, x, ch.rec.Sandbox)
 		}
 		return ch, err
 	}
