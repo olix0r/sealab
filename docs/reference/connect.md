@@ -263,6 +263,8 @@ This span runs from the ask to the response, not to the end of the connection.
 
 | Attribute of the Linker's span | Value |
 |---|---|
+| `url.path` | The path of the ask as the client wrote it, with any query, of at most 1024 bytes. |
+| `error.message` | The `message` of a refusal, as the caller gets it, of at most 512 bytes. |
 | `sealab.service` | The path by which the caller's realm holds the service, without the leading `/` or the rest, such as `svc/messages`. |
 | `sealab.host_service` | The path by which the root holds the ask's target, such as `sys/task` or `bot`, when the root holds it. |
 | `sealab.server.path` | The path of the serving task, or the realm path for a server that is not a task. |
@@ -270,6 +272,10 @@ This span runs from the ask to the response, not to the end of the connection.
 | `sealab.caller_label` | The label, when the ask has one. |
 | `http.response.status_code` | 101, or the HTTP status code of the refusal. |
 | `sealab.trace_by` | Who chose the trace: `linker`, `client`, or `maker`. |
+
+Both `url.path` and `error.message` are another program's text.
+The Linker writes "?" for each character that commands a terminal, and then cuts the text at a whole character.
+`Trace` of the telemetry service gives a reader these facts (`docs/reference/telemetry.md`, "The read service").
 
 A server records each call in its own span, which is the only record of a call's facts, such as its tokens.
 If a server's realm does not have `/telemetry/write`, the server does not send spans, and the views do not count tokens from its calls.

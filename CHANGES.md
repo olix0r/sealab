@@ -10,6 +10,17 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-31: the span of a connection says what was asked and what it reached
+
+### New
+
+The Linker records on the span of each ask of a connection the path that the client asked for, and on a refusal its reason.
+It cuts and cleans both.
+`Trace` of the telemetry service gives for such a span the path asked for, the caller's name of the service, the root's name of it, the status and the reason.
+It gives the server's path only when that path is at or below the reader's realm, and then relative to it.
+`sealab top` shows the names on the line of such a span, and the status and the reason of a refusal.
+A span that an older Linker wrote has none of the new facts.
+
 ## 2026-12-31: the git service can refuse a rewind of the refs that `--forward-only` names
 
 ### New

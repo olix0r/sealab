@@ -109,8 +109,8 @@ func TestARefusedAskCountsNoCall(t *testing.T) {
 			if got := usageCalls(t, h); got != nil {
 				t.Errorf("Usage gives %q, want nothing", got)
 			}
-			if got := traceOf(t, h, "/ab/t1", `{"trace_id":"`+traceA+`"}`); len(got.Spans) != 1 || len(got.Spans[0].Facts) != 0 {
-				t.Errorf("Trace gives %+v, want the Linker's span alone, with no facts", got.Spans)
+			if got := traceOf(t, h, "/ab/t1", `{"trace_id":"`+traceA+`"}`); len(got.Spans) != 1 || got.Spans[0].Facts[otlp.ServerPathAttr] != "" {
+				t.Errorf("Trace gives %+v, want the Linker's span alone, with no path of the server", got.Spans)
 			}
 		})
 	}
@@ -118,7 +118,8 @@ func TestARefusedAskCountsNoCall(t *testing.T) {
 
 // The server's span is the only record of a call's facts, so Trace gives them
 // to each reader of the call: the caller, and a reader of the server's path.
-// The Linker's span of the ask has no facts.
+// The Linker's span of the ask has none of them, and names the server's path to
+// the root alone.
 func TestTraceGivesTheFactsOfAServersSpan(t *testing.T) {
 	for name, linkerFirst := range map[string]bool{"the Linker first": true, "the server first": false} {
 		t.Run(name, func(t *testing.T) {
@@ -140,7 +141,7 @@ func TestTraceGivesTheFactsOfAServersSpan(t *testing.T) {
 				if sp := got[spanID(2)]; sp.Speaker != want || sp.Facts["gen_ai.response.model"] != "counts" || sp.Facts["gen_ai.usage.output_tokens"] != "3" {
 					t.Errorf("%s: the call is %+v, want the speaker %s and the facts", scope, sp, want)
 				}
-				if sp := got[spanID(1)]; len(sp.Facts) != 0 {
+				if sp := got[spanID(1)]; sp.Facts["gen_ai.response.model"] != "" || (sp.Facts[otlp.ServerPathAttr] != "") != (scope == "/") {
 					t.Errorf("%s: the span of the connection has the facts %v", scope, sp.Facts)
 				}
 				for _, id := range []string{spanID(3), spanID(4)} {

@@ -11,6 +11,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -27,6 +28,7 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -36,7 +38,7 @@ const (
 	callerLabelHeader = "Sealab-Caller-Label"
 	// The bounds of an ask: the path, the label, the whole head and the
 	// rest that goes to a server.
-	maxAskPath     = 1024
+	maxAskPath     = otlp.MaxConnectionPath
 	maxCallerLabel = 1024
 	maxAskHead     = 8 << 10
 	maxRest        = 1024
@@ -58,6 +60,9 @@ type connection struct {
 	// service is the path by which the realm holds what was asked, host the
 	// name of the root that it reaches, and server the path of the server.
 	service, host, server string
+	// asked is the path of the ask as the client wrote it, and reason the
+	// message of the refusal.
+	asked, reason string
 }
 
 // answered records the answer of status in the log and in a span.
@@ -76,7 +81,7 @@ func (c *connection) answered(status int) {
 			path: m.path.String(), trace: c.trace.next, parent: c.trace.parent, traceBy: c.trace.by,
 			service: c.service, target: c.host, status: status,
 			began: c.began, duration: time.Since(c.began),
-			connect: &connectSpan{id: hex.EncodeToString(c.msg.id[:]), server: c.server, label: c.label},
+			connect: &connectSpan{id: hex.EncodeToString(c.msg.id[:]), server: c.server, label: c.label, asked: c.asked, reason: c.reason},
 		})
 	}
 }
@@ -173,7 +178,7 @@ func (m *Realm) resolve(c *connection, parts []string) (to *destination, rest st
 // that every answer is its own, and reads nothing from it after the head but
 // the start object of a task.
 func (m *Realm) serveAsk(w http.ResponseWriter, r *http.Request) {
-	c := &connection{m: m, began: time.Now(), trace: m.traceOf(r.Header, nil), msg: newConnect()}
+	c := &connection{m: m, began: time.Now(), trace: m.traceOf(r.Header, nil), msg: newConnect(), asked: r.RequestURI}
 	c.msg.trace = c.trace.next.String()
 	parts, err := checkAsk(r)
 	if err == nil {
@@ -181,8 +186,10 @@ func (m *Realm) serveAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	conn, brw, hijackErr := http.NewResponseController(w).Hijack()
 	if hijackErr != nil {
-		c.answered(http.StatusBadRequest)
-		service.WriteError(w, service.Errorf(service.InvalidArgument, "an ask is a request of HTTP/1.1"))
+		refusal := service.Errorf(service.InvalidArgument, "an ask is a request of HTTP/1.1")
+		status, _ := c.encode(refusal)
+		c.answered(status)
+		service.WriteError(w, refusal)
 		return
 	}
 	early, peekErr := brw.Reader.Peek(brw.Reader.Buffered())
@@ -206,11 +213,22 @@ func (m *Realm) serveAsk(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// encode returns the answer of the refusal err, and notes its message as the
+// reason: the text that the caller gets, and no other.
+func (c *connection) encode(err error) (status int, body []byte) {
+	status, body = service.EncodeError(err)
+	var e service.Error
+	if json.Unmarshal(body, &e) == nil {
+		c.reason = e.Message
+	}
+	return status, body
+}
+
 // refuse writes the refusal err on conn, and closes it. It reads what the
 // client still sends for refuseTimeout, so that the client reads the answer
 // and then the end, and not a reset.
 func (c *connection) refuse(conn net.Conn, err error) {
-	status, body := service.EncodeError(err)
+	status, body := c.encode(err)
 	c.answered(status)
 	conn.SetDeadline(time.Now().Add(refuseTimeout))
 	fmt.Fprintf(conn, "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s\n", status, http.StatusText(status), len(body)+1, body)

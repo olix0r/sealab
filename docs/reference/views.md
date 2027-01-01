@@ -541,6 +541,7 @@ A line that does not hide any spans omits `+N`.
 
 **Repeats.**
 Under the same parent, child spans that share a name and outcome (either error or no error) collapse into a single line showing the name, `×N`, the longest span duration, and the total duration of ended spans, such as `poll ×412 (longest 1.2s)`.
+For this rule, the name of the Linker's span of a connection is the text that its line shows (see below).
 A child with a different name or outcome appears on its own line, ordered by each line's earliest start time, so an intervening span with a different name does not break a repeat group.
 A group of size one displays as a normal line.
 A repeat group's bar extends from its earliest start to its latest end.
@@ -564,6 +565,9 @@ The Linker records both the label and realm name directly on the span because `L
 For a removed realm, the final segment comes from `realm_name` in `Trace`, prefixed by its parent realm's name from the lists or from a task of that parent realm in the view, or `…` if neither is available.
 A task whose realm cannot be determined displays `-`.
 Realm names longer than 40 characters are truncated from the front with `…`.
+The Linker's span of a connection shows `connect`, the name by which the caller has the service, and `→` with the root's name when that differs, such as `connect svc/messages → bot`.
+A refused one shows the path that was asked for, the status and the reason, such as `connect svc/mesages: 404 not found`.
+A span that names nothing and was not refused keeps the name `sealab.connection`.
 A span with the `gen_ai.tool.name` attribute displays that value, `: `, and the first line of `full_command` (falling back to `file_path`) in place of its name, such as `Bash: go vet ./...`.
 If neither attribute is present, it shows only the tool name.
 All of these fields are sender text, so the view bounds them, keeps them on a single line, and replaces control characters with `?`.
@@ -821,6 +825,7 @@ Each row includes the following members, omitting any field that is empty, false
 | `trace_id`, `span_id`, `name`, `start`, `duration_ns`, `open`, `error` | Same meanings as in `Trace`; an open span omits `duration_ns` |
 | `task`, `label`, `realm` | Present on task lifetime spans: the task ID, label, and full realm name resolved as on screen without truncation (a removed realm can start with `…/`, and a task whose realm cannot be named omits `realm`; `realm` is always included even where a narrow screen would shorten it) |
 | `tool`, `command` | Present on spans that show them on screen: the tool name and the first line of what it ran, bounded as on screen |
+| `connect` | Present on the Linker's span of a connection that has a text of its own: that text, such as `connect svc/messages → bot` |
 | `hidden`, `hidden_error` | Number of spans hidden by folding this row (shown as `+N` on screen) and whether any hidden span has an error |
 | `count`, `longest_ns` | Present on repeat rows: the span count and the longest duration among ended spans; other fields come from the first span, and `duration_ns` is the total duration of ended spans |
 | `levels` | Present on chain rows: the number of levels in the chain; other fields come from the first level |

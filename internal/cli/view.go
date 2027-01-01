@@ -189,7 +189,8 @@ Options:
                     "depth" and each of these that is not empty, false or 0:
                     "trace_id", "span_id", "name", "start", "duration_ns",
                     "open", "error", for a task "task", "label" and "realm",
-                    for a tool "tool" and "command", and "hidden" and
+                    for a tool "tool" and "command", for a connection
+                    "connect", the text of its line, and "hidden" and
                     "hidden_error" for the spans that its fold hides; with
                     --span, the row of that span and the rows below it, each
                     folded; "omitted" counts the older rows that it

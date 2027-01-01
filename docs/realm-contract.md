@@ -1034,7 +1034,7 @@ A maker learns the binds of a realm that it made, from `/sys/realm/Show` and `Li
 What the Linker itself writes names no id above the caller's realm, and no name of the root that the caller does not hold under that name, except toward the service or the operator:
 
 - The member `name` of `realm` in `/sys/service/List`, which gives a task the name of its realm from the host down: it learns the name of each realm above its own.
-- The attribute `sealab.host_service` of the Linker's span of an ask or of a call of `Spawn`, which a reader of the caller's path gets from `Follow` of the telemetry service: the root's name of a server.
+- The attribute `sealab.host_service` of the Linker's span of an ask or of a call of `Spawn`, which a reader of the caller's path gets from `Follow` of the telemetry service, and of the span of an ask also from `Trace`: the root's name of a server.
 - The delivery. The Linker gives the server the server's own name, and never the path that the realm holds (see "What the Linker does").
 - The member `service` of each description, and of each entry of a set, that `/sys/service` gives. The Linker sets it to the path that the task holds.
 - The answers of `/sys/realm` and `/sys/task`, and the Linker's own errors.

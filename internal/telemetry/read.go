@@ -104,7 +104,7 @@ func (s *Service) ReadServices() []service.Service {
 			{
 				Name: "Trace",
 				Description: "Returns the spans of one trace that the caller can read: for each span the path that sent it, its id, its parent's id, its name, its start, its duration, whether it states an error, the ids of each span that it links to, and for a span of the system's who chose its trace. " +
-					"It gives the facts of a span of the speaker system, and of a span of a server of a connection, which the server wrote, and no other attribute and no event of a span, and none of a span with the name sealab.connection; of a link it gives the ids alone. Follow gives the export that holds the rest, while the service keeps it; of a span of the speaker server it gives the facts, the status and the bytes of the answer, and no other attribute and no event. " +
+					"It gives the facts of a span of the speaker system, and of a span of a server of a connection, which the server wrote, and no other attribute and no event of a span; of a link it gives the ids alone. Of a span with the name sealab.connection and the speaker system, facts holds these, each when the store has it: url.path, the path of the ask as the client wrote it, of at most " + strconv.Itoa(otlp.MaxConnectionPath) + " bytes; sealab.service, the name by which the caller holds the service; sealab.host_service, the root's name of it; http.response.status_code, 101 or the status of the refusal; error.message, the message of the refusal, of at most " + strconv.Itoa(otlp.MaxConnectionReason) + " bytes; and sealab.server.path, the server's path below your own, only when it is your own path or below it, which the path in the question does not change. error is true for a refusal, also below 500. A span that an older Linker wrote has no url.path and no error.message, and a row that an older service kept has no status 101. A span with that name and another speaker has no facts, unless it is a server's span of a call. Follow gives the export that holds the rest, while the service keeps it; of a span of the speaker server it gives the facts, the status and the bytes of the answer, and no other attribute and no event. " +
 					"A span keeps its first 16 facts that follow the rules of the facts of a call; any other span of a task, and the span of a task's life, have none. " +
 					"The span of a task's life, open or ended, of the speaker system also gives label, the task's label, and realm_name, the last part of the name of its realm, from the Linker's attributes; a value that has not the form of a part of a realm's name is dropped, and they are no facts. " +
 					"A span keeps its first 16 links with valid ids; a link with other ids is dropped, and the links after the sixteenth are dropped, with no mark. " +
@@ -359,21 +359,23 @@ func (s *Service) trace(ctx context.Context, in TraceInput) (TraceOutput, error)
 			links = append(links, Link{TraceID: l.traceID, SpanID: l.spanID})
 		}
 		var facts map[string]string
-		for _, f := range sp.facts {
-			// The facts of a connection are for the rule of connectionOf
-			// alone: its server's path can name ids above the caller's
-			// realm.
-			if sp.name == otlp.ConnectionSpanName {
-				break
+		failed := sp.failed
+		switch {
+		case sp.name != otlp.ConnectionSpanName:
+			for _, f := range sp.facts {
+				if facts == nil {
+					facts = map[string]string{}
+				}
+				facts[f.Key] = f.Value
 			}
-			if facts == nil {
-				facts = map[string]string{}
-			}
-			facts[f.Key] = f.Value
+		case sp.speaker == speakerSystem:
+			// A refusal below 500 sets no status on the span, and is an
+			// error to a reader all the same.
+			facts, failed = connectionFacts(caller, sp.facts), failed || sp.refused()
 		}
 		out.Spans = append(out.Spans, Span{
 			Speaker: sp.speaker, Path: relative(caller, sp.path), SpanID: sp.spanID, ParentSpanID: sp.parent, Name: sp.name,
-			Start: instant(sp.start), DurationNS: sp.duration, Error: sp.failed, TraceBy: sp.traceBy, Facts: facts, Label: sp.label, RealmName: sp.realm, Links: links, Open: sp.open,
+			Start: instant(sp.start), DurationNS: sp.duration, Error: failed, TraceBy: sp.traceBy, Facts: facts, Label: sp.label, RealmName: sp.realm, Links: links, Open: sp.open,
 		})
 	}
 	return out, nil

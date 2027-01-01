@@ -55,7 +55,7 @@ func TestATasksSpanNamedForAConnectionHasTheBoundOfAnySpan(t *testing.T) {
 	}
 	for _, scope := range []string{"/ab/t1", "/"} {
 		for _, sp := range traceOf(t, f.h, scope, `{"trace_id":"`+traceA+`"}`).Spans {
-			if sp.Name == otlp.ConnectionSpanName && len(sp.Facts) != 0 {
+			if sp.SpanID == spanID(2) && len(sp.Facts) != 0 {
 				t.Errorf("%s: Trace gives the facts %v", scope, sp.Facts)
 			}
 		}
