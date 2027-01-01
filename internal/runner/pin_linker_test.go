@@ -70,16 +70,20 @@ func TestATaskRunsTheImageThatTheHostBoundThroughTheLinkerAndTheRunner(t *testin
 	daemon := func() string {
 		t.Helper()
 		var out struct {
-			Task string `json:"task"`
+			Task  string `json:"task"`
+			State string `json:"state"`
 		}
 		for _, verb := range []string{"StopDaemon", "StartDaemon"} {
 			root.call(t, verb, "/sealab.task/"+verb, `{"daemon":"d","realm":"a"}`, &struct{}{})
 		}
-		for end := time.Now().Add(10 * time.Second); out.Task == "" || out.Task == last; time.Sleep(20 * time.Millisecond) {
+		// ShowDaemon names the task while its start is in flight, with the
+		// state starting. The Runner has started its unit when the state is
+		// running.
+		for end := time.Now().Add(10 * time.Second); out.State != "running" || out.Task == last; time.Sleep(20 * time.Millisecond) {
 			if time.Now().After(end) {
 				t.Fatalf("the daemon started no task after %q", last)
 			}
-			out.Task = ""
+			out.Task, out.State = "", ""
 			root.call(t, "ShowDaemon", "/sealab.task/ShowDaemon", `{"daemon":"d","realm":"a"}`, &out)
 		}
 		last = out.Task
