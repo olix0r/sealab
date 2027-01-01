@@ -21,7 +21,7 @@ When `main` lacks it, the commit fails with `new_flaky`.
 Each `cargo test` of a crate has a limit of 10 minutes.
 At the limit, a test that libtest named as running for over 60 seconds and that has no result counts as failed, and its second try has a limit of 3 minutes.
 The other tests with no result run then too, or the commit does not pass.
-A test binary that aborts, code that does not compile and a limit with no test named fail the commit.
+A test binary that ends before its last line, code that does not compile and a limit with no test named fail the commit.
 `passed`, `failed` and `not_run` count the Rust tests, and an `ignored` Rust test counts as not run.
 A release build of `tether/` leaves out the tests that need a debug build, so run those by hand (`docs/reference/testing.md`).
 

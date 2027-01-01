@@ -54,6 +54,12 @@ var testLine = regexp.MustCompile(`^test (.+?)(?: - should panic)? \.\.\. (ok|FA
 // slowLine matches the line in which libtest says that a test runs on.
 var slowLine = regexp.MustCompile(`^test (.+) has been running for over \d+ seconds$`)
 
+// startLine and endLine match the first and the last line of a test binary.
+var (
+	startLine = regexp.MustCompile(`^running \d+ tests?$`)
+	endLine   = regexp.MustCompile(`^test result: `)
+)
+
 // fetchTries is the most fetches of a commit that meet fetchLimit.
 const fetchTries = 3
 
@@ -273,7 +279,7 @@ func (s *suite) cargoTests() (all []crateTest, err error) {
 		}
 		var ran []*rustTest
 		if t.late {
-			ran, t.hung = libtest(string(t.done.out))
+			ran, t.hung, _ = libtest(string(t.done.out))
 		}
 		all = append(all, t)
 		if len(t.hung) == 0 {
@@ -302,8 +308,9 @@ type rustTest struct {
 }
 
 // libtest reads the output of the test binaries of a crate: the tests with a
-// result, and those that it named as slow and gave none.
-func libtest(out string) (tests []*rustTest, hung []string) {
+// result, those that it named as slow and gave none, and the number of binaries
+// that ended with no last line.
+func libtest(out string) (tests []*rustTest, hung []string, cut int) {
 	// open is the test whose output the lines are.
 	var open *rustTest
 	var slow []string
@@ -321,6 +328,11 @@ func libtest(out string) (tests []*rustTest, hung []string) {
 			if m := slowLine.FindStringSubmatch(line); m != nil {
 				slow = append(slow, m[1])
 				continue
+			}
+			if startLine.MatchString(line) {
+				cut++
+			} else if endLine.MatchString(line) {
+				cut--
 			}
 		}
 		if name, ok := strings.CutPrefix(line, "---- "); ok {
@@ -350,7 +362,7 @@ func libtest(out string) (tests []*rustTest, hung []string) {
 			hung = append(hung, name)
 		}
 	}
-	return tests, hung
+	return tests, hung, cut
 }
 
 // rustTry is a Rust test that gets a second try, under limit.
@@ -375,7 +387,7 @@ func (s *suite) judgeCrate(t crateTest) (again []rustTry, err error) {
 		s.rep.Ran = append(s.rep.Ran, testName{name, test})
 		again = append(again, rustTry{t.program, test, limit})
 	}
-	tests, _ := libtest(string(t.done.out))
+	tests, _, cut := libtest(string(t.done.out))
 	for _, r := range tests {
 		switch r.result {
 		case "FAILED":
@@ -391,16 +403,23 @@ func (s *suite) judgeCrate(t crateTest) (again []rustTry, err error) {
 	for _, test := range t.hung {
 		fail(test, fmt.Sprintf("it ran for over 60 seconds, and had no result when cargo test met its limit of %v", t.limit), hungLimit)
 	}
-	// A binary that ends with no result, as at an abort, and code that does not
-	// compile have no test that failed to name.
-	abort := strings.Contains(stderr, "process didn't exit successfully")
+	// A binary that ends with no result, as at an abort or at an exit of a test,
+	// and code that does not compile have no test that failed to name. An exit can
+	// have the status 0, or that of a failed test, and cargo says nothing then. The
+	// limit cuts one binary, and the next ones do not start.
+	if t.late {
+		cut--
+	}
+	abort := cut > 0 || strings.Contains(stderr, "process didn't exit successfully")
 	switch {
 	case t.late && len(t.hung) > 0 && !abort:
 		return again, nil
 	case t.late:
 		said = fmt.Sprintf("cargo test has no end in %v\n", t.limit) + tail(string(t.done.out))
-	case t.done.code == 0 || len(s.rep.Failures) > first && !abort:
+	case !abort && (t.done.code == 0 || len(s.rep.Failures) > first):
 		return again, nil
+	case cut > 0:
+		said = strings.TrimSpace(said+"\na test binary ended before its last line") + "\n" + tail(string(t.done.out))
 	}
 	s.rep.Failures = append(s.rep.Failures, failure{testName: testName{name, ""}, Text: said})
 	return again, nil
@@ -418,7 +437,7 @@ func (s *suite) secondRust(r rustTry) error {
 	if said := cause(t.done.stderr); t.done.code < 0 || t.done.code != 0 && unfinished(said) {
 		return fmt.Errorf("the second try of %s %s has no end: exit %d: %s", r.program.name, r.test, t.done.code, said)
 	}
-	tests, _ := libtest(string(t.done.out))
+	tests, _, _ := libtest(string(t.done.out))
 	if t.done.code == 0 && slices.ContainsFunc(tests, func(x *rustTest) bool { return x.name == r.test && x.result == "ok" }) {
 		s.rep.Failures[s.index(testName{r.program.name, r.test}, false)].PassedAlone = true
 	}

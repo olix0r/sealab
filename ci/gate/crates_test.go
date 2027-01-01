@@ -559,6 +559,7 @@ func TestACargoTestWithNoResultFailsTheCommit(t *testing.T) {
 	for name, c := range map[string]struct{ code, says string }{
 		"abort":   {"#[test]\nfn a() { std::process::abort() }\n", "SIGABRT"},
 		"compile": {"#[cfg(test)]\nmod t {\n    fn a() { nothing() }\n}\n", "nothing"},
+		"exit":    {"#[test]\nfn a() { std::process::exit(0) }\n", "running 1 test"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
@@ -569,6 +570,20 @@ func TestACargoTestWithNoResultFailsTheCommit(t *testing.T) {
 				t.Errorf("%+v", res)
 			}
 		})
+	}
+}
+
+// A test binary that ends with the status of a failed test, and no result, is
+// not hidden by a failed test of another binary.
+func TestABinaryWithNoResultBesideAFailedTestFailsTheCommit(t *testing.T) {
+	realCargo(t)
+	h := newHarness(t)
+	files := crate("tether", "sealab-tether", "x")
+	files["tether/src/main.rs"] += "#[test]\nfn bad() { panic!() }\n"
+	files["tether/tests/other.rs"] = "#[test]\nfn a() { std::process::exit(101) }\n"
+	res := h.check(t, h.commit("change", files), false)
+	if res.Result != failed || !slices.Equal(names(res.Failures), []string{"sealab-tether ", "sealab-tether bad"}) {
+		t.Errorf("%+v", res)
 	}
 }
 
