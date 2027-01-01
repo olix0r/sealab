@@ -49,7 +49,7 @@ The change is the text after this file.
   Some tests skip in a realm, because they need systemd and podman.
   Say which packages your change touches that such tests cover.
   When the change's text names an image word in which its checks run, run them in a task of that image: they take the place of the checks of Go in these rules.
-- When your realm holds the tether `/net/deps`, `go get MODULE@VERSION` fetches a Go module from the public proxy.
+- When your realm holds the tether `/deps/go`, `go get MODULE@VERSION` fetches a Go module from the public proxy.
   Without the tether, a fetch fails, with a refused connection or with `module lookup disabled by GOPROXY=off`: ask for the tether, say which module and version you need, and stop.
 - End your work as `AGENTS.md` says: `jj describe` with a message, the author set with `jj metaedit`, and then `jj new`.
   Run `jj st` last.

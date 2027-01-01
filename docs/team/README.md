@@ -31,7 +31,7 @@ A driver runs in a realm that holds:
 - the images `agent`, `work` and `base`, where `agent` leads to `localhost/sealab-work-agent:dev`, the agent image on the base for the work, with jj, git and Go (`docs/reference/install.md`, "The images");
   The realm of a track has the one image `dev` in their place;
 - the volumes `src`, for the repository, the workspaces and the Go cache, and `trace`, which is the realm's own directory of the records, and the variable `GOCACHE=/vol/src/gocache`;
-- the tether `/net/deps`, with which `go` and Cargo fetch from the public registries, and the variable `GOMODCACHE=/vol/src/gomodcache`, which keeps the Go modules (`docs/reference/agents.md`, "Go modules for a realm").
+- the tethers `/deps/go` and `/deps/crates`, with which `go` and Cargo fetch from the public registries, and the variable `GOMODCACHE=/vol/src/gomodcache`, which keeps the Go modules (`docs/reference/agents.md`, "Go modules for a realm").
 
 `localhost/sealab-agent:dev` holds neither jj nor git, and a team cannot work with it: `sealab realm show` of the realm above says where its word `agent` leads.
 
@@ -44,7 +44,7 @@ From the host, in the checkout, this makes the realm of a track below the realm 
     nix run .#work-env -- TRACK
 
 That realm has the one image `dev`, which takes the place of the words `agent`, `work` and `base`.
-It holds the tether `/net/deps` and the variable `GOMODCACHE`.
+It holds the tethers `/deps/go` and `/deps/crates`, and the variable `GOMODCACHE`.
 
 The bound of eight cores holds the track, its driver and every realm of its team to eight cores together, so the tests of one team leave the rest of the host free.
 A realm without the tether builds from what its image and its volumes hold; with the images `agent` and `work`, leave out `GOMODCACHE` when its directory does not hold the modules.
@@ -55,7 +55,7 @@ An agent in a realm that holds those services, images and volumes makes the driv
     sealab realm new track --bind /git --bind /s/messages --bind /sys/realm --bind /sys/service --bind /sys/task \
       --image agent --image work --image base \
       --volume src:src --volume trace/track:trace --env GOCACHE=/vol/src/gocache \
-      --tether /net/deps --env GOMODCACHE=/vol/src/gomodcache \
+      --tether /deps/go --tether /deps/crates --env GOMODCACHE=/vol/src/gomodcache \
       --env GOPROXY=https://proxy.golang.org --env GOSUMDB=sum.golang.org --env GOPATH=/tmp/go \
       --workdir /vol/src
 

@@ -79,7 +79,7 @@ holds '.realms | keys == ["demo"]'
 r='.realms.demo'
 holds "$r.bind == [\"/git\", \"/s/antigravity\", \"/s/messages\", \"/sys/realm\", \"/sys/service\", \"/sys/task\", \"/telemetry/write\"]"
 holds "$r.images == {dev: \"dev\"}"
-holds "$r.tethers == {\"/net/deps\": \"/net/deps\"}"
+holds "$r.tethers == {\"/deps/crates\": \"/deps/crates\", \"/deps/go\": \"/deps/go\"}"
 holds "$r.volumes == [\"src.demo:src\", \"trace/demo:trace\"]"
 holds "$r.workdir == \"/vol/src\""
 holds "$r.memory_max == 17179869184 and $r.processes_max == 1024 and $r.cpu_max == 8000"

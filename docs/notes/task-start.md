@@ -151,7 +151,7 @@ A task and its caller read one clock of the kernel.
 The task reads the file times with `stat`.
 The clock of a file time can be some milliseconds coarser than the benchmark's clock.
 
-To run it in a realm that holds `/sys/task`, `/sys/realm`, `/net/deps` and the volumes `src` and `trace`, set `DIR` to a directory of `src`:
+To run it in a realm that holds `/sys/task`, `/sys/realm`, `/deps/go` and the volumes `src` and `trace`, set `DIR` to a directory of `src`:
 
 ```sh
 new() { sealab realm new "$@" --image dev --cpus 4 --memory 2G --processes 256; }
@@ -160,7 +160,7 @@ new ts-vol --volume src:src
 new ts-vol2 --volume src:src --volume trace:trace
 new ts-wd --volume src:src --workdir /vol/src/$DIR
 new ts-part --volume src/$DIR:work
-new ts-tether --tether /net/deps
+new ts-tether --tether /deps/go
 new ts-box --sandbox
 go test -c -o /tmp/ts.test ./bench/
 for i in 1 2 3 4 5 6; do

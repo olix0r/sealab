@@ -774,7 +774,7 @@ in
         pkgs.openssl
       ];
       env = [
-        # A fetch needs the realm's tether `/net/deps`. Without it, the proxy
+        # A fetch needs the realm's tether `/deps/go`. Without it, the proxy
         # refuses at once, and "|" then leads `go` to the modules of the
         # image. The public proxy is first: `go` takes the answer of the first
         # that gives one, and the image knows one version of each module.

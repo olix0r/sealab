@@ -613,7 +613,7 @@ It includes:
 
 In a Nix description that states harnesses, the image includes those harnesses instead of the default three (see `docs/reference/install.md`, "A fragment").
 
-The image does not contain crates: Cargo fetches each crate through the realm tether `/net/deps`.
+The image does not contain crates: Cargo fetches each crate through the realm tether `/deps/crates`.
 Its user is `1000:1000`, matching the `images/work` image, so a volume written by tasks from both images has files owned by one user.
 It sets `GOPROXY`, `GOSUMDB=sum.golang.org`, `GOPATH=/tmp/go`, `GOFLAGS=-mod=mod`, `GOTOOLCHAIN=local`, `GOCACHE=/tmp/go-build`, and `CARGO_HOME=/tmp/cargo` (see "Go modules for a realm").
 Because `/tmp` is in memory, a realm can assign a volume for the Go build cache or Cargo using `--env`.
@@ -664,7 +664,7 @@ A task using this image cannot:
   Those tests skip, so the host runs them.
 - Fetch a module from the network.
   For a module the image lacks, `go build` fails and `go mod download` reports that `GOPROXY=off` disables the lookup.
-  A realm with the tether `/net/deps` and the variables of "Go modules for a realm" gives its tasks more modules without rebuilding an image.
+  A realm with the tether `/deps/go` and the variables of "Go modules for a realm" gives its tasks more modules without rebuilding an image.
 - Keep files written outside a volume.
 
 Go's build cache is in `/tmp`, so every byte counts against the realm's memory limit.
@@ -681,16 +681,18 @@ Anything an earlier task wrote in that config is gone.
 
 A task has no network by default, so `go` reads modules from files.
 The images `sealab-dev` and `sealab-work` contain the modules from sealab's `go.mod`.
-A realm that holds the tether `/net/deps` gets other modules, without a new image.
-The tether reaches the public registries of Go modules and Rust crates, and Go's checksum database.
+A realm that holds the tether `/deps/go` gets other modules, without a new image.
+That tether reaches the public registry of Go modules and Go's checksum database, and `/deps/crates` reaches the public registry of Rust crates.
 Every host has `sealab-tether`, which every install requires (`docs/reference/install.md`, "Install").
-The root defines the tether, and the realm uses it:
+The root defines the tethers, and the realm uses them:
 
 ```
-bin/sealab realm bind --tether /net/deps='out tls to proxy.golang.org:443; out tls to sum.golang.org:443; out tls to index.crates.io:443; out tls to static.crates.io:443'
+bin/sealab realm bind --tether /deps/go='out tls to proxy.golang.org:443; out tls to sum.golang.org:443' \
+    --tether /deps/crates='out tls to index.crates.io:443; out tls to static.crates.io:443'
 bin/sealab volume new main.gomodcache
 bin/sealab realm new dev --volume main.src:src --volume main.gomodcache:gomodcache \
-    --workdir /vol/src/sealab --memory 4G --image dev --tether /net/deps \
+    --workdir /vol/src/sealab --memory 4G --image dev \
+    --tether /deps/go --tether /deps/crates \
     --env GOMODCACHE=/vol/gomodcache
 ```
 

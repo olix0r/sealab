@@ -504,26 +504,26 @@ The `sealab/ci` realm owns the volumes, `sealab/ci/gate` contains the daemon, `s
 Only `sealab/ci/gate/machine` gives a task the device `kvm`: the realms above hold the word to lend it.
 A gate with no `machine` realm runs no machine, and its results say so.
 `sealab/ci` has `/git` only so it can give it to `sealab/ci/gate`. `sealab/ci/gate/suite` does not have it, so a test cannot push.
-The tether `/net/deps` goes down to `sealab/ci/gate/fetch`, and `sealab/ci/gate/suite` does not have it.
+The tethers `/deps/go` and `/deps/crates` go down to `sealab/ci/gate/fetch`, and `sealab/ci/gate/suite` does not have them.
 The suite reads the `crates` volume and cannot write it.
 A test can write to the runs' volume, so a result proves nothing about a commit that sets out to deceive the gate.
 The gate needs `/sys/realm` as well as `/sys/task` to run a task in `fetch`, `suite`, and `machine` and to read their limits, and `/sys/service` to find an item list.
 The `work` volume has the same path, `/vol/work`, in each realm of the gate that has it, and so have the `crates` volume, `/vol/crates`, the `machine` volume, `/vol/machine`, and the `vm` volume, `/vol/vm`.
 
-The realm `sealab` has the word `dev`, the name `/git` and the tether `/net/deps` (see "The work environment").
-The tether also reaches Go's module proxy and checksum database, so a task of `sealab/ci/gate` or `sealab/ci/gate/fetch` can fetch a module too.
+The realm `sealab` has the word `dev`, the name `/git` and the tethers `/deps/go` and `/deps/crates` (see "The work environment").
+`/deps/go` reaches Go's module proxy and checksum database, so a task of `sealab/ci/gate` or `sealab/ci/gate/fetch` can fetch a module too.
 On the host, run these commands to serve `/ci/gate` in `sealab`.
 Then add the machine, as "Add the machine" says.
 
 ```
 sealab realm new sealab/ci --image dev --bind /git --bind /sys/realm --bind /sys/service --bind /sys/task \
-  --tether /net/deps --memory 20G --processes 2048
+  --tether /deps/go --tether /deps/crates --memory 20G --processes 2048
 sealab volume new state --realm sealab/ci
 sealab volume new work --realm sealab/ci
 sealab volume new crates --realm sealab/ci
 sealab realm new sealab/ci/gate --image dev --bind /git --bind /sys/realm --bind /sys/service --bind /sys/task \
-  --tether /net/deps --volume state:state --volume work:work --volume crates:crates
-sealab realm new sealab/ci/gate/fetch --image dev --tether /net/deps --volume work:work --volume crates:crates
+  --tether /deps/go --tether /deps/crates --volume state:state --volume work:work --volume crates:crates
+sealab realm new sealab/ci/gate/fetch --image dev --tether /deps/go --tether /deps/crates --volume work:work --volume crates:crates
 sealab realm new sealab/ci/gate/suite --image dev --volume work:work --volume crates:crates:ro \
   --cpus 6 --memory 16G --processes 1536
 sealab task run --realm sealab/ci/gate dev -- sh -c \
@@ -536,15 +536,15 @@ sealab realm bind sealab --bind /ci/gate=./ci/gate/gate
 - To file the item, give `sealab/ci` and `sealab/ci/gate` an item list, for example with `--bind /items/atrt`.
 - To give a realm below `sealab` access to the gate, run `sealab realm bind sealab/REALM --bind /ci`, which includes every name under `/ci`.
 
-A gate with no `fetch` realm needs the realm, the `crates` volume and the tether.
+A gate with no `fetch` realm needs the realm, the `crates` volume and the tethers.
 Wait until `List` shows no run, and run these commands:
 
 ```
 sealab daemon stop --realm sealab/ci/gate gate
-sealab realm bind sealab/ci --tether /net/deps
+sealab realm bind sealab/ci --tether /deps/go --tether /deps/crates
 sealab volume new crates --realm sealab/ci
-sealab realm bind sealab/ci/gate --tether /net/deps --volume crates:crates
-sealab realm new sealab/ci/gate/fetch --image dev --tether /net/deps --volume work:work --volume crates:crates
+sealab realm bind sealab/ci/gate --tether /deps/go --tether /deps/crates --volume crates:crates
+sealab realm new sealab/ci/gate/fetch --image dev --tether /deps/go --tether /deps/crates --volume work:work --volume crates:crates
 sealab realm bind sealab/ci/gate/suite --volume crates:crates:ro
 sealab task run --realm sealab/ci/gate dev -- sh -c \
   'git clone -q sealab::git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
@@ -864,13 +864,14 @@ It cannot contain `-` because `src.TRACK` is a volume name.
 The root already has:
 
 - The `sealab` realm, with `/git`, `/s/antigravity`, `/s/messages`, `/sys/realm`, `/sys/service`, `/sys/task`, and `/telemetry/write`.
-- The `/net/deps` tether and the `trace` volume in that realm.
+- The `/deps/go` and `/deps/crates` tethers and the `trace` volume in that realm.
 
-This command on the host makes the tether, and gives it to `sealab`:
+These commands on the host make the tethers, and give them to `sealab`:
 
 ```
-sealab realm bind --tether /net/deps='out tls to proxy.golang.org:443; out tls to sum.golang.org:443; out tls to index.crates.io:443; out tls to static.crates.io:443'
-sealab realm bind sealab --tether /net/deps
+sealab realm bind --tether /deps/go='out tls to proxy.golang.org:443; out tls to sum.golang.org:443' \
+    --tether /deps/crates='out tls to index.crates.io:443; out tls to static.crates.io:443'
+sealab realm bind sealab --tether /deps/go --tether /deps/crates
 ```
 
 The command performs these steps, preserving anything that already exists:
@@ -889,7 +890,7 @@ The command performs these steps, preserving anything that already exists:
 The realm has one image, `dev`, for every task: agents of any harness, plain commands, Go, and Rust.
 The word `dev` replaces the `agent`, `work`, and `base` words used in other realms.
 The image holds the modules of `go.mod`.
-The realm holds `/net/deps`, so `go get MODULE@VERSION` fetches any other module (`docs/reference/agents.md`, "Go modules for a realm").
+The realm holds `/deps/go`, so `go get MODULE@VERSION` fetches any other module (`docs/reference/agents.md`, "Go modules for a realm").
 `GOMODCACHE=/vol/src/gomodcache` keeps the modules for the next task, and for a realm below that has the `src` volume and the same variable.
 
 The realm has `/s/antigravity` for `agy` and `/s/messages` for `claude`.

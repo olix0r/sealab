@@ -47,7 +47,7 @@ Where this file gives a name, a path or a number, this file holds.
    - reaches the model's service and `/sys/service`, and can run tasks of its own, and reaches nothing else of yours;
    - has your images `agent`, `work` and `base`, each under the same word;
    - has your volume `src`, at the path where you have it, and the variable `GOCACHE` with the value that you have, which you give again as the guide says of each variable: the Go cache is a directory of `src`;
-   - has your tether `/net/deps`, by `--tether /net/deps`, when your realm holds it (`sealab realm show` lists it): `go` and Cargo then fetch from the public registries;
+   - has your tethers `/deps/go` and `/deps/crates`, by `--tether /deps/go --tether /deps/crates`, when your realm holds them (`sealab realm show` lists them): `go` and Cargo then fetch from the public registries;
    - has the variable `GOMODCACHE` with the value that you have, which you give again, when your realm sets it: the module cache is then a directory of `src`. When your realm also sets `GOPROXY`, `GOSUMDB` and `GOPATH`, as one with the images `agent` and `work` does, give these three again too. The image `dev` sets the three itself;
    - has one directory of your volume `trace`, and no other part of it: make the directory with `mkdir -p /vol/trace/work`, and give the realm `--volume trace/work:trace`;
      An earlier team can have left it: use it again, and leave its records.
@@ -90,7 +90,7 @@ Where this file gives a name, a path or a number, this file holds.
    The reviewers run in one realm below yours, named `review`, which is as the worker's realm but for this:
    - it reaches the model's service, `/sys/service`, and `/telemetry/write` when the worker's realm does, and no other service, so it runs no task of its own;
    - it has the one image `agent`;
-   - it has the variable `GOCACHE`, the tether `/net/deps`, the variable `GOMODCACHE`, and `GOPROXY`, `GOSUMDB` and `GOPATH`, each as the worker has it, since it runs the tests;
+   - it has the variable `GOCACHE`, the tethers `/deps/go` and `/deps/crates`, the variable `GOMODCACHE`, and `GOPROXY`, `GOSUMDB` and `GOPATH`, each as the worker has it, since it runs the tests;
    - it has the directory `/vol/trace/review` of your volume `trace`, which you make with `mkdir -p`, by `--volume trace/review:trace`;
    - it has the variables `ANTHROPIC_MODEL=claude-opus-5-6` and `CLAUDE_CONFIG_DIR=/vol/trace`;
    - it starts its tasks in `/vol/src/ws/NAME-review`, a new jj workspace that stands on COMMIT: `jj workspace add --revision COMMIT /vol/src/ws/NAME-review`, run in the repository.

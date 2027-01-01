@@ -10,6 +10,30 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: the tethers of dependencies are `/deps/go` and `/deps/crates`
+
+### New
+
+Two tethers take the place of `/net/deps`, and lead to the same hosts.
+`/deps/go` leads to the Go module proxy and to Go's checksum database, and `/deps/crates` to the registry of Rust crates.
+A task of a realm with both reaches the hosts of both, and the work environment of a track holds both.
+
+### Do
+
+On the host, run these commands. The old tether can stay beside the new ones, and a running task does not block the commands:
+
+```
+sealab realm bind --tether /deps/go='out tls to proxy.golang.org:443; out tls to sum.golang.org:443' \
+    --tether /deps/crates='out tls to index.crates.io:443; out tls to static.crates.io:443'
+for r in sealab sealab/ci sealab/ci/gate sealab/ci/gate/fetch; do sealab realm bind $r --tether /deps/go --tether /deps/crates; done
+```
+
+Leave out the last three realms on a host with no gate, and run `nix run .#work-env -- TRACK` in the checkout for each track.
+
+### Stop using
+
+Remove `/net/deps` and `/net/crates` from each realm when no task runs in it or below it, and from the root when you no longer go back to an older checkout.
+
 ## 2027-01-01: a flood of peers takes no place of a task at the bound of openings
 
 ### New
