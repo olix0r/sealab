@@ -68,6 +68,11 @@ type RunnerClient interface {
 	// CheckTethers answers nil when each text is one rule of a tether. The Runner takes it
 	// in the root's scope.
 	CheckTethers(ctx context.Context, texts []string) error
+	// CheckImage reads the image of the full name, and gives it a name that
+	// keeps it. KeepImages keeps the images of the ids, and no other that
+	// CheckImage kept. The Runner takes both in the root's scope.
+	CheckImage(ctx context.Context, image string) (runner.ImageConfig, error)
+	KeepImages(ctx context.Context, ids []string) error
 	// Version returns the build of the Runner, and whether it has a path for
 	// sealab-tether. The Runner takes it in the root's scope. An older Runner
 	// reports "not_found".
@@ -295,4 +300,18 @@ func (c *runnerClient) Version(ctx context.Context) (runner.VersionOutput, error
 	var out runner.VersionOutput
 	err := c.call(ctx, service.RootPath(), "/"+runner.ReadService+"/Version", struct{}{}, &out)
 	return out, err
+}
+
+func (c *runnerClient) CheckImage(ctx context.Context, image string) (runner.ImageConfig, error) {
+	var out runner.ImageConfig
+	err := c.call(ctx, service.RootPath(), "/"+runner.WriteService+"/CheckImage", struct {
+		Image string `json:"image"`
+	}{image}, &out)
+	return out, err
+}
+
+func (c *runnerClient) KeepImages(ctx context.Context, ids []string) error {
+	return c.call(ctx, service.RootPath(), "/"+runner.WriteService+"/KeepImages", struct {
+		IDs []string `json:"ids"`
+	}{ids}, nil)
 }

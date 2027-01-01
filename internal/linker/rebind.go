@@ -254,6 +254,19 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 			return err
 		}
 	}
+	// Each image of the call is read again, also one whose name the word
+	// holds. A word that fails the form is left to planRoot.
+	var read map[string]runner.ImageConfig
+	if x == nil {
+		l.imagesMu.Lock()
+		defer l.imagesMu.Unlock()
+		defer l.keepImages(ctx)
+		if imageKind.checkOffer(in.Images) == nil {
+			if read, err = l.checkImages(ctx, in.Images); err != nil {
+				return err
+			}
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	switch {
@@ -290,7 +303,7 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 				return service.Errorf(service.Unavailable, "the root changed during the call: call again")
 			}
 		}
-		if below, err = l.planRoot(&rec, in); err != nil {
+		if below, err = l.planRoot(&rec, in, read); err != nil {
 			return err
 		}
 	}
@@ -527,7 +540,7 @@ func (l *Linker) offers(x *child, target string, starting bool) bool {
 // that holds what it leads to through it. A word that a realm below holds does
 // not go, and nor does the last tether of a bind of a realm below. The caller
 // holds l.mu.
-func (l *Linker) planRoot(rec *record, in bindInput) (map[*child]*held, error) {
+func (l *Linker) planRoot(rec *record, in bindInput, read map[string]runner.ImageConfig) (map[*child]*held, error) {
 	// Not the held set: a root whose record is held holds no word, and the
 	// change starts from the record.
 	old := heldWords{rec.Images, rec.Networks, rec.Devices, rec.Tethers}
@@ -542,6 +555,9 @@ func (l *Linker) planRoot(rec *record, in bindInput) (map[*child]*held, error) {
 		return nil, err
 	}
 	rec.Images, rec.Networks, rec.Devices, rec.Tethers = next.images, next.networks, next.devices, next.tethers
+	// A new image under the same name changes no held set, so it waits for no
+	// task.
+	rec.Checked = keptChecks(rec.Checked, next.images, read)
 	if err := l.checkHeldRealmsLocked(nil, nil, lostTo(old, next), nil, old.tethers, next.tethers, nil, nil); err != nil {
 		return nil, err
 	}
@@ -615,9 +631,9 @@ func holdsChanged(r *child, old, next heldWords) bool {
 }
 
 // equalWords reports whether two records hold the same words and the same paths
-// of the tethers, each with the same source.
+// of the tethers, each with the same source, and the same checks of images.
 func equalWords(a, b record) bool {
-	return maps.Equal(a.Images, b.Images) && maps.Equal(a.Networks, b.Networks) && maps.Equal(a.Devices, b.Devices) && maps.Equal(a.Tethers, b.Tethers)
+	return maps.Equal(a.Images, b.Images) && maps.Equal(a.Networks, b.Networks) && maps.Equal(a.Devices, b.Devices) && maps.Equal(a.Tethers, b.Tethers) && equalChecks(a.Checked, b.Checked)
 }
 
 // commitBind writes the record of x and puts the change in place. The caller

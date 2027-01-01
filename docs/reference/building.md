@@ -857,7 +857,7 @@ The command performs these steps, preserving anything that already exists:
    It also tags the image as `localhost/sealab-dev:dev`.
 2. It binds the word `dev` to `localhost/sealab-dev:dev` in the root, and binds `dev` in the `sealab` realm.
    The word points to the `dev` tag rather than HASH: each commit produces a new image because its `sealab` binary includes the commit, and the Linker refuses to change a word's source while a task runs in a realm that has that word.
-   A running task keeps its current image, and the next task uses the new one.
+   The bind of this step reads the image again, so a running task keeps its current image and the next task uses the new one.
 3. It creates the `src.TRACK` volume, owned by `sealab`.
 4. For a new realm, it creates the `TRACK` directory in the `trace` volume using a temporary `sealab/TRACK-setup` realm, which it then removes.
 5. It applies the text of `nix/work-env.json` to the `sealab` realm using `sealab realm apply` without `--replace` (see `docs/reference/realms.md`, "A realm's inside as a text").
@@ -887,14 +887,15 @@ The command exits with status 3 if any difference remains, and lists each remain
 
 Run the command again after those tasks have ended and those realms are removed.
 
-To roll back to an older image, point the `:dev` tag to the older tag:
+To roll back to an older image, point the `:dev` tag to the older tag, and bind the word again:
 
 ```
 podman images localhost/sealab-dev
 podman tag localhost/sealab-dev:OLD localhost/sealab-dev:dev
+sealab realm bind --image dev=localhost/sealab-dev:dev
 ```
 
-The next run of `work-env` moves both to the image of its checkout.
+The next run of `work-env` moves the tag and the word to the image of its checkout.
 
 To remove a track, remove its realm (which stops its tasks), and then remove its volume:
 

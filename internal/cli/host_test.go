@@ -329,8 +329,10 @@ func TestTheHostsSocketHoldsTheSystemsNamesAndNotTheRunner(t *testing.T) {
 	if code := dl.post(t, "/telemetry/read/Usage"); code != http.StatusServiceUnavailable {
 		t.Errorf("a call of telemetry after its end answered %d", code)
 	}
+	// The Linker asks the Runner to keep the images of its own accord at its
+	// start.
 	for _, s := range dl.runner.requests() {
-		if strings.Contains(s, runner.WriteService) {
+		if strings.Contains(s, runner.WriteService) && !strings.HasSuffix(s, "/KeepImages") {
 			t.Fatalf("a request of the host's socket reached the Runner: %s", s)
 		}
 	}

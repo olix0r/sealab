@@ -327,7 +327,10 @@ Options:
   --image WORD[=SOURCE]             each task of the realm runs SOURCE by the
                                     word WORD; --image WORD is short for
                                     --image WORD=WORD. For the root, SOURCE is
-                                    the full name of an image
+                                    the full name of an image that the host
+                                    holds: its tasks run the image that the
+                                    name has at this bind, until the next bind
+                                    of the word
   --network WORD[=SOURCE]           a task of the realm can take the network
                                     SOURCE by the word WORD, as for realm new.
                                     For the root, SOURCE is pasta, or

@@ -28,7 +28,9 @@ When the Runner cannot write `<id>.stopped`, as on a full disk, the Runner that 
 
 ## podman's service
 
-The Runner asks podman for the lists of volumes and containers, and for the inspection of an image, through podman's API.
+The Runner asks podman for the lists of volumes, containers and images, and for the inspection of an image, through podman's API.
+It inspects the image of a word of the root when the host binds the word, and not at a start of a task (`docs/reference/realms.md`, "The words of the root").
+It runs `podman tag` and `podman untag` in units, to keep those images.
 At its start, the Runner starts `podman system service --time=0` as the unit `sealab-podman.service`, and waits up to 30 seconds for it to answer before it serves.
 When the service does not answer by then, a Runner with `--sealab-image` does not start, because it cannot read the ID of that image, and systemd starts the Runner again; a Runner without the flag serves, and its log says that the service does not answer yet.
 The service listens on `podman.sock` in the kept output directory, with mode 0600.
@@ -36,7 +38,7 @@ The socket gives all of the account's podman, so only the Runner mounts its dire
 The path of the socket is at most 107 bytes, or the Runner does not start.
 The unit ends when the Runner ends, however it ends, because the Runner holds the other end of the unit's standard input.
 systemd starts the service again, after 1 second, each time it fails.
-While the service does not answer, each start of a task, the list of the host's volumes, and the making and removal of a volume get `unavailable`.
+While the service does not answer, each start of a task with a volume, each bind of an image word of the root, the list of the host's volumes, and the making and removal of a volume get `unavailable`.
 The removal of a realm answers with `done` false: the removal goes on, and the Linker tries it again until the service answers.
 A query that gets no answer in one minute counts as no answer.
 The Runner does not ask by another way.
@@ -65,7 +67,7 @@ The work of `sealab-tether` counts toward the task's realm limits.
 The empty file `<id>.run` indicates that a signal ending the unit's main process is a `sealab-tether` failure, even to a Runner that starts later.
 Before starting a task, the Runner asks the host whether `sealab-tether` is a regular file that the Runner can run, and refuses to start the task if it is not.
 podman silently falls back to `conmon` for a missing path.
-The Runner makes its asks of the host and its queries of podman's service for a start at the same time where one does not need the answer of another, such as the two lists of volumes, the read of the image and the ask for `sealab-tether`.
+The Runner makes its asks of the host and its queries of podman's service for a start at the same time where one does not need the answer of another, such as the two lists of volumes and the ask for `sealab-tether`.
 When two of them fail, the start gets the error of the one that comes first in a fixed order: the volumes and their directories, the certificates, the image, `sealab-tether`, then `runsc`.
 The unit's standard error appends to `<id>.log`.
 As a result, the log also contains podman's errors when a task cannot start (such as for a missing image), output from `sealab-tether`, and sealab's messages about a volume part and about `/dev/kvm`.
