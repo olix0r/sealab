@@ -63,6 +63,35 @@ type connection struct {
 	// asked is the path of the ask as the client wrote it, and reason the
 	// message of the refusal.
 	asked, reason string
+	// starting says that a refusal is of the start object of a task.
+	starting bool
+}
+
+// startRefused is the reason in the span of a start object that is refused
+// with invalid_argument. The message of the refusal can quote the object,
+// whose arguments and variables can hold a secret, so it goes to the caller
+// alone.
+const startRefused = "the start object is refused"
+
+// askedPath returns what the span records of the request target: no text of a
+// query, which can hold a key, and of an absolute URL no scheme, login or
+// host. The "?" stays and shows the mistake.
+func askedPath(target string) string {
+	path, _, query := strings.Cut(target, "?")
+	if !strings.HasPrefix(path, "/") {
+		if _, rest, ok := strings.Cut(path, "://"); ok {
+			path = rest
+		}
+		_, below, found := strings.Cut(path, "/")
+		path = ""
+		if found {
+			path = "/" + below
+		}
+	}
+	if query {
+		path += "?"
+	}
+	return path
 }
 
 // answered records the answer of status in the log and in a span.
@@ -178,7 +207,7 @@ func (m *Realm) resolve(c *connection, parts []string) (to *destination, rest st
 // that every answer is its own, and reads nothing from it after the head but
 // the start object of a task.
 func (m *Realm) serveAsk(w http.ResponseWriter, r *http.Request) {
-	c := &connection{m: m, began: time.Now(), trace: m.traceOf(r.Header, nil), msg: newConnect(), asked: r.RequestURI}
+	c := &connection{m: m, began: time.Now(), trace: m.traceOf(r.Header, nil), msg: newConnect(), asked: askedPath(r.RequestURI)}
 	c.msg.trace = c.trace.next.String()
 	parts, err := checkAsk(r)
 	if err == nil {
@@ -214,12 +243,15 @@ func (m *Realm) serveAsk(w http.ResponseWriter, r *http.Request) {
 }
 
 // encode returns the answer of the refusal err, and notes its message as the
-// reason: the text that the caller gets, and no other.
+// reason: the text that the caller gets, and no other, or startRefused.
 func (c *connection) encode(err error) (status int, body []byte) {
 	status, body = service.EncodeError(err)
 	var e service.Error
 	if json.Unmarshal(body, &e) == nil {
 		c.reason = e.Message
+		if c.starting && e.Code == service.InvalidArgument {
+			c.reason = startRefused
+		}
 	}
 	return status, body
 }
@@ -343,6 +375,7 @@ func (m *Realm) connectServer(c *connection, conn net.Conn, early []byte, to *de
 func (m *Realm) connectRun(c *connection, conn net.Conn, early []byte) {
 	l := m.t.l
 	br := bufio.NewReader(io.MultiReader(bytes.NewReader(early), conn))
+	c.starting = true
 	in, err := readStart(br)
 	if err == nil && l.isRestoring() {
 		err = errStopping
@@ -365,6 +398,7 @@ func (m *Realm) connectRun(c *connection, conn net.Conn, early []byte) {
 		c.refuse(conn, err)
 		return
 	}
+	c.starting = false
 	l.mu.Lock()
 	scope := scopeOf(m.child, task)
 	l.mu.Unlock()

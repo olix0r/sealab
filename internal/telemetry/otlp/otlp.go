@@ -46,8 +46,8 @@ const (
 // ConnectionPathAttr is the attribute of the Linker's span of a connection
 // that holds the path that the client asked for, and ConnectionReasonAttr the
 // one that holds the message of a refusal. MaxConnectionPath and
-// MaxConnectionReason are the most bytes of the two. Both texts are another
-// program's, so each passes ConnectionText.
+// MaxConnectionReason are the most bytes of the two. The first is the client's
+// text and the second can be a server's, so each passes ConnectionText.
 const (
 	ConnectionPathAttr   = "url.path"
 	ConnectionReasonAttr = "error.message"

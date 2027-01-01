@@ -1795,7 +1795,8 @@ The trace:
 - It says who chose the trace, in `trace_by` on the line of a call of a name that the Linker serves itself and on the span of an ask and of a call: `linker`, `client` or `maker` (`docs/reference/telemetry.md`, "The Linker's spans").
   The trace of a task is the same for every call of the task that brings no `traceparent`, but for a call on a connection whose ask named another trace.
 
-When the Linker has a socket of telemetry, it sends `/telemetry/write` a span of each ask, in the caller's path: the service, the status of the answer, the server, and the ids of the trace.
+When the Linker has a socket of telemetry, it sends `/telemetry/write` a span of each ask, in the caller's path: the path that the client asked for, the service, the status of the answer, the message of a refusal, the server, and the ids of the trace.
+For a refused start object of `/sys/task/Run`, that message holds no text of the object.
 The span ends with the answer, and not with the connection.
 The Linker sends a span of a call for `/sys/task/Spawn` alone.
 It also sends the span of each task's life.

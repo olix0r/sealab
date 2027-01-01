@@ -16,10 +16,13 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 
 The Linker records on the span of each ask of a connection the path that the client asked for, and on a refusal its reason.
 It cuts and cleans both.
+For a refused start object of `/sys/task/Run`, the reason holds no text of the object.
 `Trace` of the telemetry service gives for such a span the path asked for, the caller's name of the service, the root's name of it, the status and the reason.
 It gives the server's path only when that path is at or below the reader's realm, and then relative to it.
 `sealab top` shows the names on the line of such a span, and the status and the reason of a refusal.
-A span that an older Linker wrote has none of the new facts.
+For a span that an older Linker wrote, `Trace` gives the names and the status of a refusal, and no path asked for and no reason.
+`error` of `Trace` is now true for each refused ask, also with a status below 500 and also for a span that the store already holds.
+The rows of `sealab view trace --json`, `view task --json`, `view realm --json` and `view span --json` have that text in `connect`.
 
 ## 2026-12-31: the git service can refuse a rewind of the refs that `--forward-only` names
 

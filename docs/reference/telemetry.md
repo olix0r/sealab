@@ -457,6 +457,7 @@ For the causes of `invalid_argument`, run `sealab service describe /telemetry/re
   A span of an older Linker has no `url.path` and no `error.message`.
   A row that an older service stored has no status 101.
   `facts` contains the facts reported by the call's service: on a `system` span as that span reports them, and on a server span attributed to its connection's caller as the server wrote them; it is omitted on all other `task` spans, on the span of a task's life, and on any span with no facts.
+  A span named `sealab.connection` from another speaker than `system` has no `facts`.
   `label` and `realm_name` appear only on a `system` span of a task's life (see "The store").
   `links` lists the `trace_id` and `span_id` of each linked span, first those chosen by the sender in sender order, then the link added by the intake if the span was moved (see "The intake").
   It is omitted when the span has no links.
@@ -470,7 +471,7 @@ For the causes of `invalid_argument`, run `sealab service describe /telemetry/re
 
   The response also includes each server span attributed to a connection from a path the caller can read (see "The store").
   If the requested `path` includes the server's path, the response returns the span with speaker `task` at the server's path.
-  Otherwise, it returns the span with speaker `server` and the path that made the connection, and never reveals the server's path even when the caller can read that path.
+  Otherwise, it returns the span with speaker `server` and the path that made the connection, and that span does not name the server's path; the connection's own span gives it in `sealab.server.path` when the caller can read that path.
   A trace with no spans the caller can read returns an empty list, the same as an unknown trace.
 
   Because senders choose their own span IDs, two paths (or a task and the system at one path) can emit the same `span_id` in one trace, and the response returns each of them: a span is identified by its path, speaker, and `span_id` together.
