@@ -154,7 +154,7 @@ func TestEachCallOnADeliveredConnectionSendsASpan(t *testing.T) {
 }
 
 // A server of a realm that holds no /telemetry/write serves its calls, and asks
-// once for each export, without another try.
+// for it once, without another try; the pause then holds the next asks back.
 func TestASpanOfARealmWithNoTelemetryIsNotSentAgain(t *testing.T) {
 	r := newRealm(t, false)
 	socket, stop := serveConnect(t, service.Handler(messages()))
