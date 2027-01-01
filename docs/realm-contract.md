@@ -1796,7 +1796,7 @@ The trace:
   The trace of a task is the same for every call of the task that brings no `traceparent`, but for a call on a connection whose ask named another trace.
 
 When the Linker has a socket of telemetry, it sends `/telemetry/write` a span of each ask, in the caller's path: the path that the client asked for, the service, the status of the answer, the message of a refusal, the server, and the ids of the trace.
-For a refused start object of `/sys/task/Run`, that message holds no text of the object.
+For a start object of `/sys/task/Run` that is refused with `invalid_argument`, the span holds `the start object is refused` in the place of that message, and no text of the object; the message of a refusal with another code can repeat a word of the object, such as its image, its realm or its label.
 The span ends with the answer, and not with the connection.
 The Linker sends a span of a call for `/sys/task/Spawn` alone.
 It also sends the span of each task's life.
