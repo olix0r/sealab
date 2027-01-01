@@ -21,7 +21,7 @@ The Runner gives each bound image a name of its own, `localhost/sealab-bound:ID`
 The Runner removes that name when no word leads to the image.
 `podman image prune --all` and `podman rmi --force` can still remove a bound image.
 A start of a task of such a word is then refused, or the task fails, until you bind the word again.
-A new image under the same name no longer waits for a task to end, because a bind of the same name changes no realm.
+A bind of the same name waits for no running task, because it changes no realm.
 
 At its first start after the update, the Linker reads the image of each word of the root, so each word keeps the image that its name has then.
 
@@ -31,11 +31,9 @@ With the Nix module, a switch binds each image word of the description again, an
 
 After you build or pull an image, bind its word again on the host with `sealab realm bind --image WORD=FULL_NAME`, for example `sealab realm bind --image dev=localhost/sealab-dev:dev`.
 Until you do, each task of the word runs the image of the last bind.
-A daemon takes the new image with its next task.
 
-### Stop using
-
-Do not expect a new build under the same name to reach the next task without a bind.
+A realm directly below the root whose record holds a full image name, from before the root held words, keeps the image that the name had at the first start after the update.
+To give it new builds, bind a word of the root to that name, and then give the realm that word once with `sealab realm bind REALM --image WORD=ROOT_WORD`.
 
 ### Going back
 
@@ -46,6 +44,9 @@ After the step back, this removes each such name and no other:
 ```
 podman images --format '{{.Repository}}:{{.Tag}}' | grep '^localhost/sealab-bound:' | xargs -r -I{} podman untag {} {}
 ```
+
+The command of "The daemons" in `sealab skill upgrade` needs the names that the newer Runner gives.
+After the step back, restart each daemon whose task started before it.
 
 ## 2026-12-31: the tests leave no podman volume behind
 

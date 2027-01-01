@@ -6,7 +6,8 @@
 #   WORK_ENV_IMAGE  the program that writes the image `sealab-dev`
 #   WORK_ENV_HASH   the store hash of that program, the tag of its content
 #
-# Each step leaves what is there. It ends with 3 when the host keeps something
+# Each step leaves what is there, but the word dev of the root is bound again at
+# each run, so that the root reads the tag again. It ends with 3 when the host keeps something
 # that differs, and with 2 for a misuse.
 set -euo pipefail
 
@@ -49,15 +50,17 @@ podman tag "$image" "$latest"
 # names the tag dev, which moves to each new image, and not the tag of a
 # content: each commit changes the image, and the Linker refuses a new source
 # for a word while a task runs in a realm that holds it. A task that runs keeps
-# the image it started with; the next task takes the new one. The tag of the
-# content stays, so that an older image can take the tag dev again.
+# the image it started with; the bind below reads the tag again, and the next
+# task takes the new one. The tag of the content stays, so that an older image
+# can take the tag dev again.
 keep() {
   echo "work-env: the realm sealab lacks the word dev; run this again when no task runs in it" >&2
   status=3
 }
-if [ "$(sealab realm show --json | jq -r '.images[]? | select(.image == "dev") | .source')" != "$latest" ]; then
-  sealab realm bind --image "dev=$latest" || keep
-fi
+sealab realm bind --image "dev=$latest" || {
+  echo "work-env: the root did not bind the word dev to $latest; run this again" >&2
+  status=3
+}
 if [ "$(sealab realm show sealab --json | jq -r '.images[]? | select(.image == "dev") | .given')" != dev ]; then
   sealab realm bind sealab --image dev || keep
 fi

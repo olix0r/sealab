@@ -2,6 +2,7 @@ package runner
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -149,4 +150,41 @@ func TestKeepImagesNamesTheImagesOfTheCallAndNoOther(t *testing.T) {
 		t.Errorf("podman ran %q, want %q", got, want)
 	}
 	wantCode(t, call(t, h, "/sealab.runner.Write/KeepImages", `{"ids":["x"]}`, nil), service.InvalidArgument)
+}
+
+// A start with a config takes the command, the user and the stop signal from
+// it, and reads none from the image.
+func TestAStartTakesTheCommandTheUserAndTheStopSignalFromItsConfig(t *testing.T) {
+	m := newMounted(t)
+	argv := m.run(t, `,"config":{"name":"localhost/client:dev","id":"`+imageID+`","layers":1,"label":"{\"remoteUser\":\"node\"}","stop_signal":"SIGWINCH","env":["PATH=/opt"],"entrypoint":["/e"],"cmd":["c"]}`)
+	if got, want := after(argv), []string{imageID, "--stop-signal", "SIGWINCH", "--", "/e", "c"}; !slices.Equal(got, want) {
+		t.Errorf("after \"--\" the run has %q, want %q", got, want)
+	}
+	if got := options(argv, "--user"); !slices.Equal(got, []string{"--user=node"}) {
+		t.Errorf("the run has %q", got)
+	}
+	if got := options(argv, "--env=PATH="); len(got) != 1 || !strings.HasSuffix(got[0], ":/opt") {
+		t.Errorf("the run has %q, want the PATH of the config", got)
+	}
+	argv = m.run(t, `,"config":{"name":"localhost/client:dev","id":"`+imageID+`","layers":1,"user":"vscode","label":"{\"remoteUser\":\"node\"}","cmd":["c"]}`)
+	if got := options(argv, "--user"); len(got) != 0 {
+		t.Errorf("with a user in the config, the run has %q", got)
+	}
+}
+
+// The WORKDIR of a config is checked as that of an image is.
+func TestAStartRefusesTheWorkdirOfItsConfig(t *testing.T) {
+	h, f, _ := newRunner(t, "ef56")
+	w := call(t, h, "/sealab.runner.Write/Start", `{"id":"ef56","image":"localhost/client:dev","config":{"name":"localhost/client:dev","id":"`+imageID+`","layers":1,"workdir":"a/../b"}}`, nil)
+	wantCode(t, w, service.InvalidArgument)
+	if !strings.Contains(w.Body.String(), "WORKDIR") || len(f.started) != 0 {
+		t.Errorf("the answer is %s, the units %v", w.Body, f.started)
+	}
+}
+
+// An image that cannot be given the name that keeps it is refused.
+func TestCheckImageRefusesAnImageThatItCannotName(t *testing.T) {
+	h, f, _ := newRunner(t)
+	f.answer = func([]string) ([]byte, error) { return nil, errors.New("unit failed") }
+	wantCode(t, call(t, h, "/sealab.runner.Write/CheckImage", `{"image":"localhost/client:dev"}`, nil), service.Internal)
 }

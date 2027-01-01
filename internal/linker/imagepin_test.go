@@ -3,9 +3,11 @@ package linker
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // started gives the image and the id of the config of the last start of fr.
@@ -189,9 +191,12 @@ func TestAWordWithNoImageAtTheStartOfTheLinkerIsCheckedByATask(t *testing.T) {
 	}
 }
 
-// The root holds 64 words of images, and each has its own check in one record.
+// The root holds 64 words of images, each with a config near the largest that
+// the Runner answers, and each has its own check in one record. A change of the
+// root costs about one write of that record, and not one for each word.
 func TestARootOfTheMostImagesKeepsEachCheck(t *testing.T) {
 	fr := newFakeRunner()
+	fr.imageEnv = []string{strings.Repeat("x", 255<<10)}
 	l, _ := newTestLinker(t, fr, nil)
 	words := []string{`"img":"localhost/img"`}
 	for i := range maxImages - 1 {
@@ -201,5 +206,82 @@ func TestARootOfTheMostImagesKeepsEachCheck(t *testing.T) {
 	checked, _ := readRecordMap(t, l, rootRecordID)["checked"].(map[string]any)
 	if len(checked) != maxImages || len(fr.lastKept()) != maxImages {
 		t.Errorf("%d checks, %d kept, want %d", len(checked), len(fr.lastKept()), maxImages)
+	}
+	// The least of three times is that of the work, and not of another load.
+	least := func(f func(i int)) time.Duration {
+		var out time.Duration
+		for i := range 3 {
+			start := time.Now()
+			f(i)
+			if d := time.Since(start); i == 0 || d < out {
+				out = d
+			}
+		}
+		return out
+	}
+	write := least(func(int) {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if err := l.writeRecord(l.rootRec); err != nil {
+			t.Fatal(err)
+		}
+	})
+	change := least(func(i int) {
+		giveRoot(t, rootCaller(l), fmt.Sprintf(`"networks":{"n%d":"pasta"}`, i))
+	})
+	if change > 8*write {
+		t.Errorf("a change of the root takes %v, and one write of its record %v", change, write)
+	}
+}
+
+// A root whose record is held says nothing of what to keep, so the Runner is
+// not asked to keep an image, and takes no name away.
+func TestAHeldRootAsksTheRunnerToKeepNothing(t *testing.T) {
+	fr := newFakeRunner()
+	state := filepath.Join(shortDir(t), "state")
+	if err := writeRootRecord(state, `{"id":"another"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newLinkerAt(t, fr, shortDir(t), state, nil); err != nil {
+		t.Fatal(err)
+	}
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	if len(fr.kept) != 0 {
+		t.Errorf("the Runner was asked to keep %q", fr.kept)
+	}
+}
+
+// A change of the root keeps the check of a full name that a realm holds from
+// before the root held words.
+func TestAChangeOfTheRootKeepsTheCheckOfAFullName(t *testing.T) {
+	l, fr, _ := oldLinker(t)
+	const name = "localhost/work:dev"
+	fr.tag(name, movedID)
+	giveRoot(t, rootCaller(l), `"images":{"work":"`+name+`"}`)
+	if got := runs(t, l, fr, "team", "work"); got != idOf(name) {
+		t.Errorf("the task of team runs %s", got)
+	}
+	if !slices.Contains(fr.lastKept(), idOf(name)) {
+		t.Errorf("the Runner keeps %q", fr.lastKept())
+	}
+}
+
+// A start of the Linker drops the check of a full name that no record holds.
+func TestAStartDropsTheCheckOfANameThatNoRecordHolds(t *testing.T) {
+	fr := newFakeRunner()
+	state := filepath.Join(shortDir(t), "state")
+	if err := writeRootRecord(state, `{"id":"root-realm","services":null,"checked":{"localhost/gone:dev":{"name":"localhost/gone:dev","id":"`+movedID+`","layers":1}}}`); err != nil {
+		t.Fatal(err)
+	}
+	l, err := newLinkerAt(t, fr, shortDir(t), state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if checked, ok := readRecordMap(t, l, rootRecordID)["checked"]; ok {
+		t.Errorf("the record of the root holds the checks %v", checked)
+	}
+	if got := fr.lastKept(); len(got) != 0 {
+		t.Errorf("the Runner keeps %q", got)
 	}
 }

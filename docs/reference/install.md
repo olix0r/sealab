@@ -777,11 +777,12 @@ The module cannot use it because the host does not have a text for its root.
 - Rolling back to an older generation works the same way: it restores that generation's image for both units, reloading it from the store if it was removed.
   It does not remove any realm that a newer description created.
 - The switch does not stop or start daemons, so a running daemon's task keeps the image it started with unless the Linker replaces the task when restarting ("Update an install").
-- A new image takes over the old image's name, and `sealab-apply` removes the old image after telemetry, the Linker, and the Runner have restarted.
-  It removes only an unnamed image replaced by its own load, and no other image.
+- A new image takes over the old image's name, and `sealab-apply` removes the old image after telemetry, the Linker, and the Runner have restarted and the image words of the root are bound again.
+  It removes only an image replaced by its own load that has no name, and no other image.
 - podman refuses to remove an image used by a container, such as a daemon task that started before the load.
   In that case, the image stays, the unit's journal notes it, and each later run of `sealab-apply` tries again.
-- If an old image still has a name when `sealab-apply` checks, the unit forgets it even if that name is removed later, and removing it becomes your responsibility.
+- If an old image still has a name other than the Runner's `localhost/sealab-bound:ID` when `sealab-apply` checks, the unit forgets it even if that name is removed later, and removing it becomes your responsibility.
+  An image with the Runner's name alone stays on the unit's list, and a later run removes it once no word leads to it.
   A declared image whose name changes with each build behaves this way.
 - If the flake sets `inputs.sealab.inputs.nixpkgs.follows`, that nixpkgs must contain the version of Go that `go.mod` names.
 - The module never removes a named image.

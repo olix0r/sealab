@@ -60,7 +60,7 @@ The format of a body, the format of an answer and a service's errors are that se
   A task that its caller starts with `serve` also has the directory `serve` of its own directory, read-write, at `/run/sealab/serve`, and no other task has it.
   The directory `serve` must be a directory, and no link, in the task's own directory; the Runner refuses a start otherwise.
 - On a host whose Runner has the flag `--sealab-image`, a task also has the image `sealab` at `/run/sealab-bin`, read-only, and the proxy there starts its command (`docs/reference/images.md`).
-  There, a `Run` or a `Spawn` with no `args` of an image that names no command, one of an image that runs as root with a malformed label `devcontainer.metadata`, and one of an image that the host does not have, get `invalid_argument`.
+  There, a `Run` or a `Spawn` with no `args` of an image that names no command, and one of an image that runs as root with a malformed label `devcontainer.metadata`, get `invalid_argument`.
 - A task with a network or with tethers also has the host's bundle of certificate authorities, one file, read-only, at `/run/sealab-certs/ca-certificates.crt`, unless the Runner turns this off or the host has no such file at the start.
   A task with neither has nothing there (`docs/reference/images.md`, "The certificates of the host").
 - The Linker makes `serve`, with mode 0777, so that a task of any user binds there, in the directory of each task that serves names, its own or those of its daemon, before it asks the Runner for the task, and it asks with `serve`.
@@ -442,6 +442,7 @@ The same `Bind` gives the root its tethers, in the member `tethers`, and the rul
   The Linker has the Runner read the image of each such word at its start, and writes the record of the root.
   When the read fails, the next task of the word reads the image and records it.
   A realm directly below the root whose record names a full image name, from before the root held words, is read in the same way, under that name.
+  A `Bind` of a word of the root does not change that image; a `Bind` of the realm that leads its word to a word of the root does.
 - A `Bind` that gives a word another source changes what each realm that holds the word has, at any depth, and each task that starts after it has the new source.
   It is refused with `invalid_argument` when a task runs or starts in a realm that holds what the word leads to through this word.
   The message names one such task or daemon and its realm. A task of another realm does not hinder the call.
@@ -884,7 +885,7 @@ A change does not end a connection that the Linker handed to a server: the clien
   A longer bind of a tether that takes a path from a shorter one adds no path, unless the text is the same.
   So is a call that gives a bind another source by which its path ends at the same server, or the same set, of the same realm: each path below the bind then leads where it led.
   A path that a longer bind of a realm above divides, below the old source or the new one, does not count as the same.
-  So is a call that gives a word another source that leads to the same image, network or device of the host: it changes nothing for the realm, for a realm below it or for a task.
+  So is a call that gives a word another source that leads to the same full name of an image, or to the same network or device of the host: a task that runs is not changed, and the next task of an image word runs the image that the root read for the new source.
   So is a call that gives a path of a tether another source with the same text.
   A change of `live_max` is taken at any time too, alone or with such changes: it stops nothing.
   A call that changes nothing is no error.

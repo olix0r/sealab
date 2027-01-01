@@ -876,14 +876,15 @@ The command exits with status 3 if any difference remains, and lists each remain
 
 Run the command again after those tasks have ended and those realms are removed.
 
-To roll back to an older image, point the `:dev` tag to the older tag:
+To roll back to an older image, point the `:dev` tag to the older tag, and bind the word again:
 
 ```
 podman images localhost/sealab-dev
 podman tag localhost/sealab-dev:OLD localhost/sealab-dev:dev
+sealab realm bind --image dev=localhost/sealab-dev:dev
 ```
 
-The next run of `work-env` moves both to the image of its checkout.
+The next run of `work-env` moves the tag and the word to the image of its checkout.
 
 To remove a track, remove its realm (which stops its tasks), and then remove its volume:
 

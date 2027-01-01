@@ -132,6 +132,8 @@ type fakeRunner struct {
 	// stand-in for the tether of each attached task took, by the task's id.
 	dir   string
 	pipes map[string]net.Conn
+	// imageEnv is the ENV of each image that CheckImage answers.
+	imageEnv []string
 }
 
 // tether binds the socket of the attached task id, as the Runner does, unless a
@@ -2167,7 +2169,7 @@ func (f *fakeRunner) CheckImage(_ context.Context, name string) (runner.ImageCon
 	if f.gone[name] {
 		return runner.ImageConfig{}, service.Errorf(service.InvalidArgument, "the host has no image %s", name)
 	}
-	return runner.ImageConfig{Name: name, ID: cmp.Or(f.tags[name], idOf(name)), Layers: 1}, nil
+	return runner.ImageConfig{Name: name, ID: cmp.Or(f.tags[name], idOf(name)), Layers: 1, Env: f.imageEnv}, nil
 }
 
 func (f *fakeRunner) KeepImages(_ context.Context, ids []string) error {
