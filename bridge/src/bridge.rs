@@ -185,6 +185,7 @@ impl Refused {
 struct Shared {
     peer: PublicKey,
     connect: Option<PathBuf>,
+    refused_wait: Duration,
     links: watch::Sender<Links>,
     refused: Mutex<Refused>,
     /// The last line of a failure that repeats with each dial or each stream.
@@ -205,12 +206,19 @@ pub struct Bridge {
 
 impl Bridge {
     pub async fn start(config: Config) -> Result<Bridge, Error> {
+        Bridge::start_with(config, connect::REFUSED_WAIT).await
+    }
+
+    /// `start`, with the longest wait after a refusal of a delivery. A test
+    /// gives a wait that does not end while the test runs.
+    pub async fn start_with(config: Config, refused_wait: Duration) -> Result<Bridge, Error> {
         // The socket is made first: a start that cannot listen sends nothing.
         let server = config.serve.as_deref().map(serve).transpose()?;
         let (endpoint, _port) = config.net.bind(config.key).await?;
         let shared = Arc::new(Shared {
             peer: config.peer,
             connect: config.connect,
+            refused_wait,
             links: watch::Sender::new(Links {
                 open: Vec::new(),
                 down: "the peer has not connected".into(),
@@ -378,7 +386,9 @@ impl Shared {
                 Ok(delivery) => {
                     let shared = self.clone();
                     tokio::spawn(async move {
-                        if let Err(line) = connect::deliver(delivery, shared.open()).await {
+                        if let Err(line) =
+                            connect::deliver(delivery, shared.open(), shared.refused_wait).await
+                        {
                             shared.say(line);
                         }
                     });

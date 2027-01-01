@@ -62,14 +62,14 @@ const MAX_KEPT: usize = 64 << 10;
 
 /// How long at most the bridge keeps the client of a delivery that it refused,
 /// for the Linker to end the delivery.
-const REFUSED_WAIT: Duration = Duration::from_secs(2);
+pub const REFUSED_WAIT: Duration = Duration::from_secs(2);
 
-/// Returns when the Linker ends a refused delivery, or after REFUSED_WAIT. The
+/// Returns when the Linker ends a refused delivery, or after `wait`. The
 /// caller holds the client until then: the Linker answers the client on a
 /// descriptor of its own, and under gVisor a close here shuts the connection
 /// down for the Linker too.
-async fn refused(delivery: &Socket) {
-    let _ = tokio::time::timeout(REFUSED_WAIT, delivery.recv(&mut [0])).await;
+async fn refused(delivery: &Socket, wait: Duration) {
+    let _ = tokio::time::timeout(wait, delivery.recv(&mut [0])).await;
 }
 
 /// Why a connection ended before its end: a line for the log, or nothing for
@@ -227,10 +227,11 @@ async fn forward(
 }
 
 /// One delivery of the Linker of the borrowing host. `open` gives a new stream
-/// of the link, or why there is none.
+/// of the link, or why there is none. `wait` bounds the wait after a refusal.
 pub async fn deliver(
     delivery: Socket,
     open: impl Future<Output = Result<(SendStream, RecvStream), String>>,
+    wait: Duration,
 ) -> Result<(), String> {
     let mut buf = vec![0; MAX_CONNECT];
     let packet = delivery
@@ -274,7 +275,7 @@ pub async fn deliver(
             let _ = delivery
                 .send(&Answer::refuse("unavailable", why).encode())
                 .await;
-            refused(&delivery).await;
+            refused(&delivery, wait).await;
             return Ok(());
         }
     };
@@ -328,7 +329,7 @@ pub async fn deliver(
         let _ = send.reset(1u32.into());
         let _ = recv.stop(1u32.into());
         if let Some(delivery) = refusal {
-            refused(&delivery).await;
+            refused(&delivery, wait).await;
         }
         if let Some(line) = cut {
             return Err(line);

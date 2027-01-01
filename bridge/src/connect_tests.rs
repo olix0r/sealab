@@ -21,6 +21,7 @@ use tokio::{
 
 use crate::{
     bridge::{Bridge, Config, MAX_CALLS},
+    connect::REFUSED_WAIT,
     seqpacket::Socket,
     tests::{LOOPBACK, addr_of, dir, net, run, stock},
 };
@@ -48,6 +49,7 @@ async fn start(
     serve: Option<PathBuf>,
     connect: Option<PathBuf>,
     to: Option<SocketAddr>,
+    refused_wait: Duration,
 ) -> Bridge {
     let config = Config {
         key,
@@ -56,11 +58,12 @@ async fn start(
         connect,
         net: net(0, to),
     };
-    Bridge::start(config).await.unwrap()
+    Bridge::start_with(config, refused_wait).await.unwrap()
 }
 
-/// With `connect` false, the far bridge has no --connect.
-async fn pair_of(connect: bool) -> Pair {
+/// With `connect` false, the far bridge has no --connect. `refused_wait` is
+/// that of both bridges.
+async fn pair_of(connect: bool, refused_wait: Duration) -> Pair {
     let (dir_a, dir_b) = (dir(), dir());
     let (key_a, key_b) = (SecretKey::generate(), SecretKey::generate());
     let linker = UnixListener::bind(dir_b.join("sealab.sock")).unwrap();
@@ -70,6 +73,7 @@ async fn pair_of(connect: bool) -> Pair {
         None,
         connect.then(|| dir_b.join("sealab.sock")),
         None,
+        refused_wait,
     )
     .await;
     let serve = dir_a.join("serve.sock");
@@ -79,6 +83,7 @@ async fn pair_of(connect: bool) -> Pair {
         Some(serve.clone()),
         None,
         Some(SocketAddr::new(LOOPBACK, b.port)),
+        refused_wait,
     )
     .await;
     soon("link", async { tokio::join!(a.up(), b.up()) }).await;
@@ -91,7 +96,7 @@ async fn pair_of(connect: bool) -> Pair {
 }
 
 async fn pair() -> Pair {
-    pair_of(true).await
+    pair_of(true, REFUSED_WAIT).await
 }
 
 impl Pair {
@@ -338,6 +343,7 @@ async fn a_delivery_with_no_link_is_refused_as_unavailable() {
         Some(serve.clone()),
         None,
         None,
+        REFUSED_WAIT,
     )
     .await;
     let (delivery, mut client) = delivery(&serve, &connect_message(CALLER, "/cider", b"")).await;
@@ -359,7 +365,7 @@ async fn a_delivery_with_no_link_is_refused_as_unavailable() {
 async fn bytes_of_the_far_end_that_are_no_answer_give_a_refusal() {
     let serve = dir().join("serve.sock");
     let (key_a, key_b) = (SecretKey::generate(), SecretKey::generate());
-    let a = start(key_a, &key_b, Some(serve.clone()), None, None).await;
+    let a = start(key_a, &key_b, Some(serve.clone()), None, None, REFUSED_WAIT).await;
     let peer = stock(key_b, None).await;
     let link = peer.connect(addr_of(&a), b"sealab-bridge/0").await.unwrap();
     soon("link", a.up()).await;
@@ -383,7 +389,7 @@ async fn bytes_of_the_far_end_that_are_no_answer_give_a_refusal() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_far_bridge_with_no_connect_refuses_the_delivery() {
-    let p = pair_of(false).await;
+    let p = pair_of(false, REFUSED_WAIT).await;
     let (delivery, _client) = delivery(&p.serve, &connect_message(CALLER, "/cider", b"")).await;
     assert_eq!(
         message(&delivery).await,
@@ -822,10 +828,12 @@ async fn a_delivery_above_the_limit_of_the_link_waits_until_others_end_or_it_end
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_connection_that_waits_holds_no_stream_of_the_link() {
-    let p = pair().await;
+    // No wait after a refusal ends while the test runs: a stream that the
+    // bridge holds through its wait does not come back, at any speed of the
+    // machine.
+    let p = pair_of(true, Duration::from_secs(3600)).await;
     let cider = connect_message(CALLER, "/cider", b"");
     let mut kept = Vec::new();
-    let first = std::time::Instant::now();
     for _ in 0..MAX_CALLS {
         let (delivery, client) = delivery(&p.serve, &cider).await;
         let (conn, _) = ask(&p.linker).await;
@@ -835,10 +843,6 @@ async fn a_refused_connection_that_waits_holds_no_stream_of_the_link() {
     }
     let _next = delivery(&p.serve, &cider).await;
     ask(&p.linker).await;
-    // The bridge keeps a refused client for 2 s: an ask that waits for a stream
-    // of one comes later than that.
-    let took = first.elapsed();
-    assert!(took < Duration::from_secs(2), "the next ask took {took:?}");
     p.close().await;
 }
 
