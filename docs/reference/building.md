@@ -373,7 +373,7 @@ Then the suite runs `gofmt -l .`, `go vet ./...`, and `go test -count=1 -v -time
 Only the daily run of `main` adds `-race`, which makes some tests over 20 times dearer, and `covers.race` of its result is true.
 A data race can therefore reach `main`, and the daily run finds it: run `go test -race` on the packages that you change when they share memory between goroutines.
 A run of a part runs the packages and the crates of its choice, and `gofmt` and `go vet` only when the change has a Go file.
-`internal/linker`, `internal/cli`, and `internal/top` are split into shards, and each test runs exactly once (`ci/gate/suite.go`, `shards`).
+`internal/linker`, `internal/cli`, `internal/top`, and `ci/gate` are split into shards, and each test runs exactly once (`ci/gate/suite.go`, `shards`).
 It also runs `TestHeldByAgreesWithExplainOnRandomTrees` with `SEALAB_PROP_CASES=60`, without `-race` in each run.
 The suite's realm has no services, network, podman, or systemd.
 A Go test that requires any of these skips there, and the machine runs it (see "The machine"); the machine runs no Rust test.

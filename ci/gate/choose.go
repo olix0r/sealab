@@ -29,11 +29,13 @@ const (
 	tableHead = "| Component | Paths | What runs |"
 	// allElse is the row of a path that no other row names.
 	allElse = "All else"
-	// everything and users are the words of "What runs" that name no package:
-	// the whole suite, and the packages that use that of the changed file, which
-	// for a test file is its own package alone.
+	// everything, users and direct are the words of "What runs" that name no
+	// package: the whole suite, the packages that use that of the changed file,
+	// through any number of others, and those that import it themselves. For a
+	// test file, users and direct are its own package alone.
 	everything = "everything"
 	users      = "users"
+	direct     = "direct"
 	// cargoWord is before the colon of the word that runs the Rust tests of the
 	// crate in the directory after it.
 	cargoWord = "cargo"
@@ -150,7 +152,7 @@ func parseTable(text string) ([]row, error) {
 		r := row{name: strings.TrimSpace(cells[0]), paths: spans(cells[1]), host: strings.TrimSpace(cells[3])}
 		for _, word := range spans(cells[2]) {
 			run := runs{dir: word}
-			if word != everything && word != users {
+			if word != everything && word != users && word != direct {
 				run.dir, run.pattern, _ = strings.Cut(word, ":")
 				dir, below := strings.CutPrefix(run.dir, "./")
 				switch {
@@ -200,8 +202,7 @@ func matches(pattern, file string) bool {
 }
 
 // pick gives the rows of the file, and whether the file needs the whole suite:
-// a row says so, no row names it, or it is of the table or of the gate, which
-// no row can change.
+// a row says so, no row names it, or it is the table, which no row can change.
 func pick(rows []row, file string) (picked []row, whole bool) {
 	for _, r := range rows {
 		if slices.ContainsFunc(r.paths, func(p string) bool { return matches(p, file) }) {
@@ -212,7 +213,7 @@ func pick(rows []row, file string) (picked []row, whole bool) {
 	if len(picked) == 0 {
 		return []row{{name: allElse}}, true
 	}
-	return picked, whole || file == tableFile || strings.HasPrefix(file, "ci/gate/")
+	return picked, whole || file == tableFile
 }
 
 // goPackage is what go list says of a package.
@@ -287,6 +288,18 @@ func usersOf(all map[string]goPackage, changed map[string]bool) []string {
 	for _, p := range all {
 		test := slices.Concat(p.TestImports, p.XTestImports)
 		if uses[p.ImportPath] || slices.ContainsFunc(test, func(i string) bool { return uses[i] }) {
+			found = append(found, p.ImportPath)
+		}
+	}
+	return found
+}
+
+// directOf gives the import paths of the packages that import one of changed
+// themselves, in their code or in their tests, and changed itself.
+func directOf(all map[string]goPackage, changed map[string]bool) []string {
+	var found []string
+	for _, p := range all {
+		if changed[p.ImportPath] || slices.ContainsFunc(slices.Concat(p.Imports, p.TestImports, p.XTestImports), func(i string) bool { return changed[i] }) {
 			found = append(found, p.ImportPath)
 		}
 	}
@@ -426,7 +439,7 @@ func (g *gate) choose(ctx context.Context, commit, main, src, tmp string, full b
 
 	var doubt string
 	named := map[runs]string{} // the packages of the rows, each with its row
-	var used []string          // the files whose packages have users to run
+	used := map[string]bool{}  // the files whose packages have users to run: true for all users, false for the direct ones
 	goFile, gone := false, false
 	crates := map[string]bool{} // the directories of the crates of the rows
 	for _, file := range slices.Sorted(maps.Keys(files)) {
@@ -447,7 +460,9 @@ func (g *gate) choose(ctx context.Context, commit, main, src, tmp string, full b
 				switch run.dir {
 				case everything:
 				case users:
-					used = append(used, file)
+					used[file] = true
+				case direct:
+					used[file] = used[file]
 				case cargoWord:
 					crates[run.pattern] = true
 				case nixWord:
@@ -511,8 +526,8 @@ func (g *gate) choose(ctx context.Context, commit, main, src, tmp string, full b
 			run[pkg] = append(old, pattern)
 		}
 	}
-	changed := map[string]bool{}
-	for _, file := range used {
+	changed := map[string]bool{} // the packages of used, and true when one of their files asks for all users
+	for _, file := range slices.Sorted(maps.Keys(used)) {
 		// No package can import a test file, so only its own package runs.
 		if strings.HasSuffix(file, "_test.go") {
 			if p, ok := all[path.Dir(file)]; ok {
@@ -527,7 +542,7 @@ func (g *gate) choose(ctx context.Context, commit, main, src, tmp string, full b
 		found := false
 		for _, graph := range graphs {
 			if p, ok := graph[path.Dir(file)]; ok {
-				changed[p.ImportPath], found = true, true
+				changed[p.ImportPath], found = changed[p.ImportPath] || used[file], true
 			}
 		}
 		if !found {
@@ -539,9 +554,29 @@ func (g *gate) choose(ctx context.Context, commit, main, src, tmp string, full b
 	for _, p := range all {
 		there[p.ImportPath] = true
 	}
+	far, near := map[string]bool{}, map[string]bool{}
+	for pkg, all := range changed {
+		near[pkg] = true
+		if all {
+			far[pkg] = true
+		}
+	}
+	// A package that the change reaches only by direct, and of which a row of
+	// the change names some tests, runs those tests alone.
+	some := map[string]bool{}
+	for r := range named {
+		if p, ok := all[r.dir]; ok && r.pattern != "" {
+			some[p.ImportPath] = true
+		}
+	}
 	for _, graph := range graphs {
-		for _, pkg := range usersOf(graph, changed) {
+		for _, pkg := range usersOf(graph, far) {
 			if there[pkg] {
+				add(pkg, "")
+			}
+		}
+		for _, pkg := range directOf(graph, near) {
+			if there[pkg] && (near[pkg] || !some[pkg]) {
 				add(pkg, "")
 			}
 		}
