@@ -788,13 +788,14 @@ A kind whose client does not send a warm-up has no warm-up path.
    - The variable is set or `--require` names the kind, and the path is absent, has a different protocol, or has none: the proxy exits with status 1 before starting the command and prints one line telling the realm's maker what to run.
      For an absent path, the line gives `sealab realm bind REALM --bind PATH=SOURCE`, where PATH is the kind's path.
      A bind of a held path to another server is refused while a task runs (and the proxy runs in a task of the realm), so when a service of another protocol holds the path, the line states that the path is held by a service of another protocol and instructs the maker to bind a service of the kind's protocol under another path and set the variable to it.
-     When the service at the path does not answer, its description has no protocol, and the line says it is currently unavailable with the Linker's reason, without giving a bind command.
+     When the read of the path gets an error of sealab's own, the line says that the proxy does not know what the realm holds there, with the Linker's message, and gives no bind command.
      Command lines always use `REALM` rather than the realm's actual name: `List` gives either the name from the host's root or only its last part, and a maker running as a task in the parent realm knows its child by that last part.
      The line describes the realm in words, adding "of the root" only when the realm name contains a `/`.
    - The kind is not required and its path is absent: the kind is not served, and the proxy prints nothing.
    - The kind is not required and its path has a different protocol: the kind is not served, and one line on standard error reports it.
-   - The read of a path fails with an error other than `not_found`, takes more than 7 seconds, returns no JSON, or finds no realm socket: the kind of that path is not served.
-     One line on standard error reports the first such failure, and the other kinds are served.
+   - The read of a path gets an error of sealab's own other than `not_found`, such as `unavailable`: the kind of that path is not served, and one line on standard error for each such kind gives the message of the error.
+   - The read of a path gets any other error, takes more than 7 seconds, returns no JSON, or finds no realm socket: the kind of that path is not served, and one line on standard error reports the first such failure.
+     The other kinds are served.
      The command runs unless the kind is required.
    - `--require KIND` makes an unserved kind an error before the command starts, printing the same line.
 3. It serves each address before starting the command, so programs started later can find it.

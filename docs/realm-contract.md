@@ -1561,7 +1561,8 @@ An earlier Linker read five names as paths of the system, and a record that it w
 - At its start, before it restores a realm, the Linker writes in paths each record that holds such a name as a side of a bind or as an inward name.
   It also writes the record of a realm that does not restore.
 - Each record that the Linker writes holds `"paths": true`, and the Linker reads no name of such a record as a path.
-- A realm whose record holds both such a name and its path, or a path below or above it, keeps the two apart: the name stays a name, and it leads where it led.
+- A realm whose record binds both such a name and its path to one right side holds one bind, of the path.
+  A realm whose record binds such a name, and holds its path with another right side, or a path below or above it, keeps the two apart: the name stays a name, and it leads where it led.
 - When a record cannot be written, the start fails with a message that names the record.
   The record of the root is not written: when it holds such an inward name, the start fails, because the name meets a path of the system.
 

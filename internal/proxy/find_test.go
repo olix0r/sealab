@@ -2,8 +2,10 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -245,6 +247,37 @@ func TestAFailedReadOfAModelIsTheError(t *testing.T) {
 				t.Errorf("status %d, %v, want %q", status, err, c.want)
 			}
 		})
+	}
+}
+
+// An error of sealab's own to the read of a kind's path does not say that the
+// realm holds the path: the Linker can answer so for any path. Each kind that
+// is not required gets a line of its own with the message, and the command
+// runs.
+func TestAnErrorOfSealabsToTheReadOfAKindsPathGivesALineForEachKind(t *testing.T) {
+	const message = "the realm is answering other requests for descriptions"
+	s := &findtest.Stand{Layout: findtest.Names}
+	busy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, k := range Kinds {
+			if r.URL.Path == k.DefaultService {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				io.WriteString(w, `{"code":"unavailable","message":"`+message+`"}`)
+				return
+			}
+		}
+		s.ServeHTTP(w, r)
+	})
+	r := newRun(t, standIn(t, busy), `: > "$DIR/ran"`)
+	status, err := r.runBounded(t)
+	if status != 0 || err != nil || !r.ran() {
+		t.Fatalf("status %d, %v, ran %v", status, err, r.ran())
+	}
+	var want []string
+	for _, k := range r.c.kinds {
+		want = append(want, fmt.Sprintf("%s: the kind %s is not served: the realm socket cannot describe this realm's name %s now, so the proxy does not know what the realm holds there: %s", Name, k.Name, k.DefaultService, message))
+	}
+	if got := strings.Split(strings.TrimSuffix(r.errput(), "\n"), "\n"); !slices.Equal(got, want) {
+		t.Errorf("standard error holds the %d lines %q, want %q", len(got), got, want)
 	}
 }
 

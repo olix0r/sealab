@@ -437,20 +437,26 @@ func TestARecordOfTheRootThatDoesNotReadIsHeld(t *testing.T) {
 // stays as it is: the path would lead a realm that holds it from the root to
 // the wrong service.
 func TestARecordOfTheRootThatBindsAPathOfTheSystemsFailsTheStart(t *testing.T) {
-	const data = `{"id":"root-realm","own":{"/sys/task":"svc/inbox"}}`
-	f := newRootFixture(t)
-	path := recordFile(f.l, "root-realm")
-	if err := f.l.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := newLinkerAt(t, f.fr, f.l.dir, f.l.state, f.config); err == nil || !strings.Contains(err.Error(), "/sys/task") {
-		t.Errorf("the start gives %v, want an error that names /sys/task", err)
-	}
-	if got, err := os.ReadFile(path); err != nil || string(got) != data {
-		t.Errorf("the record is %s, %v", got, err)
+	for says, data := range map[string]string{
+		"the path":           `{"id":"root-realm","own":{"/sys/task":"svc/inbox"}}`,
+		"a name from before": `{"id":"root-realm","own":{"/sealab.task":"svc/inbox"}}`,
+	} {
+		t.Run(says, func(t *testing.T) {
+			f := newRootFixture(t)
+			path := recordFile(f.l, "root-realm")
+			if err := f.l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := newLinkerAt(t, f.fr, f.l.dir, f.l.state, f.config); err == nil || !strings.Contains(err.Error(), "/sys/task") {
+				t.Errorf("the start gives %v, want an error that names /sys/task", err)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != data {
+				t.Errorf("the record is %s, %v", got, err)
+			}
+		})
 	}
 }
 

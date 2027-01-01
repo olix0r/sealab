@@ -640,8 +640,8 @@ type realmHolds struct {
 	// Name is the name of the realm, which is "" when the list gives none or is
 	// not read.
 	Name string
-	// Entries are the services at the paths that the proxy read, each that the
-	// realm holds.
+	// Entries are the answers for the paths that the proxy read: a service that
+	// the realm holds, or an error of sealab's own.
 	Entries []entry
 	// Failed gives each path whose read failed, and the error. It says
 	// nothing of what the realm holds there.
@@ -769,8 +769,8 @@ func (k Kind) service(environ []string) (string, bool, error) {
 }
 
 // at returns the description of path as an entry, or nil when the realm does
-// not hold the path. A service that answers its description with an error of
-// sealab's own is an entry with that error. Any other failure of the read is
+// not hold the path. A read that gets an error of sealab's own other than
+// not_found gives an entry with that error. Any other failure of the read is
 // at's own error.
 func at(ctx context.Context, socket, path string, timeout time.Duration) (*entry, error) {
 	e := entry{}
@@ -807,9 +807,8 @@ func variable(environ []string, key string) string {
 // judge says whether the realm holds the name service with the kind's
 // protocol. When it does not, absent says whether the realm holds no such
 // name at all, and err is one line that says what the maker of the realm must
-// bind. The listing gives each name's protocol from the service's own
-// description, so a service that does not answer has none, and judge says
-// that it is down.
+// bind. An entry with an error has no protocol, and the error does not say
+// whether the realm holds the name: judge says that the proxy does not know.
 func (k Kind) judge(h realmHolds, service string) (absent bool, err error) {
 	for _, s := range h.Entries {
 		if find.URL(s.Service) != find.URL(service) {
@@ -820,10 +819,10 @@ func (k Kind) judge(h realmHolds, service string) (absent bool, err error) {
 		}
 		// Another name helps, and a bind of the held name does not: a bind of
 		// a held name to another source is refused while a task runs, and
-		// the proxy runs in a task of this realm. A service that is down has
+		// the proxy runs in a task of this realm. An entry with an error has
 		// no protocol to compare.
 		if s.Error != nil {
-			return false, fmt.Errorf("this realm's name %s leads to a service that is unavailable now, so its protocol is not known: %s", service, printable.Line(strings.Join(strings.Fields(s.Error.Message), " ")))
+			return false, fmt.Errorf("the realm socket cannot describe this realm's name %s now, so the proxy does not know what the realm holds there: %s", service, printable.Line(strings.Join(strings.Fields(s.Error.Message), " ")))
 		}
 		now := "no protocol"
 		if s.Protocol != "" {
