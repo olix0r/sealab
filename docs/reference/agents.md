@@ -19,7 +19,7 @@ When the harness runs, the task exits with the harness's exit status: 0 if the a
 When the harness reports an error in its result event, the front writes that error to standard output so a script can read the error text and the exit status together.
 Any non-JSON line from the harness goes to standard error.
 If the proxy exits before the front starts, the proxy's own exit status takes precedence (see "The proxy").
-Before starting the harness, the front exits with status 1 if the proxy cannot find a service of the kind `anthropic`, or with status 2 if the front rejects the task or a variable (see "The fronts").
+Before starting the harness, the front exits with status 1 if the realm holds no service at the path of the kind `anthropic`, or with status 2 if the front rejects the task or a variable (see "The fronts").
 
 A Codex agent starts the same way, using `codex` instead of `claude` in a realm with `/s/responses` (see "The Codex CLI").
 An Antigravity CLI agent starts the same way, using `agy` in a realm with `/s/agy` (see "The Antigravity CLI").
@@ -134,14 +134,15 @@ Each call sends the enclosing span's trace context as `traceparent`, or falls ba
   An exception's `error.type` overrides any value previously passed to `set` for that key; all other keys are sent as given, including keys starting with `sealab.`.
   Because operators read attribute values, do not put secrets in them.
 - A span around a generator's `yield` also remains active in the generator's caller, so calls the caller makes between two `yield`s carry the span.
-- When a span ends, the module sends it to `127.0.0.1:4318` as OpenTelemetry Protocol (OTLP) over HTTP in JSON, with kind `INTERNAL`, the start time, the end time from a monotonic clock, and the resource attribute `service.name` from `OTEL_SERVICE_NAME` (or `unknown_service:` followed by the interpreter's name).
-  Inside a task, the proxy serves that address (see "The proxy"); on a host, the span goes to whatever listens there.
+- When a span ends, the module sends it to `/s/telemetry` on the realm socket as OpenTelemetry Protocol (OTLP) over HTTP in JSON, with kind `INTERNAL`, the start time, the end time from a monotonic clock, and the resource attribute `service.name` from `OTEL_SERVICE_NAME` (or `unknown_service:` followed by the interpreter's name).
+  It needs no proxy in the task.
+  It keeps the connection for the next span, as `call` does.
   The module does not read `OTEL_EXPORTER_OTLP_ENDPOINT`.
 - A span that ends with an `Exception` gets error status and `error.type` set to the exception's class name (prefixed with `__module__` when `__module__` is nonempty text other than `builtins` or `__main__`), truncated to 256 bytes like a span name, without its message; the exception continues to propagate.
   `GeneratorExit` and asyncio task cancellation end the span without error.
   `SystemExit` and `KeyboardInterrupt` terminate the process, so the span they end sends nothing and does not wait for a receiver.
   Under `asyncio.run`, an interrupt reaches a span in an asyncio task as task cancellation, so that span does send itself and waits up to 10 seconds if the receiver does not answer.
-- The entire export, from connecting through reading the response status line, has a single 10-second deadline, and the module reads at most 1024 bytes of the response.
+- The entire export, from connecting through reading the response, has a single 10-second deadline, and the module reads at most 1024 bytes of the response's body.
   The export blocks the thread (and in asyncio, the event loop) for that time.
   No error of the span's end reaches the caller, regardless of what the export meets: an undeliverable span is dropped, a realm with no telemetry service does not receive spans, and the span's calls still share its trace.
 
@@ -233,7 +234,7 @@ The agent image links all four names to `sealab` and places each vendor's progra
 A task therefore starts an agent with `claude`, `codex`, or `agy` as its program.
 
 Both `NAME TASK` (where TASK does not start with `-`) and `NAME -- TASK` pass a task to a front.
-With any other arguments, the front replaces itself with the vendor's program, leaving the arguments and standard streams unchanged: for example, `claude --version` runs the vendor's program directly.
+With any other arguments, the front starts the vendor's program with them and with its own standard streams, terminal, and environment with the harness's settings: for example, `claude --version`, or a start of `claude` at a terminal.
 
 The front starts the first program it finds in this order: `/usr/local/libexec/sealab/NAME`, then `NAME` in each absolute directory on `PATH`, and then `$HOME/.local/bin/NAME`.
 It skips itself and any link leading to a file named `sealab`.
@@ -259,8 +260,9 @@ When given a task, a front performs these steps in order:
 
 1. It rejects an invalid task or variable with one line and exit status 2, without starting the harness.
    An empty task is always rejected, and each harness's section names the other cases.
-2. It connects to the local address of the harness's kind (see "The proxy").
-   If nothing answers, the front exits with status 1 and prints a line naming the missing service.
+2. It serves its addresses (see "The addresses of a front").
+   If the realm holds no service at the path of the harness's kind, the front exits with status 1 and prints `claude: the proxy serves no address of the kind anthropic: the realm needs the service /s/messages`, with the path of the kind.
+   Any other failure to have the address is one line and status 1 too.
    A realm therefore needs only the service for the harness that runs:
 
    | Name | Kind of the proxy | Service of the realm |
@@ -276,11 +278,37 @@ When given a task, a front performs these steps in order:
 4. It starts the harness headless with sealab's flags and system prompt, using `/dev/null` as standard input.
 
 The `claude` and `agy` fronts remain the parent of the harness.
-Because the proxy is PID 1 and exits when its child exits (ending the container and every process in it), a filter beside the harness could exit before writing the final message.
+Because a proxy that is PID 1 exits when its child exits (ending the container and every process in it), a filter beside the harness could exit before writing the final message.
 The front reads the harness's events itself until every process holding the harness's standard output has closed it.
 It writes one line per step to standard error and only the final message to standard output.
-It forwards TERM, INT, HUP, and QUIT to the harness and exits with the harness's status, or 128 plus the number of the signal that ended it.
-The `codex` front replaces itself with the harness, whose own streams serve as the log and final message, and whose exit status is the task's status.
+It passes signals on to the harness, as "The addresses of a front" says, and exits with the harness's status, or 128 plus the number of the signal that ended it.
+The streams of `codex` serve as the log and final message, and its exit status is the task's status.
+The `codex` front remains its parent when it serves an address, and else replaces itself with it.
+
+### The addresses of a front
+
+A front serves the local address of its harness's kind, for the path of the kind (see "The proxy"), with the handler, the bounds, and the rules of `sealab-proxy`.
+It serves `127.0.0.1:4318` too when the realm holds `/s/telemetry` with the protocol of OTLP.
+It reads both descriptions once, at its start, and waits at most 7 seconds for each.
+A task so needs no `sealab-proxy` to run a harness.
+
+An address that a proxy of the task serves already for the same kind and path is left to it, as when a harness starts another, or when `sealab-proxy` is the entry point of the task.
+The front then removes nothing.
+The address goes with the program that serves it: a front that uses it loses it when that program ends, also when the front was not started by it.
+Fronts that start at once take turns under a lock in `/tmp/sealab-proxy`, so that one serves the address and each other one uses it.
+A program that holds the address and is no such proxy, or a proxy of another path, fails a task with one line and status 1.
+With other arguments, the front prints that line and starts the program all the same; it also starts the program when the realm holds no service for the kind, and then prints nothing.
+
+A front that serves an address remains the parent of the harness until the harness ends, and then removes its addresses.
+A front that serves none, and has no events to read, replaces itself with the vendor's program.
+A front that remains the parent keeps the harness in its own process group, so the terminal's foreground group holds both.
+It passes TERM, HUP, USR1, USR2, and the real-time signals from `SIGRTMIN+1` on to the harness, and also INT, QUIT, WINCH, and TSTP when it is not in the foreground of a terminal.
+In the foreground, the terminal sends those four to the harness itself.
+It starts no timer that kills the harness.
+When the harness stops on a terminal, by Ctrl-Z or by its own act, the front stops itself with `SIGSTOP`, and it continues the harness when it goes on.
+As PID 1, it reaps every process that the harness leaves.
+With arguments that are no task, a harness that INT, TERM, HUP, or KILL ended ends the front by the same signal, unless the front is PID 1, and any other end gives the front the same status, or 128 plus the number of the signal.
+When the harness fails, the lines about calls that failed go to standard error, as those of `sealab-proxy` do.
 
 The front's own errors and inbox lines start with its name, whereas log lines for harness steps do not.
 A front that fails before starting the harness for any other reason exits with status 1.
@@ -343,7 +371,7 @@ Any other request receives an error in sealab's own format, `{"code", "message"}
 Because message text is task content, the inbox never writes message text to standard error, a log, or a span.
 The front shuts down the inbox after the harness exits without waiting for any open `Take` or `Send`.
 If messages are still waiting then, it logs on one line to standard error how many were unread.
-The front catches TERM, INT, HUP, and QUIT before creating the sockets and stops catching them after removing the sockets, so a signal at any time does not leave a socket behind.
+The front catches the signals that it passes on, TERM, INT, HUP, and QUIT among them, before creating the sockets and stops catching them after removing the sockets, so none of them at any time leaves a socket behind.
 
 ### Claude Code
 
@@ -442,7 +470,7 @@ Each task in the realm has the same volume and can read the records there that i
 
 The `codex` front rejects a task that is a single dash, just as it rejects an empty task: `codex exec -- -` reads the prompt from standard input, which is `/dev/null`.
 Unless `CODEX_HOME` is set and nonempty (see below), the front creates a new directory with mode 0700 under `/var/tmp` as `CODEX_HOME`.
-It replaces itself with `codex exec` using these flags:
+It starts `codex exec` with these flags:
 
 - Model: `-m`, set to the value of `CODEX_MODEL`, or `gpt-6.2-astra` when unset or empty.
 - Reasoning effort: `-c model_reasoning_effort="WORD"`, where `WORD` is the value of `CODEX_REASONING_EFFORT` when set and nonempty.
@@ -727,6 +755,7 @@ Give a realm a module cache only from a realm that it trusts, also when it mount
 
 `sealab-proxy [--require KIND]... [--stop-signal NAME] [--] COMMAND [ARG]...` is a second name for the `sealab` binary, like `git-remote-sealab`.
 It is not a command of `sealab`, and neither `sealab --help` nor the `sealab skill` guide names it.
+The fronts serve their own addresses ("The addresses of a front"), and `sealab proxy` serves the address of one service ("The address of one service").
 Run `sealab-proxy --help` for its own help.
 It wraps a container's entry point for programs that need a provider address: its code knows nothing about specific programs and does not reference any flag, variable, or path of a harness.
 With the Runner's `--sealab-image` flag, it serves as the entry point of every task (`docs/reference/images.md`).
@@ -880,6 +909,17 @@ Every other request receives 404 from the proxy without reaching the realm.
 No variable names this service, and `--require` does not recognize it: no command needs telemetry to start.
 In a realm without this service, the proxy does not serve that address and prints nothing about it.
 If another program in the container already listens on that address, the proxy leaves it in place and prints nothing; any other failed listen prints one line to standard error and the command still runs.
+
+### The address of one service
+
+`sealab proxy PATH [--] COMMAND [ARG]...` serves the local address of one service while COMMAND runs.
+It asks for PATH, reads the protocol that the service declares, and serves the address of that protocol alone: that of the kind with the protocol, or `127.0.0.1:4318` for `opentelemetry.io/otlp/v1`.
+The protocol only chooses the adapter, and grants nothing.
+An address that a proxy of the task serves already for PATH is left to it.
+COMMAND gets the environment, the standard streams, the terminal, and the signals as a harness gets them from a front ("The addresses of a front"), and `sealab proxy` sets no variable for it.
+`sealab proxy` ends with the status of COMMAND.
+Before COMMAND starts, a PATH that the realm does not hold, a protocol with no address, and an address that cannot be made are one line on standard error and status 1.
+A misuse is status 2, a COMMAND that cannot start 126, and one that is not found 127.
 
 ## The guide and the skill
 

@@ -113,6 +113,15 @@ func proxyAddress(k proxy.Kind) string {
 	return k.Address
 }
 
+// RealmSocket is the realm socket that the proxy and the fronts call.
+func RealmSocket(getenv Getenv) string {
+	sock, err := socketPath(getenv)
+	if err != nil {
+		return containerSocket
+	}
+	return sock
+}
+
 // ProxyMain runs the proxy, as the binary runs under the name sealab-proxy:
 // args are the arguments after the name. It returns the exit status: the
 // command's, 2 for a misuse, 126 for a command that cannot start, 127 for one
@@ -179,32 +188,16 @@ parse:
 		return 1
 	}
 	in, _ := stdin.(*os.File)
-	path, err := exec.LookPath(rest[0])
+	path, status, err := lookCommand(rest[0])
 	if err != nil {
-		// A command that is not found gives 127. One that is found and
-		// is no executable (a file without the mode, a directory) gives 126.
-		// The text of a task with a slash is a path to the system, so a
-		// stat that fails on it finds no command: a part that is too long,
-		// below a file, or below a directory that the user cannot read.
-		// The error of a stat is a PathError. A directory and a missing
-		// mode give a bare errno. The command may be the text of a task,
-		// so each line holds its start alone, and the error without it.
-		var statFailed *fs.PathError
-		if errors.Is(err, exec.ErrNotFound) || errors.As(err, &statFailed) {
-			fmt.Fprintf(stderr, "%s: the first argument, %.40q, is no program of the image: the first argument of a task names the program that it runs\n", proxy.Name, rest[0])
-			return 127
-		}
-		fmt.Fprintf(stderr, "%s: cannot run %.40q: %v\n", proxy.Name, rest[0], errors.Unwrap(err))
-		return 126
+		fmt.Fprintf(stderr, "%s: %v\n", proxy.Name, err)
+		return status
 	}
-	sock, err := socketPath(getenv)
-	if err != nil {
-		sock = containerSocket
-	}
+	sock := RealmSocket(getenv)
 	signals := make(chan os.Signal, 64)
 	signal.Notify(signals, proxy.Signals()...)
 	defer signal.Stop(signals)
-	status, err := proxy.Run(context.Background(), proxy.Config{
+	status, err = proxy.Run(context.Background(), proxy.Config{
 		Socket:     sock,
 		Require:    require,
 		Path:       path,
@@ -220,6 +213,27 @@ parse:
 		fmt.Fprintf(stderr, "%s: %s\n", proxy.Name, oneLine(err.Error()))
 	}
 	return status
+}
+
+// lookCommand finds the program of a command. Its error is one line, and comes
+// with the exit status: 127 for a command that is not found, and 126 for one
+// that is found and is no executable (a file without the mode, a directory).
+func lookCommand(name string) (path string, status int, err error) {
+	path, err = exec.LookPath(name)
+	if err == nil {
+		return path, 0, nil
+	}
+	// The text of a task with a slash is a path to the system, so a
+	// stat that fails on it finds no command: a part that is too long,
+	// below a file, or below a directory that the user cannot read.
+	// The error of a stat is a PathError. A directory and a missing
+	// mode give a bare errno. The command may be the text of a task,
+	// so each line holds its start alone, and the error without it.
+	var statFailed *fs.PathError
+	if errors.Is(err, exec.ErrNotFound) || errors.As(err, &statFailed) {
+		return "", 127, fmt.Errorf("the first argument, %.40q, is no program of the image: the first argument of a task names the program that it runs", name)
+	}
+	return "", 126, fmt.Errorf("cannot run %.40q: %v", name, errors.Unwrap(err))
 }
 
 func proxyUsageError(stderr io.Writer, msg string) int {

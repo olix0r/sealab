@@ -1,0 +1,355 @@
+package front
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
+	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
+	"tangled.org/olix0r.net/sealab/internal/find/findtest"
+	"tangled.org/olix0r.net/sealab/internal/proxy"
+)
+
+// post is a stand-in's call of the address of each front's kind.
+func (f *fixture) post(name string) string {
+	switch name {
+	case "claude":
+		return `curl -sS --unix-socket "$ANTHROPIC_UNIX_SOCKET" -d '{}' http://localhost/v1/messages >> "$REC/answers"` + "\n"
+	case "codex":
+		return "curl -sS -d '{}' http://" + f.tcp + "/v1/responses >> \"$REC/answers\"\n"
+	}
+	return "curl -sS -d '{}' http://" + f.tcp + "/v1internal:generateContent >> \"$REC/answers\"\n"
+}
+
+// calls are the calls that reach the realm for post.
+var calls = map[string]string{
+	"claude": "POST /s/messages/Messages",
+	"codex":  "POST /s/responses/Responses",
+	"agy":    "POST /s/agy/GenerateContent",
+}
+
+// script puts script in the place of the stand-in of name.
+func (f *fixture) script(t *testing.T, name, script string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(f.libexec, name), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// With no proxy in the task, a front serves the address of its kind and that of
+// OTLP itself while the harness runs, and removes them after it.
+func TestAFrontServesItsAddressesInATaskWithNoProxy(t *testing.T) {
+	for _, name := range frontNames {
+		for _, args := range [][]string{{"task"}, {"--version"}} {
+			f := standIn(t, "")
+			f.script(t, name, recorder+f.post(name)+
+				`curl -sS -d '{}' http://`+f.otlp+`/v1/traces >> "$REC/answers"`+"\n"+`echo $PPID > "$REC/ppid"`+"\n")
+			cmd := f.command(t, name, goodEnv, args...)
+			r := finish(t, cmd)
+			if r.status != 0 || r.stderr != "" {
+				t.Fatalf("%s %q: status %d, stderr %q", name, args, r.status, r.stderr)
+			}
+			if f.realm.Count(calls[name]) != 1 || f.realm.Count("POST /s/telemetry/Traces") != 1 {
+				t.Errorf("%s %q: the realm saw %v", name, args, f.realm.Seen())
+			}
+			if got := strings.TrimSpace(f.read(t, "ppid")); got != strconv.Itoa(cmd.Process.Pid) {
+				t.Errorf("%s %q: the parent of the harness is %s, and the front %d", name, args, got, cmd.Process.Pid)
+			}
+			if _, err := os.Lstat(filepath.Join(f.dir, "anthropic.sock")); err == nil {
+				t.Errorf("%s %q: the socket stays", name, args)
+			}
+		}
+	}
+}
+
+// The inner front finds the address served by the outer one, uses it, and
+// removes nothing: the outer harness calls it again after the inner one ended.
+func TestAHarnessStartedInsideAHarnessUsesTheOuterAddress(t *testing.T) {
+	for _, name := range frontNames {
+		f := standIn(t, "")
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		inner := filepath.Join(t.TempDir(), name)
+		link(t, self, inner)
+		// DEPTH ends the recursion: the inner harness is the same script.
+		f.script(t, name, `if [ -z "$DEPTH" ]; then
+DEPTH=1 "$INNER" inner || exit 5
+fi
+`+f.post(name))
+		r := f.run(t, name, append(slices.Clone(goodEnv), "INNER="+inner), "outer")
+		if r.status != 0 {
+			t.Fatalf("%s: status %d, stderr %q", name, r.status, r.stderr)
+		}
+		if n := f.realm.Count(calls[name]); n != 2 {
+			t.Errorf("%s: %d calls, want one of each harness; %s", name, n, r.stderr)
+		}
+	}
+}
+
+// A codex task whose address another program serves for the same path has
+// nothing to serve: the front is the harness.
+func TestAFrontThatServesNothingIsTheHarness(t *testing.T) {
+	f := standIn(t, recorder)
+	f.script(t, "codex", `echo $$ > "$REC/pid"; `+f.post("codex"))
+	l := connecttest.New(t)
+	l.Realm(&findtest.Stand{Layout: findtest.Names})
+	holder := serveAs(t, f, "openai", "/s/responses")
+	defer holder()
+	f.socket = l.Socket
+	cmd := f.command(t, "codex", goodEnv, "task")
+	if r := finish(t, cmd); r.status != 0 || r.stderr != "" {
+		t.Fatalf("status %d, stderr %q", r.status, r.stderr)
+	}
+	if got := strings.TrimSpace(f.read(t, "pid")); got != strconv.Itoa(cmd.Process.Pid) {
+		t.Errorf("the harness is process %s, and the front %d", got, cmd.Process.Pid)
+	}
+	if f.realm.Count(calls["codex"]) != 1 {
+		t.Errorf("the realm saw %v", f.realm.Seen())
+	}
+}
+
+// An address that another program serves for another path is not the front's:
+// a task starts no harness, and other arguments start the program all the same.
+func TestAnAddressOfAnotherPathIsNotUsed(t *testing.T) {
+	f := standIn(t, recorder)
+	f.realm.Described["/x/responses"] = "openai.com/responses/v1"
+	defer serveAs(t, f, "openai", "/x/responses")()
+	want := "codex: the address " + f.tcp + " is served by another sealab-proxy for the name /x/responses, and this proxy serves the kind openai for the name /s/responses\n"
+	if r := f.run(t, "codex", goodEnv, "task"); r.status != 1 || r.stderr != want || f.ran() {
+		t.Errorf("task: status %d, stderr %q, harness ran %v", r.status, r.stderr, f.ran())
+	}
+	if r := f.run(t, "codex", goodEnv, "--version"); r.status != 0 || r.stderr != want || !f.ran() {
+		t.Errorf("--version: status %d, stderr %q, harness ran %v", r.status, r.stderr, f.ran())
+	}
+}
+
+// ptyPair opens a new pseudo-terminal.
+func ptyPair(t *testing.T) (master, slave *os.File) {
+	t.Helper()
+	m, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Skip("no pseudo-terminal:", err)
+	}
+	t.Cleanup(func() { m.Close() })
+	if err := unix.IoctlSetPointerInt(int(m.Fd()), unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	n, err := unix.IoctlGetInt(int(m.Fd()), unix.TIOCGPTN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := os.OpenFile("/dev/pts/"+strconv.Itoa(n), os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return m, s
+}
+
+// onTerminal starts cmd as the leader of a session whose controlling terminal
+// is a new pseudo-terminal, as a shell starts a job in the foreground, and
+// returns the other end.
+func onTerminal(t *testing.T, cmd *exec.Cmd) (master *os.File, output func() string) {
+	t.Helper()
+	m, s := ptyPair(t)
+	var mu sync.Mutex
+	var out bytes.Buffer
+	go func() {
+		buf := make([]byte, 1024)
+		for {
+			n, err := m.Read(buf)
+			mu.Lock()
+			out.Write(buf[:n])
+			mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = s, s, s
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	return m, func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return out.String()
+	}
+}
+
+// waitStatus waits, under a bound, for the next change of the process of cmd:
+// its end, or a stop.
+func waitStatus(t *testing.T, cmd *exec.Cmd) syscall.WaitStatus {
+	t.Helper()
+	for range 1000 {
+		var ws syscall.WaitStatus
+		pid, err := syscall.Wait4(cmd.Process.Pid, &ws, syscall.WUNTRACED|syscall.WNOHANG, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pid == cmd.Process.Pid {
+			return ws
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the front did not stop or end")
+	return 0
+}
+
+// holdHarness records its parent, its process group and the terminal's, each
+// INT and WINCH, and ends with 7 when $REC/go is there.
+const holdHarness = `trap 'echo INT >> "$REC/ints"' INT
+trap 'stty size < /dev/tty >> "$REC/size"' WINCH
+cut -d' ' -f4,5,8 /proc/$$/stat > "$REC/groups"
+: > "$REC/up"
+while [ ! -e "$REC/go" ]; do sleep 0.05; done
+exit 7
+`
+
+// shellJob is a shell with job control that runs its arguments as a job, records
+// the status when the job stops, puts it in the foreground again, and records
+// the status of its end.
+const shellJob = `set -m
+"$@"
+echo $? > "$REC/stopped"
+fg > /dev/null
+echo $? > "$REC/status"
+`
+
+// eventually waits for the file name of the record to hold want.
+func (f *fixture) eventually(t *testing.T, name, want string) {
+	t.Helper()
+	var got []byte
+	for range 500 {
+		got, _ = os.ReadFile(filepath.Join(f.rec, name))
+		if string(got) == want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%s holds %q, want %q", name, got, want)
+}
+
+// A front that serves an address stays between the terminal and an interactive
+// harness. The harness stays in the foreground, gets each Ctrl-C once, each
+// change of the window's size, stops and goes on with the front, and gives the
+// front its status.
+func TestAnInteractiveFrontKeepsTheTerminal(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is missing")
+	}
+	for _, name := range frontNames {
+		f := standIn(t, holdHarness)
+		cmd := f.command(t, name, nil)
+		cmd.Path, cmd.Args = bash, []string{"bash", "--norc", "--noprofile", "-c", shellJob, "bash", cmd.Path}
+		m, output := onTerminal(t, cmd)
+		f.waitFor(t, cmd, "up")
+		// The front leads the foreground group, and the harness is its child in
+		// that group.
+		if g := strings.Fields(f.read(t, "groups")); len(g) != 3 || g[0] != g[1] || g[1] != g[2] {
+			t.Errorf("%s: the parent, the group and the foreground group are %v, want one number", name, g)
+		}
+		io.WriteString(m, "\x03")
+		f.eventually(t, "ints", "INT\n")
+		if err := unix.IoctlSetWinsize(int(m.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 33, Col: 99}); err != nil {
+			t.Fatal(err)
+		}
+		f.eventually(t, "size", "33 99\n")
+		io.WriteString(m, "\x1a")
+		// 147 is 128 and SIGSTOP: the shell saw its job stop.
+		f.eventually(t, "stopped", "147\n")
+		// The second Ctrl-C shows that the front and the harness go on.
+		time.Sleep(200 * time.Millisecond)
+		io.WriteString(m, "\x03")
+		f.eventually(t, "ints", "INT\nINT\n")
+		os.WriteFile(filepath.Join(f.rec, "go"), nil, 0o600)
+		if ws := waitStatus(t, cmd); !ws.Exited() {
+			t.Errorf("%s: the shell did not end: %v, %s", name, ws, output())
+		}
+		f.eventually(t, "status", "7\n")
+	}
+}
+
+// A harness that stops itself alone, as a program that reads Ctrl-Z as a byte
+// can, stops the front too, so that the shell takes the terminal back.
+func TestAFrontStopsWithAHarnessThatStopsItself(t *testing.T) {
+	f := standIn(t, "kill -STOP $$\nexit 7\n")
+	cmd := f.command(t, "claude", nil)
+	_, output := onTerminal(t, cmd)
+	if ws := waitStatus(t, cmd); !ws.Stopped() {
+		t.Fatalf("the front did not stop: %v, %s", ws, output())
+	}
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGCONT)
+	if ws := waitStatus(t, cmd); !ws.Exited() || ws.ExitStatus() != 7 {
+		t.Errorf("status %v, want the exit 7: %s", ws, output())
+	}
+}
+
+// A signal that ends an interactive harness ends the front too, so that the
+// shell sees the same end as with no front between.
+func TestAnInteractiveFrontEndsByTheSignalOfItsHarness(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGKILL} {
+		f := standIn(t, fmt.Sprintf("kill -%d $$\n", int(sig)))
+		cmd := f.command(t, "claude", nil)
+		_, output := onTerminal(t, cmd)
+		if ws := waitStatus(t, cmd); !ws.Signaled() || ws.Signal() != sig {
+			t.Errorf("%v: status %#x: %s", sig, ws, output())
+		}
+	}
+}
+
+// A signal for the front alone, and no terminal's, reaches the interactive
+// harness.
+func TestASignalForAnInteractiveFrontReachesItsHarness(t *testing.T) {
+	for _, name := range frontNames {
+		for word, sig := range signals {
+			f := standIn(t, trapping)
+			cmd := f.command(t, name, nil)
+			defer defaultSignals()()
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			f.waitFor(t, cmd, "up")
+			cmd.Process.Signal(sig)
+			if r := await(t, cmd, func() (string, string) { return "", "" }); r.status != 9 || f.read(t, "signal") != word+"\n" {
+				t.Errorf("%s, %s: status %d", name, word, r.status)
+			}
+		}
+	}
+}
+
+// serveAs serves the address of the kind for the path of the fixture's realm,
+// as another proxy of the task does, until stop.
+func serveAs(t *testing.T, f *fixture, kind, path string) (stop func()) {
+	t.Helper()
+	k, _ := proxy.Lookup(kind)
+	k.Address = f.tcp
+	ln, err := k.Listen(f.dir, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := connectclient.Forward(connectclient.From(context.Background(), f.socket))
+	srv := &http.Server{Handler: k.Handle(upstream, path, proxy.NewNotes())}
+	go srv.Serve(ln)
+	return func() { srv.Close() }
+}

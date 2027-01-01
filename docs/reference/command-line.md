@@ -155,6 +155,18 @@ Its line on standard error names the status, with the code that the table of `do
 Any other status has `internal`.
 However, if a non-200 answer has the shape of an error (`docs/realm-contract.md`, "Errors"), `service call` prints it to standard error instead of copying it, whether the Linker or the service wrote it.
 
+## The address of one service
+
+A program that takes a provider's address, and not the realm socket, gets the address from `sealab proxy` in a task:
+
+```
+sealab proxy /s/telemetry -- ./exporter
+```
+
+`sealab proxy PATH [--] COMMAND [ARG]...` serves the local address of the protocol that the service at PATH declares while COMMAND runs, and ends with COMMAND's status (`docs/reference/agents.md`, "The address of one service").
+`sealab proxy --help` lists the address of each protocol.
+It is not a noun, and it does not accept `--json` or `--realm`.
+
 ## Which build a binary is
 
 `sealab version` prints which build the binary is:

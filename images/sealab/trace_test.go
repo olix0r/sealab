@@ -5,7 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -17,9 +17,9 @@ import (
 const envTrace = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
 
 // traced runs program in python3 as run does, with env beside the socket. The
-// socket records the trace header of each call, in order, and a receiver on a
-// port of its own records each OTLP export; the program reaches it as
-// sealab._OTLP, which the prelude sets. The program prints one JSON value.
+// socket records the trace header of each call, in order, and each OTLP export
+// that reaches /s/telemetry. With no receiver the realm holds no telemetry. The
+// program prints one JSON value.
 type traced struct {
 	out     map[string]any
 	headers [][]string
@@ -37,38 +37,39 @@ func runTraced(t *testing.T, env []string, receiver bool, program string) traced
 	}
 	var mu sync.Mutex
 	var got traced
-	socket := startLinker(t, &linker{handler: func(w http.ResponseWriter, r *http.Request) {
+	l := &linker{handler: func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		got.headers = append(got.headers, r.Header.Values("Traceparent"))
-		mu.Unlock()
-		io.WriteString(w, "{}")
-	}}).socket
-	otlp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer mu.Unlock()
+		if r.Context().Value(askKey{}).(*numbered).path != "/s/telemetry" {
+			got.headers = append(got.headers, r.Header.Values("Traceparent"))
+			io.WriteString(w, "{}")
+			return
+		}
 		var body map[string]any
 		raw, _ := io.ReadAll(r.Body)
 		if err := json.Unmarshal(raw, &body); err != nil {
 			t.Errorf("an export is not JSON: %v: %s", err, raw)
 		}
-		mu.Lock()
 		got.exports = append(got.exports, body)
 		got.paths = append(got.paths, r.Method+" "+r.URL.Path)
 		got.ctypes = append(got.ctypes, r.Header.Get("Content-Type"))
 		got.tps = append(got.tps, r.Header.Values("Traceparent"))
-		mu.Unlock()
 		io.WriteString(w, "{}")
-	}))
-	host, port, _ := net.SplitHostPort(otlp.Listener.Addr().String())
-	defer otlp.Close()
+	}}
 	if !receiver {
-		// Nothing listens on port 1. The port of a receiver that has closed is
-		// free, and another process can take it before the export.
-		port = "1"
+		l.refuse = func(path string) (int, string) {
+			if path == "/s/telemetry" {
+				return 404, `{"code":"not_found","message":"no such name"}`
+			}
+			return 0, ""
+		}
 	}
+	socket := startLinker(t, l).socket
 	here, err := filepath.Abs(".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	prelude := "import json, sealab\nsealab._OTLP = (" + `"` + host + `", ` + port + ")\n"
+	prelude := "import json, os, sealab\n"
 	out, err := runPython(py, prelude+program, append([]string{"PYTHONPATH=" + here, "SEALAB_SOCKET=" + socket}, env...), pythonLimit)
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
@@ -159,8 +160,8 @@ print(json.dumps({"inside": inside}))
 	if len(got.exports) != 1 {
 		t.Fatalf("the receiver got %d exports, want 1", len(got.exports))
 	}
-	if got.paths[0] != "POST /v1/traces" || got.ctypes[0] != "application/json" {
-		t.Errorf("the export is %q with the content type %q, want POST /v1/traces and application/json", got.paths[0], got.ctypes[0])
+	if got.paths[0] != "POST /Traces" || got.ctypes[0] != "application/json" {
+		t.Errorf("the export is %q with the content type %q, want POST /Traces and application/json", got.paths[0], got.ctypes[0])
 	}
 	if len(got.tps[0]) != 1 || got.tps[0][0] != inside {
 		t.Errorf("the export has the trace header %q, want %q: the span's own context", got.tps[0], inside)
@@ -317,7 +318,7 @@ for name in (b"x", None, 5):
     except TypeError:
         out[repr(name)] = "TypeError"
 # A send that fails in a way that is no error of the network.
-sealab._OTLP = (1, 2)
+send, sealab._export = sealab._export, lambda *a: 1 / 0
 try:
     with sealab.span("body fails"):
         raise KeyError("body")
@@ -325,6 +326,7 @@ except KeyError:
     out["body"] = "KeyError"
 except BaseException as e:
     out["body"] = type(e).__name__
+sealab._export = send
 u = sealab.span("renamed")
 try:
     with u:
@@ -377,17 +379,34 @@ print("{}")
 	}
 }
 
-// The send has one deadline in all: a receiver that answers one byte at a
-// time, or not at all, holds the unit's end for at most _OTLP_TIMEOUT
-// seconds. The module reads at most 1024 bytes of an answer, so one that
-// floods with no line end ends the send at once.
+// The send has one deadline in all, from the connect to the end of the answer:
+// a socket or a service that answers one byte at a time, or not at all, holds
+// the unit's end for at most _OTLP_TIMEOUT seconds, and one that floods with no
+// line end ends the send at once.
 func TestTheSendOfAUnitHasOneDeadline(t *testing.T) {
-	for _, what := range []string{"drip", "flood", "silent", "error"} {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+	const head = "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: sealab-connect/1\r\nSealab-Wire: http/1.1\r\n\r\n"
+	const answer = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"
+	for _, what := range []string{"drips its ask", "drips", "floods", "is silent", "errs"} {
+		dir, err := os.MkdirTemp("", "dl")
+		if err != nil {
+			t.Fatal(err)
+		}
+		socket := filepath.Join(dir, "sealab.sock")
+		ln, err := net.Listen("unix", socket)
 		if err != nil {
 			t.Fatal(err)
 		}
 		stop := make(chan struct{})
+		drip := func(c net.Conn, text string) {
+			for _, b := range []byte(text) {
+				select {
+				case <-stop:
+					return
+				case <-time.After(200 * time.Millisecond):
+				}
+				c.Write([]byte{b})
+			}
+		}
 		go func() {
 			for {
 				c, err := ln.Accept()
@@ -398,17 +417,16 @@ func TestTheSendOfAUnitHasOneDeadline(t *testing.T) {
 					defer c.Close()
 					buf := make([]byte, 1<<16)
 					c.Read(buf)
+					if what == "drips its ask" {
+						drip(c, head)
+						return
+					}
+					io.WriteString(c, head)
+					c.Read(buf)
 					switch what {
-					case "drip":
-						for _, b := range []byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}") {
-							select {
-							case <-stop:
-								return
-							case <-time.After(200 * time.Millisecond):
-							}
-							c.Write([]byte{b})
-						}
-					case "flood":
+					case "drips":
+						drip(c, answer)
+					case "floods":
 						// An answer with no line end, without end.
 						chunk := []byte(strings.Repeat("x", 4096))
 						for {
@@ -416,18 +434,17 @@ func TestTheSendOfAUnitHasOneDeadline(t *testing.T) {
 								return
 							}
 						}
-					case "silent":
+					case "is silent":
 						<-stop
-					case "error":
-						c.Write([]byte("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n"))
+					case "errs":
+						io.WriteString(c, "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n")
 					}
 				}(c)
 			}
 		}()
-		host, port, _ := net.SplitHostPort(ln.Addr().String())
 		got := runTraced(t, nil, false, `
 import time
-sealab._OTLP = ("`+host+`", `+port+`)
+os.environ["SEALAB_SOCKET"] = "`+socket+`"
 sealab._OTLP_TIMEOUT = 1
 t = time.monotonic()
 with sealab.span("slow"):
@@ -436,13 +453,30 @@ print(json.dumps({"took": time.monotonic() - t}))
 `)
 		close(stop)
 		ln.Close()
+		os.RemoveAll(dir)
 		bound := 1.5
-		if what == "flood" || what == "error" {
+		if what == "floods" || what == "errs" {
 			bound = 0.5
 		}
-		if took, _ := got.out["took"].(float64); took > bound {
-			t.Errorf("a %s receiver holds the unit's end %.2f s, want at most %.1f s, with a deadline of 1 s", what, took, bound)
+		if took, _ := got.out["took"].(float64); took > bound || strings.HasPrefix(what, "drip") && took < 0.9 {
+			t.Errorf("a socket that %s holds the unit's end %.2f s, want at most %.1f s, with a deadline of 1 s", what, took, bound)
 		}
+	}
+}
+
+// Spans one after another go on one connection to the telemetry service: the
+// Linker records each ask in a span of its own.
+func TestSpansOneAfterAnotherGoOnOneConnection(t *testing.T) {
+	l := startLinker(t, &linker{})
+	connected(t, l, `
+for name in ("one", "two", "three"):
+    with sealab.span(name):
+        pass
+print("{}")
+`)
+	asks, calls := l.paths()
+	if len(asks) != 1 || asks[0] != "GET /s/telemetry" || len(calls) != 3 {
+		t.Errorf("the asks %v and the calls %v, want one ask and three calls", asks, calls)
 	}
 }
 
@@ -641,7 +675,7 @@ def depth():
         c = c._outer
     return n
 out = {}
-sealab._OTLP = ("127.0.0.1", 1)
+sealab._export = lambda *a: None
 def units(n):
     for i in range(n):
         with sealab.span("p"):

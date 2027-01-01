@@ -9,6 +9,9 @@
 // wire, and the general parts take every word of the provider's from the
 // kind. A further kind is one entry of Kinds. It needs a handler of its own only
 // when its wire is no call of a method and a path that a Call states.
+//
+// A program that is not the entry point, a front or "sealab proxy", serves the
+// same addresses for the program that it runs: see Local and Await.
 package proxy
 
 import (
@@ -1212,29 +1215,39 @@ var markPattern = regexp.MustCompile(regexp.QuoteMeta(Name) + ` serves the kind 
 // within them is no proxy's. A proxy that holds the bound of connections
 // answers with its refusal, which is no mark: the start then fails.
 func probe(network, addr string) (kind, service string, ok bool) {
-	conn, err := net.DialTimeout(network, addr, probeTimeout)
-	if err != nil {
+	body, ok := get404(network, addr)
+	if !ok {
 		return "", "", false
 	}
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(probeTimeout))
-	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"); err != nil {
-		return "", "", false
-	}
-	resp, err := http.ReadResponse(bufio.NewReader(io.LimitReader(conn, maxSealabError)), &http.Request{Method: http.MethodGet})
-	if err != nil {
-		return "", "", false
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil || resp.StatusCode != http.StatusNotFound {
-		return "", "", false
-	}
-	m := markPattern.FindStringSubmatch(string(body))
+	m := markPattern.FindStringSubmatch(body)
 	if m == nil {
 		return "", "", false
 	}
 	return m[1], m[2], true
+}
+
+// get404 is the body of the 404 that the program at the address gives to a
+// GET of /, under the bounds of probe.
+func get404(network, addr string) (string, bool) {
+	conn, err := net.DialTimeout(network, addr, probeTimeout)
+	if err != nil {
+		return "", false
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(probeTimeout))
+	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"); err != nil {
+		return "", false
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(io.LimitReader(conn, maxSealabError)), &http.Request{Method: http.MethodGet})
+	if err != nil {
+		return "", false
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusNotFound {
+		return "", false
+	}
+	return string(body), true
 }
 
 // heldBy says what a program that holds the address means for a proxy of the

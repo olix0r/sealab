@@ -32,8 +32,8 @@ type harness struct {
 	// the name, its environment, and what removes the files.
 	start func(*session) (args, env []string, cleanup func(), err error)
 	// filter returns what takes each line of the harness's events, and writes
-	// its line of the log or the final message. With no filter the front
-	// replaces itself with the harness, whose own streams are those two.
+	// its line of the log or the final message. With no filter the harness's own
+	// streams are those two.
 	filter func() func(line string)
 }
 
@@ -47,9 +47,9 @@ var harnesses = map[string]harness{
 // service removes every credential of a call and sets its own.
 const placeholder = "sealab-placeholder-not-a-key"
 
-// claudeSettings points Claude Code at the address of its kind, which the proxy
-// serves in every task, so that a process that starts later needs nothing from
-// the proxy's environment. The address and the unix socket are one address: an
+// claudeSettings points Claude Code at the address of its kind, which is the same
+// in every task, so that a process that starts later needs nothing from the
+// environment of the program that serves it. The address and the unix socket are one address: an
 // environment with another ANTHROPIC_BASE_URL gets no socket. The other
 // variables turn off every request but the model call: a recorded run of Claude
 // Code 2.1.330 with no network sent only the model call when these were on.
@@ -117,7 +117,7 @@ func codexSettings(*session) []string {
 // agySettings points agy at the address of its kind, keeps it from fetching a
 // release of itself, and bounds its retries of a failed call. agy sends its own
 // spans only with ANTIGRAVITY_OTEL_ENABLED=true and reads no other address: the
-// front sets the address, which the proxy serves in a realm with telemetry, and
+// front sets the address, which is served in a realm with telemetry, and
 // not the switch, which a realm or a task sets.
 func agySettings(s *session) []string {
 	return []string{
@@ -252,7 +252,7 @@ func checkCodex(s *session) error {
 // multiply, so request_max_retries is 0. It silently drops an access program
 // without the capability. A home that the front makes is below /var/tmp, because
 // the harness refuses the temporary directory for its helpers, and it goes with
-// the task's container: nothing runs after the harness.
+// the task's container: the front removes no home of codex.
 func startCodex(s *session) (args, env []string, cleanup func(), err error) {
 	args = []string{"exec", "--dangerously-bypass-approvals-and-sandbox"}
 	home := s.value("CODEX_HOME")

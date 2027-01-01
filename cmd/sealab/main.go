@@ -24,7 +24,7 @@ func main() {
 	case name == proxy.Name:
 		os.Exit(cli.ProxyMain(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.LookupEnv))
 	case front.Is(name):
-		os.Exit(front.Run(front.Config{Name: name, Args: os.Args[1:], Environ: os.Environ()}))
+		os.Exit(front.Run(front.Config{Name: name, Args: os.Args[1:], Environ: os.Environ(), Socket: cli.RealmSocket(os.LookupEnv)}))
 	case name == front.HookName:
 		os.Exit(front.Hook(front.HookConfig{Args: os.Args[1:], Environ: os.Environ(), Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}))
 	}

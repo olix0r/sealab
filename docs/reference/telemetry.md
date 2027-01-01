@@ -27,7 +27,8 @@ A realm's maker binds each name separately, so a realm that sends telemetry cann
 `sealab host install` installs the telemetry service, and `--no-telemetry` omits it.
 To install it manually, see the commands in "The image and the unit".
 A Nix installation includes it by default using the same unit (`docs/reference/install.md`, "Install with Nix").
-A program in a task reaches the intake through the proxy, which serves the OpenTelemetry Protocol (OTLP) over HTTP address in a realm that has the service (see `docs/reference/agents.md`, "The proxy").
+A program in a task reaches the intake through a proxy of the task, which serves the OpenTelemetry Protocol (OTLP) over HTTP address in a realm that has the service: `sealab-proxy`, a front, or `sealab proxy` (see `docs/reference/agents.md`, "The proxy").
+`sealab.span` of the module for Python calls `/s/telemetry` itself.
 
 Claude Code exports telemetry when a realm's maker sets these variables in the realm's environment: `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_TRACES_EXPORTER=otlp`, `OTEL_METRICS_EXPORTER=otlp`, `OTEL_LOGS_EXPORTER=otlp`, and `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` or `http/protobuf`.
 Exporting spans also requires `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1`.

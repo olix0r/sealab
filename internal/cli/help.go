@@ -94,6 +94,7 @@ func topHelp() string {
 		b.WriteString("\n")
 	}
 	fmt.Fprintf(&b, "  %-18s%s\n", "top", firstLine(topViewHelp))
+	fmt.Fprintf(&b, "  %-18s%s\n", "proxy", proxyServiceLine)
 	fmt.Fprintf(&b, "  %-18s%s\n", "version", firstLine(versionHelp))
 	b.WriteString("\n")
 	fmt.Fprintf(&b, "  %-18s%s\n", "skill", "Print the guide to work in a realm, for an agent.")

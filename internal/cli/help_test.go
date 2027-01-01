@@ -233,6 +233,15 @@ func commandFault(t *testing.T, line string) string {
 		}
 		return ""
 	}
+	if words[1] == "proxy" {
+		// The words alone name the command.
+		if len(words) > 2 {
+			if _, _, err := parseProxyService(words[2:]); err != nil {
+				return fmt.Sprintf("it does not parse: %v", err)
+			}
+		}
+		return ""
+	}
 	if words[1] == "version" {
 		if a, err := versionCommand.parse(words[2:]); err != nil || a.help {
 			return fmt.Sprintf("it does not parse: %v", err)
@@ -287,7 +296,7 @@ func withoutNounPointer(help string) string {
 
 // Each command that a help text shows parses as the command line reads it.
 func TestEachCommandThatTheHelpShowsParses(t *testing.T) {
-	helps := []string{topHelp(), versionHelp}
+	helps := []string{topHelp(), versionHelp, proxyServiceHelp}
 	for _, noun := range nounOrder {
 		helps = append(helps, nounHelp(noun))
 		for _, v := range nouns[noun] {

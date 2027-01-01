@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -83,11 +82,6 @@ func TestTheCodexFrontStartsTheHarnessWithTheFlagsAndTheSettingsOfAHeadlessRun(t
 		}
 		if got := f.read(t, "stdin"); got != "end\n" {
 			t.Errorf("standard input: %q, want its end", got)
-		}
-		// The front is the harness, so that nothing stands between it and
-		// the proxy.
-		if got := strings.TrimSpace(f.read(t, "pid")); got != strconv.Itoa(cmd.Process.Pid) {
-			t.Errorf("the harness is process %s, and the front %d", got, cmd.Process.Pid)
 		}
 		var got []string
 		for _, e := range f.env(t) {

@@ -37,7 +37,8 @@ func Main(args []string, stdout, stderr io.Writer, getenv Getenv) int {
 // names them. The command skill prints the guide of an agent, and is no noun:
 // alone, it prints the core of the guide, with a topic it prints that topic,
 // where a noun alone prints its help. The command version says which build the
-// binary is, and is no noun either. The core has at most 400 words, 40 lines
+// binary is, and is no noun either. The command proxy serves the address of one
+// service while a command runs, and is no noun. The core has at most 400 words, 40 lines
 // and 2,400 bytes, and each topic a bound of words (TestTheGuideKeepsItsSizes).
 // No guide text states a rule that a help states: the help of a command is the
 // home of its rules.
@@ -67,6 +68,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv Getenv
 		return runVersion(rest, stdout, stderr)
 	case "skill":
 		return runSkill(rest, stdin, stdout, stderr, getenv)
+	case "proxy":
+		return runProxyService(rest, stdin, stdout, stderr, getenv)
 	case "top":
 		return runTop(rest, stdin, stdout, stderr, getenv)
 	default:

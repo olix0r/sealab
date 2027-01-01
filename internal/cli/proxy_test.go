@@ -38,8 +38,11 @@ func TestProxyIsNoCommandOfSealab(t *testing.T) {
 		}
 	}
 	_, top, _ := run("--help")
-	if strings.Contains(top, "proxy") || strings.Contains(top, "sealab agent") {
-		t.Errorf("sealab --help names the proxy or the agent command:\n%s", top)
+	if strings.Contains(top, "sealab-proxy") || strings.Contains(top, "sealab agent") {
+		t.Errorf("sealab --help names sealab-proxy or the agent command:\n%s", top)
+	}
+	if !strings.Contains(top, "  proxy             "+proxyServiceLine+"\n") {
+		t.Errorf("sealab --help lacks the line of proxy:\n%s", top)
 	}
 }
 

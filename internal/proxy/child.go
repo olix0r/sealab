@@ -1,0 +1,122 @@
+package proxy
+
+import (
+	"os"
+	"os/exec"
+	"os/signal"
+	"runtime"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// NotifyChild takes the signals that a program passes on to a child that shares
+// its process group and terminal: those of Signals, and TSTP, so that the
+// program stops only when Await sees that its child stopped. A signal that the
+// program was started to ignore stays ignored, and the child ignores it too.
+func NotifyChild() (signals chan os.Signal, stop func()) {
+	signals = make(chan os.Signal, 64)
+	for _, s := range append(Signals(), syscall.SIGTSTP) {
+		if !signal.Ignored(s) {
+			signal.Notify(signals, s)
+		}
+	}
+	return signals, func() { signal.Stop(signals) }
+}
+
+// terminal returns the foreground group of the controlling terminal, when a
+// standard stream is that terminal.
+func terminal() (group int, ok bool) {
+	for fd := range 3 {
+		if group, err := unix.IoctlGetInt(fd, unix.TIOCGPGRP); err == nil {
+			return group, true
+		}
+	}
+	return 0, false
+}
+
+// foreground says whether this process is in the foreground of its terminal.
+func foreground() bool {
+	group, ok := terminal()
+	return ok && group == syscall.Getpgrp()
+}
+
+// stop stops this process, and returns once it goes on. The signal goes to the
+// calling thread, which then runs no further before the stop.
+func stop() {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	syscall.Tgkill(os.Getpid(), syscall.Gettid(), syscall.SIGSTOP)
+}
+
+// Await passes each signal on to the started cmd, and waits for its end. The
+// terminal sends INT, QUIT, WINCH and TSTP to its whole foreground group, the
+// child among it, so that they are not passed on there. A child that stops on a
+// terminal, by Ctrl-Z or by its own act, stops this program too, so that a
+// shell sees its job stop and takes the terminal back; when the program goes
+// on, so does the child. As the container's first process, the program reaps
+// every process that the child leaves.
+//
+// A stop starts no timer that kills the child: a Ctrl-C is a stop, and an
+// interactive program goes on after it.
+func Await(cmd *exec.Cmd, signals <-chan os.Signal) syscall.WaitStatus {
+	pid, of := cmd.Process.Pid, cmd.Process.Pid
+	if os.Getpid() == 1 {
+		of = -1
+	}
+	ended := make(chan syscall.WaitStatus, 1)
+	go func() {
+		for {
+			var ws syscall.WaitStatus
+			got, err := syscall.Wait4(of, &ws, syscall.WUNTRACED, nil)
+			switch {
+			case err == syscall.EINTR:
+			case err != nil:
+				// The status 1: the child cannot be waited for.
+				ended <- syscall.WaitStatus(1 << 8)
+				return
+			case got != pid:
+			case ws.Stopped():
+				if _, ok := terminal(); ok {
+					stop()
+					syscall.Kill(pid, syscall.SIGCONT)
+				}
+			default:
+				ended <- ws
+				return
+			}
+		}
+	}()
+	for {
+		select {
+		case ws := <-ended:
+			cmd.Process.Release()
+			return ws
+		case sig := <-signals:
+			switch sig {
+			case syscall.SIGINT, syscall.SIGQUIT, syscall.SIGWINCH, syscall.SIGTSTP:
+				if foreground() {
+					continue
+				}
+			}
+			cmd.Process.Signal(sig)
+		}
+	}
+}
+
+// EndAs gives the exit status of a child that ended with ws. A child that INT,
+// TERM, HUP or KILL ended ends this program by the same signal, so that a shell
+// sees the end that it would see with no program between; the first process of
+// a container ignores it, and gets the status.
+func EndAs(ws syscall.WaitStatus) int {
+	if ws.Signaled() {
+		switch sig := ws.Signal(); sig {
+		case syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGKILL:
+			signal.Reset(sig)
+			syscall.Kill(os.Getpid(), sig)
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	return statusOf(ws)
+}

@@ -62,7 +62,7 @@ The Linker knows the task from the socket.
 The cost is a task that runs for days: it has one trace for its life.
 
 A program that loops states each unit of its work as a span, a child of the span in `TRACEPARENT`, and not as a trace of its own with a link.
-The interface is the wire alone: the header `traceparent`, the variable `TRACEPARENT`, and OTLP at `127.0.0.1:4318`.
+The interface is the wire alone: the header `traceparent`, the variable `TRACEPARENT`, and OTLP, at `127.0.0.1:4318` or on the realm socket at `/s/telemetry`.
 The command line and the module for Python are clients of the wire, so a program with an OpenTelemetry SDK needs neither.
 
 A caller can put a span of the Linker's into any trace.

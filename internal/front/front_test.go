@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
+	"tangled.org/olix0r.net/sealab/internal/find/findtest"
 	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
@@ -45,6 +47,7 @@ func TestMain(m *testing.M) {
 					time.Sleep(200 * time.Millisecond)
 				}
 			},
+			Socket: os.Getenv("FRONT_SOCKET"), OTLPAddress: os.Getenv("FRONT_OTLP"),
 			Libexec: os.Getenv("FRONT_LIBEXEC"), Dir: os.Getenv("FRONT_DIR"), ServeDir: os.Getenv("FRONT_SERVE")}))
 	}
 	os.Exit(m.Run())
@@ -56,11 +59,33 @@ const systemPrompt = "You work in a task, a container with no network by default
 	"No person reads your questions: decide, act, and end with your answer."
 
 // fixture is what a test gives a front: a directory of the programs of the
-// vendors with one stand-in for each name, a directory of the local addresses
-// where a proxy stands for each kind, a directory of the served names that is
-// not there, and a directory of the record.
+// vendors with one stand-in for each name, a directory of the local addresses,
+// the socket of a realm that holds the service of each kind and the intake of
+// telemetry, free addresses for the kinds of a port and for OTLP, a directory of
+// the served names that is not there, and a directory of the record.
 type fixture struct {
-	rec, libexec, dir, serve, tcp string
+	rec, libexec, dir, serve, tcp, otlp, socket string
+	realm                                       *findtest.Stand
+}
+
+// holding is a stand-in realm that holds the service of the kind of each
+// front, and the intake of telemetry.
+func holding(t *testing.T) (*findtest.Stand, string) {
+	t.Helper()
+	stand := &findtest.Stand{Layout: findtest.Paths, Described: map[string]string{
+		"/s/responses": "openai.com/responses/v1", "/s/agy": "google.com/antigravity/v1",
+	}}
+	l := connecttest.New(t)
+	l.Realm(stand)
+	return stand, l.Socket
+}
+
+// freeAddress is an address of the loopback that nothing listens on.
+func freeAddress(t *testing.T) string {
+	t.Helper()
+	ln := listen(t, "tcp", "127.0.0.1:0")
+	ln.Close()
+	return ln.Addr().String()
 }
 
 // shortDir is a temporary directory with a short path, because the path of a
@@ -107,8 +132,8 @@ func standIn(t *testing.T, script string) *fixture {
 			t.Fatal(err)
 		}
 	}
-	listen(t, "unix", filepath.Join(dir, "anthropic.sock"))
-	f.tcp = listen(t, "tcp", "127.0.0.1:0").Addr().String()
+	f.realm, f.socket = holding(t)
+	f.tcp, f.otlp = freeAddress(t), freeAddress(t)
 	return f
 }
 
@@ -126,7 +151,8 @@ func (f *fixture) command(t *testing.T, name string, env []string, args ...strin
 	}
 	cmd := exec.Command(link, args...)
 	cmd.Env = append([]string{"PATH=/usr/bin:/bin", "REC=" + f.rec, "FRONT_LIBEXEC=" + f.libexec,
-		"FRONT_DIR=" + f.dir, "FRONT_SERVE=" + f.serve, "FRONT_TCP=" + f.tcp}, env...)
+		"FRONT_DIR=" + f.dir, "FRONT_SERVE=" + f.serve, "FRONT_TCP=" + f.tcp,
+		"FRONT_SOCKET=" + f.socket, "FRONT_OTLP=" + f.otlp}, env...)
 	cmd.Stdin = strings.NewReader("a line\n")
 	return cmd
 }
@@ -264,13 +290,13 @@ var frontNames = []string{"claude", "codex", "agy"}
 // The environment that lets each front start.
 var goodEnv = []string{"CODEX_MAX_RETRIES=4"}
 
-// Arguments that are no task go to the vendor's program as they are. The front
-// needs no proxy and no variable then, and is the program.
+// Arguments that are no task go to the vendor's program as they are. In a realm
+// with no service the front needs no variable, and is the program.
 func TestOtherArgumentsReplaceTheFrontWithTheProgramOfTheVendor(t *testing.T) {
 	for _, name := range frontNames {
 		for _, args := range [][]string{nil, {"--version"}, {"-"}, {"--"}, {"-p", "a task"}, {"exec", "a task"}, {"a", "b"}, {"--", "a", "b"}, {"", ""}} {
 			f := standIn(t, recorder)
-			os.Remove(filepath.Join(f.dir, "anthropic.sock"))
+			f.socket = filepath.Join(f.dir, "no.sock")
 			cmd := f.command(t, name, []string{"CLAUDE_CODE_MAX_RETRIES=x", "CODEX_HOME=/nonexistent/h"}, args...)
 			want := slices.Clone(cmd.Env)
 			r := finish(t, cmd)
@@ -332,26 +358,24 @@ func TestAnEmptyTaskIsRefused(t *testing.T) {
 	}
 }
 
-// The front connects to the address of its kind before it starts the harness.
-// A socket that nobody serves is no address.
-func TestWithNoAddressOfItsKindTheFrontStartsNoHarness(t *testing.T) {
+// A task needs the service at the path of the kind: with none, the front starts
+// no harness. The socket that an earlier proxy left is no address.
+func TestWithNoServiceOfItsKindTheFrontStartsNoHarness(t *testing.T) {
 	kinds := map[string][2]string{"claude": {"anthropic", "messages"}, "codex": {"openai", "responses"}, "agy": {"antigravity", "agy"}}
 	for name, k := range kinds {
 		for _, stale := range []bool{false, true} {
 			f := standIn(t, recorder)
-			sock := filepath.Join(f.dir, "anthropic.sock")
-			os.Remove(sock)
+			l := connecttest.New(t)
+			l.Realm(&findtest.Stand{Layout: findtest.Names})
+			f.socket = l.Socket
 			if stale {
-				ln, err := net.Listen("unix", sock)
+				ln, err := net.Listen("unix", filepath.Join(f.dir, "anthropic.sock"))
 				if err != nil {
 					t.Fatal(err)
 				}
 				ln.(*net.UnixListener).SetUnlinkOnClose(false)
 				ln.Close()
 			}
-			ln := listen(t, "tcp", "127.0.0.1:0")
-			f.tcp = ln.Addr().String()
-			ln.Close()
 			r := f.run(t, name, goodEnv, "task")
 			want := name + ": the proxy serves no address of the kind " + k[0] + ": the realm needs the service /s/" + k[1] + "\n"
 			if r.status != 1 || r.stderr != want || f.ran() {
@@ -378,10 +402,6 @@ func TestTheFrontExitsWithTheStatusOfTheHarness(t *testing.T) {
 	for _, name := range frontNames {
 		for script, status := range map[string]int{"exit 3": 3, "kill -TERM $$": 128 + int(syscall.SIGTERM)} {
 			r := standIn(t, script).run(t, name, goodEnv, "task")
-			// Codex's front is the harness, so a signal ends it: -1.
-			if name == "codex" && status > 128 {
-				status = -1
-			}
 			if r.status != status {
 				t.Errorf("%s, %s: status %d, want %d", name, script, r.status, status)
 			}

@@ -42,16 +42,13 @@ import traceback
 # does not check that it exists: a missing socket is an error of the call.
 _TASK_SOCKET = "/run/sealab/sealab.sock"
 
-# Where a span sends itself: the address of OTLP that the proxy of a task
-# serves, and relays to the realm's telemetry service (docs/reference/agents.md, "The
-# proxy"). On a host, whatever listens there gets the span.
-_OTLP = ("127.0.0.1", 4318)
+# Where a span sends itself: the realm's telemetry service, on a connection of
+# the realm socket (docs/reference/telemetry.md, "The intake").
+_TELEMETRY = "/s/telemetry"
 
 # The bound in seconds of the whole send at the end of a span, from the
-# connect to the status line of the answer. The telemetry service waits up to
-# 5 seconds for its next receiver before it answers. The span of a call that
-# serve answers, which goes on a connection to /s/telemetry, has it for each
-# step.
+# connect to the end of the answer. The telemetry service waits up to 5 seconds
+# for its next receiver before it answers.
 _OTLP_TIMEOUT = 10
 
 # The most bytes of a span's name, the most that the telemetry service keeps
@@ -124,15 +121,18 @@ class _Connection(http.client.HTTPConnection):
     """A connection to the socket of the task that asks for the name target, and
     then is a connection to its server."""
 
-    def __init__(self, path, target, traceparent=None, timeout=None):
+    def __init__(self, path, target, traceparent=None, timeout=None, deadline=None):
         super().__init__("sealab")
         self._path = path
         self.target = target
         self._traceparent = traceparent
         self._wait = timeout
+        self._deadline = deadline
 
     def connect(self):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        if self._deadline is not None:
+            self.sock = _Bounded(self.sock, self._deadline)
         try:
             if self._wait is not None:
                 self.sock.settimeout(self._wait)
@@ -188,6 +188,46 @@ class _Connection(http.client.HTTPConnection):
         return False
 
 
+class _Bounded:
+    """A socket each of whose waits ends at one deadline of time.monotonic.
+
+    A timeout of a socket bounds each read alone, so a server that answers one
+    byte at a time would hold a caller without end. It has the members that a
+    connection uses."""
+
+    def __init__(self, sock, deadline):
+        self.sock = sock
+        self._deadline = deadline
+
+    def _arm(self):
+        left = self._deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("the send took too long")
+        self.sock.settimeout(left)
+
+    def connect(self, address):
+        self._arm()
+        self.sock.connect(address)
+
+    def sendall(self, data):
+        self._arm()
+        self.sock.sendall(data)
+
+    def recv(self, size):
+        self._arm()
+        return self.sock.recv(size)
+
+    def recv_into(self, buf):
+        self._arm()
+        return self.sock.recv_into(buf)
+
+    def makefile(self, mode):
+        return io.BufferedReader(_Early(b"", self))
+
+    def close(self):
+        self.sock.close()
+
+
 def _socket():
     return os.environ.get("SEALAB_SOCKET") or _TASK_SOCKET
 
@@ -227,7 +267,7 @@ def _traceparent():
     return None if t is None else "00-%s-%s-%s" % t
 
 
-def _connect(target, traceparent=None, timeout=None):
+def _connect(target, traceparent=None, timeout=None, deadline=None):
     """A connection to the server of the name target: the one that waits, or a
     new one. It raises an unavailable Error for a socket that takes none."""
     sock = _socket()
@@ -239,7 +279,7 @@ def _connect(target, traceparent=None, timeout=None):
             conn.sock.settimeout(socket.getdefaulttimeout() if timeout is None else timeout)
             return conn
         conn.close()
-    conn = _Connection(sock, target, traceparent or _traceparent(), timeout)
+    conn = _Connection(sock, target, traceparent or _traceparent(), timeout, deadline)
     try:
         conn.connect()
     except OSError as e:
@@ -416,12 +456,10 @@ class span:
     span starts: such a program has the environment's TRACEPARENT unless the
     caller passes s.traceparent in its place.
 
-    At its end the span sends itself as OTLP to 127.0.0.1:4318, which the
-    proxy of a task relays to the realm's telemetry service; the span of a
-    call that serve answers goes to /s/telemetry. The send is best
-    effort, and no error of it reaches the caller. It waits at most
-    _OTLP_TIMEOUT seconds in all, and for the span of a call that serve answers
-    at most that long for each step. A span object is entered once.
+    At its end the span sends itself as OTLP to /s/telemetry, on a connection
+    of the realm socket. The send is best effort, and no error of it reaches the
+    caller. It waits at most _OTLP_TIMEOUT seconds in all. A span object is
+    entered once.
 
     s.set(KEY, VALUE) states an attribute of the span, between the entry and
     the end. The attributes are the program's word, and the operator reads
@@ -527,13 +565,11 @@ class span:
         # Everything that the span needs is made inside the guard: no error
         # of the span's own takes the place of the body's exception.
         try:
-            self._send(self._span_of(kind, took))
+            sp = self._span_of(kind, took)
+            _export(_otlp(sp, self._service or _service_name(), self._scope), self.traceparent)
         except Exception:
             pass
         return False
-
-    def _send(self, sp):
-        _export(_otlp(sp, self._service or _service_name(), self._scope), self.traceparent)
 
     def _span_of(self, kind, took):
         sp = {
@@ -628,44 +664,34 @@ def _otlp(span, service, scope):
 
 
 def _export(body, traceparent):
-    """Send body to _OTLP as OTLP over HTTP in JSON, and read the status line.
+    """Send body to _TELEMETRY as OTLP over HTTP in JSON, and read the answer.
 
     The export names the span's own trace context, so that the telemetry
     service finds the span in the trace that it has and moves nothing: a span
     of a trace of its own is not moved into the task's trace.
 
-    One deadline bounds the whole send, and the read takes at most 1024 bytes:
-    the answer says nothing that the span needs. http.client bounds each read
-    of the socket alone, so a receiver that answers one byte at a time would
-    hold the span without end.
+    One deadline bounds the whole send, and the read takes at most 1024 bytes
+    of the body: the answer says nothing that the span needs. The connection
+    stays for the next span when its answer was read whole, so that a program
+    asks for the service once and not for each span.
     """
-    host, port = _OTLP
     deadline = time.monotonic() + _OTLP_TIMEOUT
-
-    def left():
-        t = deadline - time.monotonic()
-        if t <= 0:
-            raise TimeoutError("the send of a span took too long")
-        return t
-
-    head = (
-        "POST /v1/traces HTTP/1.1\r\nHost: %s:%d\r\nContent-Type: application/json\r\n"
-        "traceparent: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (host, port, traceparent, len(body))
-    ).encode()
-    sock = socket.create_connection((host, port), timeout=left())
+    conn = _connect(_TELEMETRY, traceparent, deadline=deadline)
+    # A new connection has the bounded socket already.
+    if not isinstance(conn.sock, _Bounded):
+        conn.sock = _Bounded(conn.sock, deadline)
+    bounded = conn.sock
+    resp = None
     try:
-        sock.settimeout(left())
-        sock.sendall(head + body)
-        got = b""
-        while b"\n" not in got and len(got) < 1024:
-            sock.settimeout(left())
-            part = sock.recv(1024 - len(got))
-            if not part:
-                break
-            got += part
+        conn.request("POST", "/Traces", body=body, headers={"Content-Type": "application/json", "traceparent": traceparent})
+        resp = conn.getresponse()
+        resp.read(1024)
     finally:
-        sock.close()
-
+        # The connection that waits has the socket itself. It is None when the
+        # answer ends the connection.
+        if conn.sock is bounded:
+            conn.sock = bounded.sock
+        _done(conn, resp)
 
 
 # A label and a service name, as docs/realm-contract.md, "Names", has them.
@@ -1065,9 +1091,6 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
             s._remote = _parse_trace(self.headers.get("traceparent", "")) or record.trace
             s._link = record.trace
             s._kind, s._scope, s._service = 2, "sealab.service", name
-            s._send = lambda sp: _request(
-                "POST", "/s/telemetry", "/Traces", _otlp(sp, name, s._scope),
-                traceparent=s.traceparent, timeout=_OTLP_TIMEOUT)
             _caller.set(record.caller)
             _rest.set(below)
             status = answer = None

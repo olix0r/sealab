@@ -92,6 +92,7 @@ func TestTheFrontSkipsItselfAndEachLinkToTheBinary(t *testing.T) {
 		link(t, filepath.Join(linked, name), filepath.Join(chain, name))
 		program(t, real, name, "real")
 		env := []string{"PATH=" + itself + ":" + linked + ":" + chain + ":" + real + ":/usr/bin:/bin"}
+		f.socket = filepath.Join(f.dir, "no.sock")
 		r := f.run(t, name, env, "--version")
 		if r.status != 0 || f.read(t, "which") != "real\n" {
 			t.Errorf("%s: status %d, stderr %q", name, r.status, r.stderr)

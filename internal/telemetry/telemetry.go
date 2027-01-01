@@ -237,7 +237,7 @@ func (s *Service) Services() []service.Service {
 		Unrecorded: true,
 		Description: "Takes the telemetry of a task, and the Linker's spans and records of tasks' starts, as OpenTelemetry defines it: OTLP over HTTP, encoded as JSON or as protobuf. " +
 			"It states on each export the realm path of the caller, keeps the export, and answers. " +
-			"Nothing is read here. A client uses the service through an exporter of OTLP, which the image's proxy serves at a local address.",
+			"Nothing is read here. A client uses the service through an exporter of OTLP at a local address that a proxy of its task serves, or calls its endpoints.",
 	}
 	for _, sig := range signals {
 		out.Endpoints = append(out.Endpoints, service.Endpoint{

@@ -10,6 +10,25 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: a harness, and a command that you name, get the proxy without the Runner
+
+### New
+
+`claude`, `codex` and `agy` serve the local address of their own model's service, and `127.0.0.1:4318` when the realm holds `/s/telemetry`.
+They use an address that another proxy already serves for the same kind and path.
+A front that serves an address stays the parent of its harness.
+`sealab proxy PATH [--] COMMAND [ARG]...` serves the address of one service while COMMAND runs, and ends with its status.
+`sealab.span` in Python sends its span to `/s/telemetry` over the realm's socket, and needs no proxy.
+
+### Do
+
+Install, and build the images again.
+The Runner still starts `sealab-proxy` in each task.
+
+### Going back
+
+A version before has no `sealab proxy`: take it out of your scripts before the step back.
+
 ## 2027-01-01: the prefix or the spelling of a service name gives it no meaning
 
 ### New

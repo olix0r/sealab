@@ -128,6 +128,9 @@ func help(rest []string, stdout, stderr io.Writer) int {
 	case len(rest) == 1 && rest[0] == "top":
 		fmt.Fprint(stdout, topViewHelp)
 		return 0
+	case len(rest) == 1 && rest[0] == "proxy":
+		fmt.Fprint(stdout, proxyServiceHelp)
+		return 0
 	case len(rest) == 1 && rest[0] == "version":
 		fmt.Fprint(stdout, versionHelp)
 		return 0

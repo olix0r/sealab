@@ -1,29 +1,30 @@
 // Package front is the front of each harness, which the binary sealab is under
 // the name of the harness, and the command of the hooks that the front of
-// claude gives its harness: see Run and Hook.
+// claude gives its harness: see Run and Hook. A front serves the addresses that
+// its harness calls, as internal/proxy does.
 package front
 
 import (
 	"bufio"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
-	"net"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
-	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/inbox"
 	"tangled.org/olix0r.net/sealab/internal/proxy"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // Config is one run of a front.
@@ -41,12 +42,19 @@ type Config struct {
 	// Kinds is a test's own table, with addresses of its own: nil gives
 	// proxy.Kinds.
 	Kinds []proxy.Kind
+	// Socket is the realm socket; that of a task when "".
+	Socket string
+	// OTLPAddress is a test's own address of OTLP; "" gives proxy.OTLPAddress.
+	OTLPAddress string
 	// atInbox is a test's own step, which runs after the front made the
 	// sockets of its inbox, "served", and before it removes them, "ending".
 	atInbox func(step string)
 	// getuid is a test's own user; os.Getuid when nil.
 	getuid func() int
 }
+
+// taskSocket is the realm socket of a task.
+const taskSocket = "/run/sealab/sealab.sock"
 
 // libexec is not on the path, so that a harness's name on the path is its front.
 const libexec = "/usr/local/libexec/sealab"
@@ -57,6 +65,7 @@ func (c Config) withDefaults() Config {
 		c.getuid = os.Getuid
 	}
 	c.Dir = cmp.Or(c.Dir, proxy.DefaultDir)
+	c.Socket = cmp.Or(c.Socket, taskSocket)
 	if c.Kinds == nil {
 		c.Kinds = proxy.Kinds
 	}
@@ -84,12 +93,15 @@ type session struct {
 	inbox string
 }
 
-// Run is the front of c.Name. With a task as its arguments it starts the
-// vendor's program headless, and returns its status, or 2 for a task or a
-// variable that it refuses, 127 for no program, 126 for a program that cannot
-// start, and 1 for any other failure before the harness. With any other
-// arguments it replaces itself with that program. The program gets the
-// settings of its harness for the variables that are not there.
+// Run is the front of c.Name. It serves the address of the harness's kind, and
+// that of OTLP, where no other program of the task serves them. With a task as
+// its arguments it starts the vendor's program headless, and returns its
+// status, or 2 for a task or a variable that it refuses, 127 for no program,
+// 126 for a program that cannot start, and 1 for any other failure before the
+// harness. With any other arguments it starts that program with its own
+// streams and terminal, and returns or ends as the program does. A front that
+// has nothing to serve or to read replaces itself with the program. The program
+// gets the settings of its harness for the variables that are not there.
 func Run(c Config) int {
 	c = c.withDefaults()
 	h := harnesses[c.Name]
@@ -116,83 +128,156 @@ func Run(c Config) int {
 		}
 		return fail(126, fmt.Errorf("cannot start %s: %w", program, err))
 	}
-	// replace returns only when it fails.
-	replace := func(args, env []string) int {
-		return cannotStart(syscall.Exec(program, append([]string{c.Name}, args...), env))
-	}
 
+	headless := true
 	switch {
 	case len(c.Args) == 1 && !strings.HasPrefix(c.Args[0], "-"):
 		s.task = c.Args[0]
 	case len(c.Args) == 2 && c.Args[0] == "--":
 		s.task = c.Args[1]
 	default:
-		return replace(c.Args, s.Environ)
+		headless = false
 	}
-	if err := h.check(s); err != nil {
-		return fail(2, err)
+	if headless {
+		if err := h.check(s); err != nil {
+			return fail(2, err)
+		}
 	}
-	network, address := s.kind.Network, s.kind.LocalAddress(c.Dir)
-	conn, err := net.DialTimeout(network, address, time.Second)
+	path, err := s.kind.Path(s.Environ)
+	kind := &s.kind
 	if err != nil {
-		return fail(1, fmt.Errorf("the proxy serves no address of the kind %s: the realm needs the service %s", s.kind.Name, s.kind.DefaultService))
+		if headless {
+			return fail(2, err)
+		}
+		kind = nil
 	}
-	conn.Close()
-	// From here a signal waits for the harness, so that what the front makes,
-	// the sockets of the inbox among it, is removed after the harness. The
-	// front takes the signals before it makes anything, and stops after it
-	// removed everything. An exec resets the signals.
-	signals := make(chan os.Signal, 4)
-	if h.filter != nil {
-		signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT)
-		defer signal.Stop(signals)
+
+	// From the first thing that the front makes, a signal waits for the
+	// harness, so that what the front makes, the sockets of its addresses and of
+	// the inbox among it, is removed after the harness. An exec resets the
+	// signals.
+	var signals chan os.Signal
+	stopSignals := func() {}
+	takeSignals := func() {
+		if signals == nil {
+			signals, stopSignals = proxy.NotifyChild()
+			// Package service and the servers of the addresses log what fails.
+			// The terminal is the harness's own, and such a line would break
+			// its screen.
+			slog.SetDefault(slog.New(slog.DiscardHandler))
+		}
 	}
-	if h.inbox {
-		end, err := s.serveInbox()
+	defer func() { stopSignals() }()
+	served, err := proxy.Local{
+		Socket: c.Socket, Trace: s.value(service.TraceEnv), Dir: c.Dir,
+		Kind: kind, Path: path,
+		Telemetry: find.TelemetryWrite.Path, OTLPAddress: c.OTLPAddress,
+		Stderr: os.Stderr, BeforeListen: takeSignals,
+	}.Serve(context.Background())
+	defer served.Close()
+	switch {
+	case err == nil || kind == nil:
+	case !headless:
+		// The program starts all the same, and a line says so only for an
+		// address that its calls would reach.
+		if errors.Is(err, proxy.ErrNoAddress) {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", c.Name, err)
+		}
+	case errors.Is(err, proxy.ErrNoService):
+		return fail(1, fmt.Errorf("the proxy serves no address of the kind %s: the realm needs the service %s", s.kind.Name, path))
+	default:
+		return fail(1, err)
+	}
+
+	filtered := headless && h.filter != nil
+	if !served.Serving() && !filtered {
+		if headless {
+			if err := nullInput(); err != nil {
+				return fail(1, err)
+			}
+		}
+		args, env := c.Args, s.Environ
+		if headless {
+			var cleanup func()
+			if args, env, cleanup, err = h.start(s); err != nil {
+				return fail(1, err)
+			}
+			defer cleanup()
+		}
+		stopSignals()
+		select {
+		case sig := <-signals:
+			// A stop that came during the look at the addresses.
+			if sig == syscall.SIGTERM || sig == syscall.SIGINT || sig == syscall.SIGQUIT {
+				return 128 + int(sig.(syscall.Signal))
+			}
+		default:
+		}
+		// Exec returns only when it fails.
+		return cannotStart(syscall.Exec(program, append([]string{c.Name}, args...), env))
+	}
+	takeSignals()
+
+	cmd := &exec.Cmd{Path: program, Args: append([]string{c.Name}, c.Args...), Env: s.Environ, Stderr: os.Stderr}
+	var events, w *os.File
+	switch {
+	case !headless:
+		cmd.Stdin, cmd.Stdout = os.Stdin, os.Stdout
+	default:
+		if h.inbox {
+			end, err := s.serveInbox()
+			if err != nil {
+				return fail(1, err)
+			}
+			defer end()
+			if c.atInbox != nil {
+				c.atInbox("served")
+				defer c.atInbox("ending")
+			}
+		}
+		args, env, cleanup, err := h.start(s)
 		if err != nil {
 			return fail(1, err)
 		}
-		defer end()
-		if c.atInbox != nil {
-			c.atInbox("served")
-			defer c.atInbox("ending")
+		defer cleanup()
+		// A nil Stdin is /dev/null: an open pipe costs a harness a wait.
+		cmd.Args, cmd.Env, cmd.Stdout = append([]string{c.Name}, args...), env, os.Stdout
+		if filtered {
+			if events, w, err = os.Pipe(); err != nil {
+				return fail(1, err)
+			}
+			defer events.Close()
+			cmd.Stdout = w
 		}
 	}
-	args, env, cleanup, err := h.start(s)
-	if err != nil {
-		return fail(1, err)
-	}
-	defer cleanup()
-	if h.filter == nil {
-		if err := nullInput(); err != nil {
-			return fail(1, err)
-		}
-		return replace(args, env)
-	}
-
-	events, w, err := os.Pipe()
-	if err != nil {
-		return fail(1, err)
-	}
-	defer events.Close()
-	// A nil Stdin is /dev/null: an open pipe costs a harness a wait.
-	cmd := &exec.Cmd{Path: program, Args: append([]string{c.Name}, args...), Env: env, Stdout: w, Stderr: os.Stderr}
 	err = cmd.Start()
-	w.Close()
+	if w != nil {
+		w.Close()
+	}
 	if err != nil {
 		return cannotStart(err)
 	}
+	followed := make(chan struct{})
 	go func() {
-		for sig := range signals {
-			cmd.Process.Signal(sig)
+		defer close(followed)
+		if filtered {
+			follow(events, h.filter())
 		}
 	}()
-	follow(events, h.filter())
-	cmd.Wait()
-	if ws := cmd.ProcessState.Sys().(syscall.WaitStatus); ws.Signaled() {
-		return 128 + int(ws.Signal())
+	ws := proxy.Await(cmd, signals)
+	<-followed
+	status := ws.ExitStatus()
+	if ws.Signaled() {
+		status = 128 + int(ws.Signal())
 	}
-	return cmd.ProcessState.ExitCode()
+	if status != 0 {
+		served.WriteNotes(os.Stderr)
+	}
+	if headless {
+		return status
+	}
+	served.Close()
+	return proxy.EndAs(ws)
 }
 
 // serveInbox serves the inbox of the task, unless its local address is there
