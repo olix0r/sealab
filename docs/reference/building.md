@@ -362,6 +362,7 @@ A test that libtest named as running for over 60 seconds and that has no result 
 One more `cargo test` of the crate, with `--skip` for each test that has a result or that hangs, runs the other tests that had no result.
 When that one meets the limit too, the commit fails.
 Test code that does not compile, a test binary that ends before its last line, as at an abort or at an exit in a test, and a limit with no test named each fail the commit with no test.
+A Rust test that starts a test binary must capture its output, because the gate takes the lines of that binary for those of the crate.
 A test that is `ignored` counts in `not_run`, and `Log` names it with its reason.
 The release build of `tether/` leaves out the tests under `cfg(debug_assertions)`, and `docs/reference/testing.md` leaves them for the host.
 The suite has no interface but loopback, so some tests of `tether/` leave out their check of an address of another interface of the host, and count as passed.

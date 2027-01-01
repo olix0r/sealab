@@ -329,9 +329,11 @@ func libtest(out string) (tests []*rustTest, hung []string, cut int) {
 				slow = append(slow, m[1])
 				continue
 			}
+			// The output of a failed test can hold the last line of a binary that
+			// the test started, which ends no other binary.
 			if startLine.MatchString(line) {
 				cut++
-			} else if endLine.MatchString(line) {
+			} else if endLine.MatchString(line) && cut > 0 {
 				cut--
 			}
 		}

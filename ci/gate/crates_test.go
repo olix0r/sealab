@@ -573,6 +573,20 @@ func TestACargoTestWithNoResultFailsTheCommit(t *testing.T) {
 	}
 }
 
+// The output of a failed test can hold the last line of a test binary that it
+// started, and that line does not stand for the end of a later binary.
+func TestANestedLastLineHidesNoBinaryWithNoResult(t *testing.T) {
+	first := "running 1 test\ntest parent ... FAILED\n\nfailures:\n\n---- parent stdout ----\n" +
+		"the child said:\nfailures:\n    parent\n\ntest result: FAILED. 0 passed; 1 failed\n\n" +
+		"failures:\n    parent\n\ntest result: FAILED. 0 passed; 1 failed\n\n"
+	if _, _, cut := libtest(first); cut != 0 {
+		t.Errorf("a whole binary: %d cut", cut)
+	}
+	if _, _, cut := libtest(first + "running 2 tests\n"); cut != 1 {
+		t.Errorf("a binary with no last line after it: %d cut", cut)
+	}
+}
+
 // A test binary that ends with the status of a failed test, and no result, is
 // not hidden by a failed test of another binary.
 func TestABinaryWithNoResultBesideAFailedTestFailsTheCommit(t *testing.T) {
