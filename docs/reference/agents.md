@@ -77,7 +77,7 @@ On each call, the module reads `SEALAB_SOCKET` and uses it when nonempty; otherw
 Unlike the command line, the module does not fall back to the host's socket under `XDG_RUNTIME_DIR`.
 A failed call raises `sealab.Error` with the members `code`, `message`, and `status`, and `str()` formats as `CODE: MESSAGE`.
 If a non-200 response is an object with a nonempty string `code` and a string `message` (as in "Errors" in `docs/realm-contract.md`), the error uses that code, that message, and the HTTP status.
-Any code outside the six codes in "Errors" becomes `internal`, with the message `MESSAGE (code "X")`.
+Any code outside the seven codes in "Errors" becomes `internal`, with the message `MESSAGE (code "X")`.
 A response in a service's own format, such as an Anthropic service error, produces the code `internal`, the entire response as the message, and the HTTP status.
 A status 200 response that is not JSON produces the code `internal` and status 200.
 If the socket does not accept a connection, the error has code `unavailable`, status `None`, and message `cannot reach the socket SOCKET: REASON`.

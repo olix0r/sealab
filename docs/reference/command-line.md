@@ -151,7 +151,7 @@ It does not send `Content-Type` with any other body or with a stream such as a p
 `service call` does not inspect a stream before sending it.
 Neither the body nor the answer has a limit, and `service call` does not hold either, except that inspecting a file keeps only one string, one number, or one run of white space from the file at a time.
 For a non-200 status, `service call` still copies the answer to standard output and exits with status 1.
-Its line on standard error names the status, with the code that the table of `docs/realm-contract.md`, "Errors", gives that status: `invalid_argument` for 400, `not_found` for 404, `already_exists` for 409, and `unavailable` for 503 and for 429.
+Its line on standard error names the status, with the code that the table of `docs/realm-contract.md`, "Errors", gives that status: `invalid_argument` for 400, `permission_denied` for 403, `not_found` for 404, `already_exists` for 409, and `unavailable` for 503 and for 429.
 Any other status has `internal`.
 However, if a non-200 answer has the shape of an error (`docs/realm-contract.md`, "Errors"), `service call` prints it to standard error instead of copying it, whether the Linker or the service wrote it.
 

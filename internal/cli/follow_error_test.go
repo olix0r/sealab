@@ -84,7 +84,7 @@ func TestAFollowEndsAtOnceOnAnErrorThatIsAnAnswer(t *testing.T) {
 	quick(t)
 	for _, e := range []struct{ code, msg string }{
 		{"internal", "the disk is gone"},
-		{"permission_denied", "the realm may not read it"},
+		{"resource_exhausted", "the realm may not read it"},
 		{"invalid_argument", "from is 9, and the output of the task is shorter: it has 3 bytes"},
 		{"not_found", "the Runner has no such task"},
 		{"invalid_argument", "the body is odd"},
@@ -95,8 +95,8 @@ func TestAFollowEndsAtOnceOnAnErrorThatIsAnAnswer(t *testing.T) {
 				sock, calls := followAnswers(t, 0, answers...)
 				code, out, errb := runFollow(t, sock, 3*time.Second, calls)
 				want := "sealab: " + e.code + ": " + e.msg + "\n"
-				if e.code == "permission_denied" {
-					want = "sealab: internal: " + e.msg + " (code \"permission_denied\")\n"
+				if e.code == "resource_exhausted" {
+					want = "sealab: internal: " + e.msg + " (code \"resource_exhausted\")\n"
 				}
 				if code != 1 || int(calls.Load()) != len(answers) || errb != want || out != strings.TrimSuffix(answers[0], body) {
 					t.Errorf("exit %d after %d calls, stdout %q, stderr %q; want stderr %q", code, calls.Load(), out, errb, want)
@@ -258,10 +258,10 @@ func TestTaskOutputWithNoFollowWaitsForAnAnswerPastReconnectFor(t *testing.T) {
 func TestAFollowKeepsTheMessageOfAnAnsweredErrorInJSON(t *testing.T) {
 	quick(t)
 	const msg = "  line  one\nline two  "
-	sock, calls := followAnswers(t, 0, fmt.Sprintf(`{"code":"permission_denied","message":%q}`, msg))
+	sock, calls := followAnswers(t, 0, fmt.Sprintf(`{"code":"resource_exhausted","message":%q}`, msg))
 	code, out, _ := runFollow(t, sock, 3*time.Second, calls, "--json")
 	var e struct{ Code, Message string }
-	if code != 1 || json.Unmarshal([]byte(out), &e) != nil || e.Code != "internal" || e.Message != msg+` (code "permission_denied")` {
+	if code != 1 || json.Unmarshal([]byte(out), &e) != nil || e.Code != "internal" || e.Message != msg+` (code "resource_exhausted")` {
 		t.Errorf("exit %d, stdout %q", code, out)
 	}
 }
@@ -336,8 +336,8 @@ func TestAFollowThatGivesUpReturnsTheLastError(t *testing.T) {
 // code that the service sent. A follow and another command give the same form.
 func TestAnUnknownCodeStaysInTheMessageOfAFollowAndOfAnotherCommand(t *testing.T) {
 	quick(t)
-	const answer = `{"code":"permission_denied","message":"the realm may not read it"}`
-	const want = "sealab: internal: the realm may not read it (code \"permission_denied\")\n"
+	const answer = `{"code":"resource_exhausted","message":"the realm may not read it"}`
+	const want = "sealab: internal: the realm may not read it (code \"resource_exhausted\")\n"
 	sock, calls := followAnswers(t, 0, answer)
 	if code, _, errb := runFollow(t, sock, 3*time.Second, calls); code != 1 || errb != want {
 		t.Errorf("follow: exit %d, stderr %q; want %q", code, errb, want)

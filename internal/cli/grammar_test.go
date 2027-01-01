@@ -28,7 +28,7 @@ var wordRefusals = []refusal{
 	{[]string{"realms"}, `invalid_argument: "realms" is no noun; the noun is realm`, "  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n"},
 	{[]string{"tasks"}, `invalid_argument: "tasks" is no noun; the noun is task`, "  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n"},
 	{[]string{"services"}, `invalid_argument: "services" is no noun; the noun is service`, "  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n"},
-	{[]string{"inference", "--name", "x"}, `invalid_argument: "inference" is no noun; the nouns are realm, task, daemon, volume, service, host, view`, "  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n"},
+	{[]string{"inference", "--name", "x"}, `invalid_argument: "inference" is no noun; the nouns are realm, task, daemon, volume, secret, service, host, view`, "  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n"},
 	{[]string{"--json", "realm", "list"}, `invalid_argument: "--json" comes before a noun`, "  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n"},
 	{[]string{"task", "start", "x"}, `invalid_argument: "sealab task start" is no command; the verb is "run"`, "  sealab task VERB [options] [ARGUMENT]...\n"},
 	{[]string{"task", "logs", "x"}, `invalid_argument: "sealab task logs" is no command; the verb is "output"`, "  sealab task VERB [options] [ARGUMENT]...\n"},
@@ -65,11 +65,12 @@ func TestAMisuseWithJSONIsOneObjectOnStandardOutput(t *testing.T) {
 }
 
 // The parser of every verb takes --json and --realm, and none takes them twice as two
-// realms. The verbs of host and "realm apply" take no --realm.
+// realms. The verbs of host and of secret, and
+// "realm apply", take no --realm.
 func TestEveryVerbTakesJSONAndRealm(t *testing.T) {
 	for noun, verbs := range nouns {
 		for _, v := range verbs {
-			if noun == "host" || noun == "realm" && v.verb == "apply" {
+			if noun == "host" || noun == "secret" || noun == "realm" && v.verb == "apply" {
 				continue
 			}
 			for _, argv := range [][]string{{"--json", "--realm", "x", "--realm=x"}, {"--json", "-r", "x", "-r=x"}} {

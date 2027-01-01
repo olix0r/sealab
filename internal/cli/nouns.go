@@ -24,13 +24,14 @@ type verb struct {
 var nouns = map[string][]*verb{}
 
 // nounOrder is the order of the nouns in the help.
-var nounOrder = []string{"realm", "task", "daemon", "volume", "service", "host", "view"}
+var nounOrder = []string{"realm", "task", "daemon", "volume", "secret", "service", "host", "view"}
 
 func init() {
 	nouns["realm"] = realmVerbs()
 	nouns["task"] = taskVerbs()
 	nouns["daemon"] = daemonVerbs()
 	nouns["volume"] = volumeVerbs()
+	nouns["secret"] = secretVerbs()
 	nouns["service"] = serviceVerbs()
 	nouns["host"] = installVerbs()
 	nouns["view"] = viewVerbs()

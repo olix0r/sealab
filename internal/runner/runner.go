@@ -104,6 +104,8 @@ const (
 	// serveMount is where a task with serve sees the serve directory of its
 	// own realm directory.
 	serveMount = realmMount + "/serve"
+	// secretsMount is where a task with secrets has them.
+	secretsMount = "/secrets"
 
 	// stopGrace is the time that a task has to end after SIGTERM, before
 	// podman kills it. A plain command such as "sleep" never ends on
@@ -415,6 +417,7 @@ type StartInput struct {
 	Tethers      []string          `json:"tethers,omitempty" jsonschema:"The rules of the task's tethers, one in each text: at most 64, each as CheckTethers takes it. The task then has a network that is closed by default and reaches what the tethers lead to, and nothing else. With tethers, network must be absent. When the host has no sealab-tether, a start with tethers is refused and starts nothing. An absent or empty list is no rule."`
 	TetherFor    string            `json:"tether_for,omitempty" jsonschema:"What the task serves, for a reader of a process list on the host: such as the task's realm and its label. The Runner gives the task's sealab-tether at most 128 bytes of it, each that is no printable ASCII as \"?\", and decides nothing by it. When absent, the process list names no realm and no task."`
 	Serve        bool              `json:"serve,omitempty" jsonschema:"When true, the task has the directory serve of its own realm directory at /run/sealab/serve, read-write, so that it can bind a unix socket there that the host can reach. The directory serve must exist, and be no link, in the realm directory of the task; if it is not a directory, Start answers invalid_argument and starts nothing. When absent or false, the task has no such mount."`
+	Secrets      bool              `json:"secrets,omitempty" jsonschema:"When true, the task has the directory secrets of its own realm directory at /secrets, read-only, and podman gives each file in it to the user of the image. The directory secrets must exist, and be no link, in the realm directory of the task; if it is not a directory, Start answers invalid_argument and starts nothing. A working directory of the task is not at or below /secrets. When absent or false, the task has no /secrets of sealab."`
 	Sandbox      bool              `json:"sandbox,omitempty" jsonschema:"When true, the task runs under gVisor's runsc, and does not call the host's kernel directly. The Runner chooses each flag of runsc. The task uses gVisor's own network stack, with a tether, with a network word, and with neither. With neither, the task has a loopback interface alone. With sandbox, devices must be absent. When the Runner has no path for runsc, a start with sandbox is refused and starts nothing. When absent or false, the task runs as a container on the host's kernel."`
 	Listen       bool              `json:"listen,omitempty" jsonschema:"When true, the Runner binds the task's socket before the unit starts, and gives the unit the listening socket. The socket is a unix seqpacket socket, task.sock in the realm directory of the task, with mode 0600. The task's sealab-tether gets it as the descriptor that the variable SEALAB_TETHER_SERVE states, and binds nothing: it takes the delivery of the task's connection there, as sealab.olix0r.net/connect/v1 has it. The task is then attached: what it writes also goes to that connection, which gives it its standard input, and it gets SIGTERM when the connection ends. When absent, no one is attached to the task."`
 }
@@ -1278,7 +1281,12 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 		return startOutput{}, err
 	}
 	if in.Serve {
-		if err := r.checkServeDir(in.ID); err != nil {
+		if err := r.checkOwnDir(in.ID, serveDir); err != nil {
+			return startOutput{}, err
+		}
+	}
+	if in.Secrets {
+		if err := r.checkOwnDir(in.ID, secretsDir); err != nil {
 			return startOutput{}, err
 		}
 	}
@@ -2128,6 +2136,11 @@ func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
 	if in.Serve {
 		argv = append(argv, "--volume="+filepath.Join(r.realmDir(in.ID), serveDir)+":"+serveMount+":rw")
 	}
+	if in.Secrets {
+		// The Linker gives each file to the user that runs it. U has podman
+		// give them to the user of the image, who alone then reads them.
+		argv = append(argv, "--volume="+filepath.Join(r.realmDir(in.ID), secretsDir)+":"+secretsMount+":ro,U")
+	}
 	image := in.Image
 	if in.Config != nil {
 		image = in.Config.ID
@@ -2150,21 +2163,25 @@ func (r *Runner) checkRealmDir(id string) error {
 // in, inside its realm directory.
 const serveDir = "serve"
 
-// checkServeDir answers invalid_argument unless serve is a directory, and no
+// secretsDir is the name of the directory of a task's secrets, inside its
+// realm directory.
+const secretsDir = "secrets"
+
+// checkOwnDir answers invalid_argument unless name is a directory, and no
 // link, in the realm directory of id. It opens each step with O_NOFOLLOW, so
-// that a link in place of the realm directory or of serve leads nowhere.
-func (r *Runner) checkServeDir(id string) error {
-	refuse := service.Errorf(service.InvalidArgument, "the directory %s of the realm directory of %s does not exist or is not a directory", serveDir, id)
+// that a link in place of the realm directory or of name leads nowhere.
+func (r *Runner) checkOwnDir(id, name string) error {
+	refuse := service.Errorf(service.InvalidArgument, "the directory %s of the realm directory of %s does not exist or is not a directory", name, id)
 	realm, err := unix.Open(r.realmDir(id), unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return refuse
 	}
 	defer unix.Close(realm)
-	serve, err := unix.Openat(realm, serveDir, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	dir, err := unix.Openat(realm, name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return refuse
 	}
-	unix.Close(serve)
+	unix.Close(dir)
 	return nil
 }
 

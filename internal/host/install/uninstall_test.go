@@ -102,3 +102,28 @@ func TestUninstallRefuses(t *testing.T) {
 		}
 	}
 }
+
+// The key of the store of secrets is in the runtime directory in clear text. The
+// uninstall removes it after the Linker stopped.
+func TestUninstallRemovesTheKeyOfTheStore(t *testing.T) {
+	f := installed(t)
+	key := filepath.Join(f.h.RuntimeDir, "sealab", "key", "store")
+	if err := os.MkdirAll(filepath.Dir(key), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	put(t, key, "made-up-key", 0o600)
+	if _, err := f.uninstall(true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(key); err != nil {
+		t.Errorf("a dry run: %v", err)
+	}
+	f.steps = nil
+	if _, err := f.uninstall(false); err != nil {
+		t.Fatal(err)
+	}
+	stop, remove := slices.Index(f.steps, "systemctl --user stop "+linkerService), slices.Index(f.steps, "remove "+key)
+	if _, err := os.Lstat(key); err == nil || stop < 0 || remove < stop {
+		t.Errorf("the key: %v, the steps %q", err, f.steps)
+	}
+}

@@ -85,6 +85,14 @@ func (h *Host) Uninstall(ctx context.Context, dry bool) ([]string, error) {
 			return nil, err
 		}
 	}
+	// The unit of the Linker decrypts the key of the store of secrets there,
+	// in clear text, and memory keeps it until a reboot.
+	key := filepath.Join(h.RuntimeDir, "sealab", "key", "store")
+	if _, err := os.Lstat(key); err == nil {
+		if err := step("remove "+key, func() error { return os.Remove(key) }); err != nil {
+			return nil, err
+		}
+	}
 	return h.left(filepath.Join(filepath.Dir(h.Exe), "sealab-tether")), nil
 }
 
@@ -93,6 +101,7 @@ func (h *Host) left(tether string) []string {
 	state := filepath.Join(h.StateHome, "sealab")
 	return []string{
 		"the records of the realms and tasks in " + filepath.Join(state, "state"),
+		"the store of secrets, when the host has one, in " + filepath.Join(state, "state", "secrets"),
 		"what tasks printed in " + filepath.Join(state, "output"),
 		"the telemetry store in " + filepath.Join(state, "services"),
 		"the volumes of realms in podman: podman volume ls --filter label=sealab.realm",

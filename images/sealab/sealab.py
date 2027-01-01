@@ -86,6 +86,7 @@ _SYSTEM_NAMES = ("sealab.realm", "sealab.task", "sealab.volume", "sealab.telemet
 # reads any other code as internal.
 _STATUS = {
     "invalid_argument": 400,
+    "permission_denied": 403,
     "not_found": 404,
     "already_exists": 409,
     "internal": 500,

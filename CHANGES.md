@@ -10,6 +10,39 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: a secret that the host stores encrypted can go to a task and to a daemon
+
+### New
+
+The host can keep a store of secrets, which is encrypted on disk, and its commands work on the host alone.
+`sealab secret set NAME` reads a value from standard input and stores it, `list` prints the names, and `remove` removes a secret.
+At a terminal, `sealab secret set` reads one line of at most 4094 bytes, and refuses a longer one with `invalid_argument`.
+Give a longer value on standard input from a file.
+A name is a path, such as `sealab/git/main`, and is a secret or a directory, and never both.
+`sealab task run` and `sealab daemon new` take `--secret NAME[=SOURCE]`, from the host alone.
+The task has the secret, or the directory SOURCE, at `/secrets/NAME`, read-only and in memory, and a task without the option has no `/secrets`.
+A realm with a daemon or a task that has a secret is locked, and so is each realm below it.
+A task can look at a locked realm, read output, stop and remove, and nothing else there.
+No task can lend a volume that a locked realm has.
+A call that the lock refuses gets the new code `permission_denied`.
+Above a locked realm, a task gets it too for a change that reaches that realm, such as a bind below a name that the realm holds.
+`sealab host uninstall` removes the decrypted key of the store from the runtime directory.
+`sealab secret recovery` makes a recovery key and shows it once, at a terminal.
+`sealab secret recover` opens the store with that key after the TPM is cleared, or on another host that has a copy of the store.
+`docs/reference/volumes.md`, "A secret that the host stores", has the steps and the limits.
+
+### Do
+
+Nothing, when you use no secret.
+To use secrets, run `sealab host install` again, or switch the Nix module, because the unit of the Linker changes.
+The host needs a TPM.
+Then run `sealab secret set NAME`, and `sealab secret recovery`, and keep the recovery key away from the host.
+
+### Going back
+
+An older sealab gives no task a `/secrets`, and locks no realm.
+Before you go back, remove each daemon that has a secret.
+
 ## 2027-01-01: the gate runs the Rust tests of the tether and the bridge
 
 ### New

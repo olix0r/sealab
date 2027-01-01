@@ -241,6 +241,9 @@ type linkerFlags struct {
 	realms, state string
 	// telemetry is the socket of the telemetry service, or empty for none.
 	telemetry string
+	// secretKey is the file with the key of the store of secrets, or empty
+	// for none.
+	secretKey string
 	// runner is the Runner's socket, which serves both of its services.
 	runner                         string
 	maxRealms, maxStarts, maxConns int
@@ -286,6 +289,7 @@ func parseLinker(args []string, stdout, stderr io.Writer) (linkerFlags, error) {
 	fs.StringVar(&f.state, "state", "", "the directory of the records from which the Linker rebuilds its realms at start; not in the realms directory")
 	fs.StringVar(&f.telemetry, "telemetry", "", "the unix socket of the telemetry service, which serves "+linker.TelemetryWritePath+" and "+linker.TelemetryReadPath+" of the realm "+linker.SystemRealm+"; the Linker sends its own records there from its start; without it, the realm holds neither name")
 	fs.StringVar(&f.runner, "runner", "", "the Runner's unix socket")
+	fs.StringVar(&f.secretKey, "secret-key", "", "the file that holds the key of the store of secrets, which the unit decrypts before the start; the file need not be there; without the flag, no secret can be set")
 	fs.IntVar(&f.maxRealms, "max-realms", linker.DefaultMaxRealms, "the greatest number of live realms and tasks, below the root; a New, a Run or a Spawn past it is refused; at most "+strconv.Itoa(runner.MaxListTasks-linker.DefaultMaxEnded))
 	fs.IntVar(&f.maxStarts, "max-starts", linker.DefaultMaxStarts, "the greatest number of starts in flight; a New, a Run or a Spawn past it is refused")
 	fs.IntVar(&f.maxConns, "max-connections", linker.DefaultMaxConnections, "the greatest number of open connections to one realm socket, the root's included, counted for each realm apart; a connection past it gets unavailable and is closed")
@@ -327,6 +331,7 @@ func startLinker(f linkerFlags, log *slog.Logger) (*linker.Linker, error) {
 		RealmDir:       f.realms,
 		SocketDir:      filepath.Dir(f.socket),
 		StateDir:       f.state,
+		SecretKey:      f.secretKey,
 		Log:            log,
 		MaxRealms:      f.maxRealms,
 		MaxStarts:      f.maxStarts,

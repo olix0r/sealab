@@ -328,6 +328,19 @@ func TestAPICallPassesAnErrorOfTheFormatThatHasACode(t *testing.T) {
 	}
 }
 
+// An answer of status 403 that is not an error in the shape gets the code that
+// the contract gives the status.
+func TestAPICallGivesAStatus403ItsCode(t *testing.T) {
+	r := rawRealm(t, func(w http.ResponseWriter) {
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, "no")
+	})
+	code, out, errb := runAt(r.sock, "service", "call", "demo.Raw/Bytes")
+	if code != 1 || out != "no" || !strings.HasPrefix(errb, "sealab: permission_denied: ") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+}
+
 // An answer other than 200 that is not JSON reaches standard output as it
 // arrives, before it has ended.
 func TestAPICallCopiesAnErrorThatIsNotJSONAsItArrives(t *testing.T) {

@@ -57,6 +57,7 @@ var nounLines = map[string]string{
 	"task":    "Run tasks in a realm, and read what they printed.",
 	"daemon":  "A daemon is a standing order to run a task.",
 	"volume":  "Make, show and remove the volumes of the host and of realms.",
+	"secret":  "Keep the secrets of the host, which a task that the host starts can have.",
 	"service": "List the services that a realm holds, and call them.",
 	"host":    "Set sealab up on a host.",
 	"view":    "Watch one thing in a terminal or a pane of Rex, or print its rows.",
@@ -71,7 +72,7 @@ func firstLine(help string) string {
 // commonOptions are the options that the top help and the help of a noun give,
 // each with its text. A line break in a text starts a line under its first.
 var commonOptions = []struct{ option, text string }{
-	{"--json", "print the result as JSON; each verb of realm, task,\ndaemon, volume, service and host takes it, as does\nversion, each verb of view takes it with --open or\nalone, but view output and top with --open only;\ntask output and calls to endpoints without schemas\ncopy their streams unchanged"},
+	{"--json", "print the result as JSON; each verb of realm, task,\ndaemon, volume, secret, service and host takes it,\nas does version, each verb of view takes it with --open or\nalone, but view output and top with --open only;\ntask output and calls to endpoints without schemas\ncopy their streams unchanged"},
 	{"-r, --realm NAME", "the verbs of realm but apply, of task, daemon,\nvolume and service, and view task, view realm,\nview output, view service, view usage and top\naccept it"},
 	{"-h, --help", "print this help"},
 }
@@ -495,6 +496,10 @@ Options:
                     given more than once. The task can then write on its root,
                     which is on the host's disk and under no limit
   --env KEY=VALUE   an environment variable of the task; not for a secret
+  --secret NAME[=SOURCE]
+                    on the host, give the task the secret, or the directory of
+                    secrets, SOURCE at /secrets/NAME; NAME alone is its own
+                    SOURCE; may be given more than once
   --workdir PATH    the directory where the task starts, in place of its realm's
   --serve NAME      serve NAME while the task runs: without --local, NAME is
                     then a name of the realm. Its calls reach the socket that
@@ -572,6 +577,10 @@ Options:
                     given more than once
   --env KEY=VALUE   an environment variable of each task of the daemon; not for
                     a secret
+  --secret NAME[=SOURCE]
+                    on the host, give each task the secret, or the directory of
+                    secrets, SOURCE at /secrets/NAME, as "sealab task run"
+                    does; may be given more than once
   --workdir PATH    the directory where each task starts, in place of its
                     realm's
 ` + jsonOptions
@@ -927,6 +936,89 @@ Options:
   --json            print the volume as JSON
 ` + helpOption
 
+	secretSetHelp = `Store a secret, which the host keeps encrypted on disk.
+
+The command reads the value from standard input, and stores each byte as it
+comes. At a terminal, it reads one line of at most 4094 bytes and shows nothing.
+It takes no value as an argument. A value has at most 65536 bytes.
+
+NAME is a path, such as sealab/git/main. A name is a secret or a directory of
+secrets, and never both. A new value replaces the old one, and the next start of
+a task has it.
+
+The first "sealab secret set" makes the store. Its key is encrypted by the TPM
+and the key of the host, so the host needs a TPM.
+
+Examples:
+  sealab secret set sealab/git/main <key-file
+
+Usage:
+  sealab secret set [options] NAME
+
+Options:
+  --json            print the answer as JSON
+` + helpOption
+
+	secretListHelp = `List the names of the secrets.
+
+No command gives a value.
+
+Examples:
+  sealab secret list
+
+Usage:
+  sealab secret list [options]
+
+Options:
+  --json            print the names as JSON
+` + helpOption
+
+	secretRemoveHelp = `Remove a secret.
+
+A task that runs keeps what it has. The next start that names the secret fails.
+
+Examples:
+  sealab secret remove sealab/git/main
+
+Usage:
+  sealab secret remove [options] NAME
+
+Options:
+  --json            print the answer as JSON
+` + helpOption
+
+	secretRecoveryHelp = `Make a recovery key of the store, and show it once.
+
+The recovery key opens the store on another host, or after the TPM is cleared,
+with "sealab secret recover". A new one replaces the one before. The command
+shows it only when standard output is a terminal, so that no agent and no log
+gets it. Keep it away from the host.
+
+Examples:
+  sealab secret recovery
+
+Usage:
+  sealab secret recovery [options]
+
+Options:
+  --json            print the key as JSON
+` + helpOption
+
+	secretRecoverHelp = `Open the store with its recovery key.
+
+The command reads the recovery key from standard input, and encrypts the key of
+the store for this host.
+
+Examples:
+  sealab secret recover
+
+Usage:
+  sealab secret recover [options]
+
+Options:
+  --json            print the answer as JSON
+` + helpOption
+
 	volumeListHelp = `List volumes.
 
 Each row has the volume, its owner, and the realms directly below the owner
@@ -1069,8 +1161,10 @@ The guide to work in a realm: sealab skill
 
 The command stops and removes sealab-runner.container, sealab-linker.container
 and sealab-telemetry.container, and sealab-svc-sealab.telemetry.write.container
-of an earlier version, and no other unit. It then prints what it leaves, and
-where: the records, the volumes, the images, the keys and the programs. It
+of an earlier version, and no other unit. It also removes the key of the store
+of secrets that the Linker's unit decrypted. It then prints what it leaves, and
+where: the records, the store of secrets, the volumes, the images, the keys and
+the programs. It
 refuses while a task of a realm runs, and names the realm: wait for the task, or
 stop it with "sealab task stop". Stop the daemon of a daemon's task with
 "sealab daemon stop". It refuses a unit file of one of these names that

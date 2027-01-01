@@ -185,6 +185,7 @@ Without REALM, on the host too: `+"`--bind PATH=./REALM/.../SERVED`"+` adds, and
 `+"`sealab realm unbind REALM --image WORD`"+` takes one thing away.
 `+"`sealab realm apply FILE`"+` applies JSON, exact in stated realms; `+"`--replace`"+` replaces daemons; `+"`--print`"+` writes one, `+"`--check`"+` compares.
 Keep no secret in --env: the record holds it.
+A realm with a host's --secret is locked: permission_denied.
 A task's --env and --workdir win; a realm below gets neither.
 The working directory is absolute, not below /tmp, /var/tmp, /run or /dev. `+"`sealab task run`"+` refuses one in a volume unless it exists there.
 A top-level realm defaults to 2G memory, 512 processes; a nested one has none unless given, and counts against each above.

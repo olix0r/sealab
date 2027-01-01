@@ -150,7 +150,26 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 		l.mu.Unlock()
 		return realmOutput{}, noRealm(in.Realm)
 	}
-	ch, err := l.planBind(x, b, in, vols)
+	if err := l.checkLockLocked(caller, x); err != nil {
+		l.mu.Unlock()
+		return realmOutput{}, err
+	}
+	// plan is planBind with the refusals of the lock.
+	plan := func() (change, error) {
+		ch, err := l.planBind(x, b, in, vols)
+		if err == nil {
+			err = l.checkLockedChangeLocked(caller, ch.held)
+		}
+		if err == nil {
+			err = l.checkImagesLocked(caller, x, ch.rec.Images)
+		}
+		// Sandbox is the one limit that a realm below has from above.
+		if err == nil && x.rec.Sandbox != ch.rec.Sandbox {
+			err = l.checkSandboxLocked(caller, x, ch.rec.Sandbox)
+		}
+		return ch, err
+	}
+	ch, err := plan()
 	if err != nil {
 		l.mu.Unlock()
 		return realmOutput{}, err
@@ -172,7 +191,10 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 		}
 		again, err := change{}, error(nil)
 		if limitErr == nil {
-			again, err = l.planBind(x, b, in, vols)
+			// The lock too: a secret can have come since.
+			if err = l.checkLockLocked(caller, x); err == nil {
+				again, err = plan()
+			}
 		}
 		if limitErr != nil || err != nil || limitInput(x, again.rec) != limitInput(x, ch.rec) {
 			l.mu.Unlock()
@@ -275,6 +297,11 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 	case x != nil && x.closing:
 		return errClosed
 	}
+	if x != nil {
+		if err := l.checkLockLocked(caller, x); err != nil {
+			return err
+		}
+	}
 	id, rec, set := RootRealm, l.rootRec, l.root.held
 	var source *held
 	// The refusals and the count read the daemons that are starting too; the
@@ -348,6 +375,11 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 	part := ""
 	if x != nil {
 		part = x.part
+		h := set.load()
+		next := map[*child]*held{x: newHeldSet(bound, h.heldWords, h.volumes...).load()}
+		if err := l.checkLockedChangeLocked(caller, next); err != nil {
+			return err
+		}
 	}
 	if err := l.commitOwn(x, rec, bound, below); err != nil {
 		return err

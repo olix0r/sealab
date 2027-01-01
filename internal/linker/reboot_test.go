@@ -29,7 +29,8 @@ func reboot(t *testing.T, fr *fakeRunner, dir string) {
 		t.Fatal(err)
 	}
 	for _, e := range es {
-		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+		// A task's directory of secrets bars its owner from a removal.
+		if err := removeDir(filepath.Join(dir, e.Name())); err != nil {
 			t.Fatal(err)
 		}
 	}

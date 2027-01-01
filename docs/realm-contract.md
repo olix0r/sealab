@@ -55,7 +55,7 @@ The format of a body, the format of an answer and a service's errors are that se
 ## The socket
 
 - Each task that runs has one unix socket, and no other task can see it. A realm has no socket, because no process is in it; a task that ended has none either.
-- Each realm and each task has its own directory on the host. A task's directory holds its socket, the directory `serve` when the task serves a name, and the socket `task.sock`, with mode 0600, when an ask of `/sys/task/Run` started the task, and nothing else. A realm's directory and a daemon's hold nothing, and each reserves its id.
+- Each realm and each task has its own directory on the host. A task's directory holds its socket, the directory `serve` when the task serves a name, the directory `secrets` when its start gave a secret ("A secret on a task"), and the socket `task.sock`, with mode 0600, when an ask of `/sys/task/Run` started the task, and nothing else. A realm's directory and a daemon's hold nothing, and each reserves its id.
 - A task's container mounts its directory, read-only, at `/run/sealab`. The socket is then at `/run/sealab/sealab.sock`.
   A task that its caller starts with `serve` also has the directory `serve` of its own directory, read-write, at `/run/sealab/serve`, and no other task has it.
   The directory `serve` must be a directory, and no link, in the task's own directory; the Runner refuses a start otherwise.
@@ -880,6 +880,7 @@ It takes the member `unbind` too, alone or with `realm`, and "A removal from a r
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
 A change does not end a connection that the Linker handed to a server: the client keeps that server ("What the Linker does").
 
+- The lock of a realm with a secret comes before these rules: a call of a task that it refuses gets `permission_denied` ("A secret on a task").
 - A call whose result differs from the realm only in added binds, added words of images, networks and devices and added tethers is taken at any time, and reaches a running task as before, but for a bind that the next point names.
   A path is added when each path that the realm held keeps its text.
   A longer bind of a tether that takes a path from a shorter one adds no path, unless the text is the same.
@@ -1390,6 +1391,54 @@ The Linker binds `/NAME=./NAME` in the daemon's realm for each, and with `local`
   It sends no message to a person when its tasks fail.
   A caller that needs either reads `ShowDaemon`, and `Show` and `Wait` of its task.
 
+## A secret on a task
+
+The host keeps a store of secrets, encrypted on its disk (`docs/reference/volumes.md`, "A secret that the host stores").
+A name of a secret is a path of one to 8 parts, at most 256 bytes, such as `sealab/git/main`.
+Each part has ASCII letters, digits, `.`, `_` or `-`, does not start with `.`, and has at most 64 bytes.
+A name is a secret or a directory of secrets, and never both.
+
+`Run`, `Spawn` and `NewDaemon` take `secrets`, a list of `NAME[=SOURCE]`.
+NAME is one part, SOURCE is a secret or a directory, and with no SOURCE it is NAME.
+Only the host gives it: a call of a task that holds it gets `permission_denied`.
+A start takes at most 16, with at most 64 files and 1 MiB together, and a value has at most 65536 bytes.
+
+- The task has each at `/secrets/NAME`, read-only and in memory.
+  A secret is a file of mode 0400, and a directory has mode 0500 with such files.
+  The user of the image owns them.
+  A task with no `secrets` has no `/secrets` from sealab.
+  A working directory at or below `/secrets` gets `invalid_argument`.
+- Each start of a daemon reads the values anew.
+  A value does not change under a task that runs.
+- A record and `Show` have each `NAME=SOURCE`, and never a value.
+- The Linker removes the files when the task ends, and at its start those of each task that is gone.
+- A start that names a secret gets `not_found` when the store does not hold it, `unavailable` when the host has no store or the store is not open, and `internal` when the secret is damaged.
+  Every other start works.
+
+A realm is **locked** while a daemon of it, in any state, or a task of it that has not ended, has a secret.
+Each realm below a locked realm is locked too.
+The host passes the lock.
+No task does, not even a task of the locked realm.
+
+A task can look at a locked realm, read output, and stop and remove what is in it.
+Each of these calls of a task gets `permission_denied`:
+
+- `Bind` of a locked realm, with `unbind` or without, and with a realm or without;
+- `New` of a realm below a locked realm;
+- `Run`, `Spawn`, `NewDaemon` and `StartDaemon` in a locked realm;
+- `New` of a volume that a locked realm would own;
+- `New` or `Bind` of any realm that would lend it a volume that a locked realm has or owns, or a part of it, or a part around it;
+- `Bind` of a realm above a locked realm that changes what the locked realm holds, such as an image word, or which image a task of one of its words runs, or that adds, changes or takes away a bind that one of its names, or a path below one, takes on the way up, or that takes it out of `sandbox` or puts it under it.
+
+A realm that held a volume before the secret came keeps it, and can be bound again with the same volume.
+What a task made in the realm before the secret came stays: a daemon, a task, a realm below, a variable or an image word.
+Give a secret to a daemon in a realm that the host made, or that the host examined.
+A daemon that a task makes in another place has no secret.
+A task above can put its own server in the place of a daemon, for a name that a bind of its own leads to, so the lock protects the value and not what a caller of the name reaches.
+
+The calls of the store are on the host's socket alone, at `/sealab.secret`.
+No set holds that path, and no bind leads to it, so no realm can be given them.
+
 ## A reboot
 
 - A realm's record is on the disk, and it is what is true.
@@ -1504,13 +1553,14 @@ Five service names are read as five of the paths:
 | `sealab task list`, `show`, `wait`, `output`, `stop`, `remove` | `/sys/task/List`, `Show`, `Wait`, `Output`, `Stop`, `Remove` |
 | `sealab daemon new` | `/sys/task/NewDaemon` |
 | `sealab daemon list`, `show`, `stop`, `start`, `remove` | `/sys/task/ListDaemons`, `ShowDaemon`, `StopDaemon`, `StartDaemon`, `RemoveDaemon` |
+| `sealab secret set`, `list`, `remove`, `recovery`, `recover` | calls of the store on the host's socket, which no realm holds ("A secret on a task") |
 | `sealab volume new` | `/sys/volume/New` |
 | `sealab volume list`, `show`, `remove` | `/sys/volume/List`, `Show`, `Remove` |
 
 - `sealab task output` requests each stream separately.
   It asks again for a stream after `unavailable`, and with `--follow` after a cut.
   After both Output calls succeed, `sealab task output` calls `/sys/task/Show` with the same task reference.
-- A realm that holds `/sys/realm` lets its tasks make realms below it, and see, bind and remove every realm below it, whichever of its tasks made it.
+- A realm that holds `/sys/realm` lets its tasks make realms below it, and see, bind and remove every realm below it, whichever of its tasks made it, but for what the lock of a realm with a secret refuses ("A secret on a task").
   A realm that holds `/sys/task` lets its tasks run tasks and see them.
 - Every endpoint of the task service needs a path of the caller that leads to it, and so does every endpoint of the realm service ("The system's paths"). A call of a service that the caller does not hold answers `not_found`, as for any path that the caller does not hold.
 - A task whose realm holds `/sys/service` asks about itself in `/sys/service/List`: the member `realm` of the answer gives the name of the realm that it is in, from the host down, its own id, the limits that bind it, and the names of the volumes that its realm owns.
@@ -1963,6 +2013,7 @@ In an error answer of the Linker, of package `service` and of `sealab.serve`, a 
 | Code | HTTP status | Meaning |
 | --- | --- | --- |
 | `invalid_argument` | 400 | The request is malformed. |
+| `permission_denied` | 403 | The caller's place bars the call ("A secret on a task"). Only the Linker gives it. |
 | `not_found` | 404 | The realm holds no such path, the path of an ask is a set, or the service has no such endpoint, or no such object in the scope of the call. |
 | `already_exists` | 409 | The object that a call would make exists. |
 | `internal` | 500 | The service failed. |
@@ -1971,7 +2022,7 @@ In an error answer of the Linker, of package `service` and of `sealab.serve`, a 
 
 A service uses `unknown` only for an endpoint that states it.
 
-These six codes and their statuses are borrowed from the Connect protocol.
+These seven codes and their statuses are borrowed from the Connect protocol.
 A service in the convention uses no other code. A client treats a code that it does not know as `internal`.
 
 ## A call that waits
@@ -1984,7 +2035,7 @@ A service may hold a call open until something changes or a time passes, and the
 
 These endpoints wait:
 
-- `/sys/task/Wait` takes a task and `timeout_seconds`, at most 60, and answers as `Show` does, without `args`, `env`, `workdir`, `serve`, `local` and `tethers`: at once when the task has ended, and else when the time passes. A state of `starting` or `running` in the answer says that the time passed first.
+- `/sys/task/Wait` takes a task and `timeout_seconds`, at most 60, and answers as `Show` does, without `args`, `env`, `workdir`, `serve`, `local`, `tethers` and `secrets`: at once when the task has ended, and else when the time passes. A state of `starting` or `running` in the answer says that the time passed first.
 - The Runner's `Wait`, which the Linker alone calls, takes a cursor, which the client copies from the last answer, and answers with the events after it and the next cursor. A cursor is opaque to the client. The answer counts the events that the Runner dropped since the cursor, when its log was too short; a client that sees a number above zero reads the full state again.
 
 ## A stream

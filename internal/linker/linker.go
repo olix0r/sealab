@@ -18,6 +18,7 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/secrets"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -199,6 +200,10 @@ type Config struct {
 	// outside RealmDir, so that no task sees a record. New makes it when it
 	// is absent, and sets its mode to 0700.
 	StateDir string
+	// SecretKey is the path of the key of the store of secrets, which the
+	// unit of the Linker decrypts before its start. It is an absolute path. An
+	// empty one says that the unit is from before the store.
+	SecretKey string
 	// Log receives the log lines. A nil Log discards them.
 	Log *slog.Logger
 	// MaxRealms caps the live realms and tasks, below the root: the realms,
@@ -264,6 +269,10 @@ type Config struct {
 // Linker owns the realms and the tasks. It serves the root realm through
 // Root, and each task on its own socket.
 type Linker struct {
+	// secrets is the store of secrets in the state directory, and secretKey
+	// the path of its key, or "" for a unit from before the store.
+	secrets   *secrets.Store
+	secretKey string
 	// system holds the realm sys, the realms below it and their servers, which
 	// makeSystem makes. rootBinds are the binds of systemBinds that the root
 	// holds. Neither changes after New.
@@ -682,6 +691,8 @@ func New(cfg Config) (*Linker, error) {
 	}
 	log := cmp.Or(cfg.Log, slog.New(slog.DiscardHandler))
 	l := &Linker{
+		secrets:   secrets.New(filepath.Join(state, secretStoreDir)),
+		secretKey: cfg.SecretKey,
 		read:      cfg.Read,
 		resolve:   paths.Resolve,
 		runner:    cfg.Runner,
@@ -752,6 +763,7 @@ func New(cfg Config) (*Linker, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	l.stopWatch = cancel
+	l.openSecrets()
 	if err := l.restore(); err != nil {
 		// Close stops serving what the restore served, and removes
 		// nothing.
@@ -759,6 +771,7 @@ func New(cfg Config) (*Linker, error) {
 		l.Close()
 		return nil, fmt.Errorf("linker: %w", err)
 	}
+	l.sweepSecrets()
 	if cfg.noWatch {
 		close(l.watched)
 	} else {

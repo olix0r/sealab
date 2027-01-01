@@ -300,7 +300,7 @@ func (l *Linker) startDaemonTask(d *child) {
 		l.mu.Unlock()
 		return
 	}
-	in := runInput{Image: d.rec.Word, Network: d.rec.Network, Devices: d.rec.DeviceWords, Args: d.rec.Args, Env: maps.Clone(d.rec.Env), Workdir: d.rec.Workdir}
+	in := runInput{Image: d.rec.Word, Network: d.rec.Network, Devices: d.rec.DeviceWords, Args: d.rec.Args, Env: maps.Clone(d.rec.Env), Workdir: d.rec.Workdir, Secrets: d.rec.Secrets}
 	l.mu.Unlock()
 	// Each start is a trace of its own, which the Linker chose.
 	next, _ := service.NextHop(nil)
@@ -361,7 +361,7 @@ func (l *Linker) dropSharedServe(d *child) bool {
 		}
 	}
 	// A directory of a mode that bars the Linker would fail the removal.
-	emptyServeDir(d.dir)
+	emptyDirIn(d.dir, serveName)
 	if err := os.RemoveAll(shared); err != nil {
 		l.log.Warn("the Linker could not remove the directory serve of a daemon; a restart tries again", slog.String("realm", d.id), slog.String("name", d.part), slog.Any("error", err))
 	}
@@ -436,6 +436,7 @@ type daemonNewInput struct {
 	Serve   []string          `json:"serve,omitempty" jsonschema:"The names that the daemon serves. Each is a label, which is a lower-case letter, then lower-case letters, digits or -, with a letter or a digit last, of at most 63 bytes. The earlier form is still read: a service name, as a realm's names are, of at most 84 bytes. A name appears once, and is not one that the maker bound in the daemon's realm, one that a bind of the realm is below, an inward name of the realm that has a target, or a name that another daemon or a task of the realm serves; with local, only the last of these is checked. Without local, the realm that the daemon is in binds each name, /NAME to ./NAME: its tasks call it, and it may lend it to the realms below it. NewDaemon is refused with already_exists when the realm holds /NAME or a path below it. Each task of the daemon binds a unix socket at /run/sealab/serve/NAME.sock for each name, with mode 0666, and the system calls that socket. serve and cron together are refused. Absent: the daemon serves no name."`
 	Local   bool              `json:"local,omitempty" jsonschema:"true makes the names of serve local: the daemon serves ./NAME, and the system makes no bind of it, so no task of the realm calls it until the realm or its maker binds ./NAME. A name that the realm still holds with nothing that serves it is a bind to ./NAME, and reaches the daemon. Its maker reaches it by the path ./REALM/NAME. true with no serve is refused. Absent or false: the realm binds each name."`
 	Cron    string            `json:"cron,omitempty" jsonschema:"A schedule in UTC, as cron has it: five fields separated by spaces, minute (0 to 59), hour (0 to 23), day of the month (1 to 31), month (1 to 12) and day of the week (0 to 6, 0 is Sunday), such as 0 3 1 * * for 03:00 UTC on the first of each month. A field is a number, *, a list with commas, a range with -, or a step with / after * or a range. There are no names, no @ forms and no sixth field. When both day fields do not begin with *, a time matches when either day field matches. With cron, the daemon starts no task at once, and starts one at each time that the expression matches. Absent: the daemon starts a task at once, and each time that its task has ended."`
+	Secrets []string          `json:"secrets,omitempty" jsonschema:"The secrets that each task of the daemon has, as Spawn takes them. Each start reads them anew, so a new value reaches the next task. Only the host gives them: a task that does gets permission_denied."`
 }
 
 type daemonInput struct {
@@ -483,6 +484,7 @@ type daemonOutput struct {
 	LastEndedAt  time.Time         `json:"last_ended_at,omitzero" jsonschema:"When the system learned that the last run ended, as RFC 3339 text."`
 	MemoryBytes  *uint64           `json:"memory_bytes,omitempty" jsonschema:"The resident memory of the processes of the daemon now, in bytes, with the tasks that run in it: as the kernel counts it for the daemon's slice. Only Show with usage gives it. Absent when the host gives none, with no error."`
 	CPUUsec      *uint64           `json:"cpu_usec,omitempty" jsonschema:"The processor time that the daemon's runs have used, in microseconds, since the daemon was made, as the kernel counts it for the daemon's slice. Only Show with usage gives it. Absent when the host gives none, with no error."`
+	Secrets      []string          `json:"secrets,omitempty" jsonschema:"The secrets that each task of the daemon has, each NAME=SOURCE, and never a value. Absent when the daemon has none."`
 }
 
 type daemonListOutput struct {
@@ -542,6 +544,9 @@ func (l *Linker) daemonNamed(caller *child, ref, realm string, own bool) (*child
 
 // newDaemon makes a daemon for caller. See NewDaemon.
 func (l *Linker) newDaemon(ctx context.Context, caller *child, in daemonNewInput) (daemonOutput, error) {
+	if err := checkSecretsCaller(caller, in.Secrets); err != nil {
+		return daemonOutput{}, err
+	}
 	if !validNamePart(in.Name) {
 		return daemonOutput{}, service.Errorf(service.InvalidArgument, "%q is not a daemon's name: a lower-case letter, then lower-case letters, digits or \"-\", at most %d bytes", in.Name, maxNamePart)
 	}
@@ -581,6 +586,12 @@ func (l *Linker) newDaemon(ctx context.Context, caller *child, in daemonNewInput
 	if _, _, err := x.held.load().use(in.Network, in.Devices); err != nil {
 		return daemonOutput{}, err
 	}
+	// Each start reads the values anew. This read refuses a daemon whose
+	// starts would all fail.
+	refs, _, err := l.loadSecrets(in.Secrets)
+	if err != nil {
+		return daemonOutput{}, err
+	}
 	id := l.freeID()
 	path, err := x.realmPath().Child(id)
 	if err != nil {
@@ -588,7 +599,7 @@ func (l *Linker) newDaemon(ctx context.Context, caller *child, in daemonNewInput
 	}
 	run := newDaemonRun()
 	run.sched = sched
-	rec := record{ID: id, Parent: x.name(), Name: in.Name, Word: in.Image, Image: full, Network: in.Network, DeviceWords: in.Devices, Args: in.Args, Env: in.Env, Workdir: in.Workdir, IsDaemon: true, Cron: in.Cron, Serve: slices.Clone(in.Serve), Local: in.Local}
+	rec := record{ID: id, Parent: x.name(), Name: in.Name, Word: in.Image, Image: full, Network: in.Network, DeviceWords: in.Devices, Args: in.Args, Env: in.Env, Workdir: in.Workdir, IsDaemon: true, Cron: in.Cron, Serve: slices.Clone(in.Serve), Local: in.Local, Secrets: refs}
 	if in.Cron != "" {
 		rec.Cron, rec.CronSince = sched.String(), l.clock.Now()
 	}
@@ -665,7 +676,7 @@ func (l *Linker) daemonAnswer(caller, d *child, runs map[string]runner.Task) dae
 // daemonOut is the answer about the daemon d for caller, but for the state
 // starting, which daemonAnswer gives: see there. The caller holds l.mu.
 func (l *Linker) daemonOut(caller, d *child) daemonOutput {
-	out := daemonOutput{ID: d.id, Name: d.part, Cron: d.rec.Cron, Word: d.rec.Word, Network: d.rec.Network, Devices: d.rec.DeviceWords, Args: d.rec.Args, Env: d.rec.Env, Workdir: d.rec.Workdir, Serve: d.rec.Serve, Local: d.rec.Local,
+	out := daemonOutput{ID: d.id, Name: d.part, Cron: d.rec.Cron, Word: d.rec.Word, Network: d.rec.Network, Devices: d.rec.DeviceWords, Args: d.rec.Args, Env: d.rec.Env, Workdir: d.rec.Workdir, Serve: d.rec.Serve, Local: d.rec.Local, Secrets: d.rec.Secrets,
 		Starts: d.rec.Starts, LastState: d.rec.LastState, LastExitCode: d.rec.LastExit, LastEndedAt: d.rec.LastEndedAt}
 	// The image is the one that a start takes now, as startDaemonTask does.
 	out.Image = d.held.load().images[d.rec.Word]
@@ -858,6 +869,9 @@ func (l *Linker) startDaemon(ctx context.Context, caller *child, in daemonStartI
 	defer l.mu.Unlock()
 	if d.closing {
 		return daemonOutput{}, noDaemon(in.Daemon)
+	}
+	if err := l.checkLockLocked(caller, d.parent); err != nil {
+		return daemonOutput{}, err
 	}
 	starts := false
 	if d.rec.Stopped {
@@ -1055,19 +1069,19 @@ func makeServeDir(dir string) error {
 	return os.Chmod(p, serveDirMode)
 }
 
-// emptyServeDir removes everything inside the directory serve of the
-// directory dir. A task made the content: a link in it is removed, not followed,
-// and a directory of a mode that bars the Linker, serve itself too, is made
+// emptyDirIn removes everything inside the directory name of the directory
+// dir. A task made the content of serve: a link in it is removed, not followed,
+// and a directory of a mode that bars the Linker, name itself too, is made
 // readable first, with a chmod of the opened directory, so that no link leads
 // the chmod elsewhere.
-func emptyServeDir(dir string) error {
-	p := filepath.Join(dir, serveName)
+func emptyDirIn(dir, name string) error {
+	p := filepath.Join(dir, name)
 	parent, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return &os.PathError{Op: "open", Path: dir, Err: err}
 	}
 	defer unix.Close(parent)
-	fd, err := openDirAt(parent, serveName)
+	fd, err := openDirAt(parent, name)
 	if err != nil {
 		return &os.PathError{Op: "open", Path: p, Err: err}
 	}
@@ -1075,11 +1089,12 @@ func emptyServeDir(dir string) error {
 }
 
 // removeDir removes the directory of a realm, a daemon or a task, with what a
-// task left in its directory serve.
+// task left in its directory serve and with its secrets.
 func removeDir(dir string) error {
-	// Most have no directory serve, and a failure to empty one shows in the
+	// Most have neither directory, and a failure to empty one shows in the
 	// removal.
-	emptyServeDir(dir)
+	emptyDirIn(dir, serveName)
+	emptyDirIn(dir, secretsName)
 	return os.RemoveAll(dir)
 }
 

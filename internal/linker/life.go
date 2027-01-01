@@ -179,6 +179,20 @@ func (l *Linker) beginStart(caller, c *child) error {
 	if err := l.checkLiveLocked(caller, c); err != nil {
 		return err
 	}
+	// A start below a task is in the realm of that task. A realm below the
+	// root has no realm above it.
+	x := c.parent
+	if x != nil && !x.isRealm() {
+		x = x.inRealm()
+	}
+	if err := l.checkLockLocked(caller, x); err != nil {
+		return err
+	}
+	if c.isRealm() {
+		if err := l.checkLoanLocked(caller, nil, c.held.load().volumes); err != nil {
+			return err
+		}
+	}
 	l.launching[c] = true
 	// A task's names are names of its realm from here. A daemon's are once
 	// the Runner made it: see newDaemon.

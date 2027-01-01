@@ -268,7 +268,7 @@ func (l *Linker) volumeService(self *child) service.Service {
 		Endpoints: []service.Endpoint{
 			{
 				Name:        "New",
-				Description: "Makes a volume under the name and answers as Show does. With realm, the scope is that realm, a realm that the caller made, and it owns the volume. Without it, the scope is the caller's own realm, and on the host the host itself. On the host with directory, the volume has the files of that directory of the host. On the host without realm, the host offers it under the name. Otherwise the realm owns it, at most 64 volumes, and the realms of the host own at most 512 in all. The record of the realm holds the name before the volume is made. A name that stays after an error is made by a second New and cleared by Remove. Errors: invalid_argument when the name is not a service name of at most 48 bytes that does not start with sealab in any case, when the realm owns 64 volumes, when a call from a task gives a directory, and when the directory is not there or is not of the form that the member gives; not_found when the caller made no realm of that name or id; already_exists when the host offers a volume of the name, and in a realm when it holds a volume under the name or owns one; unavailable when the host's volumes cannot be listed now, when the realms of the host own 512 volumes, and when sealab is restarting; not_found when the realm is being removed; internal when the volume cannot be recorded or made.",
+				Description: "Makes a volume under the name and answers as Show does. With realm, the scope is that realm, a realm that the caller made, and it owns the volume. Without it, the scope is the caller's own realm, and on the host the host itself. On the host with directory, the volume has the files of that directory of the host. On the host without realm, the host offers it under the name. Otherwise the realm owns it, at most 64 volumes, and the realms of the host own at most 512 in all. The record of the realm holds the name before the volume is made. A name that stays after an error is made by a second New and cleared by Remove. Errors: invalid_argument when the name is not a service name of at most 48 bytes that does not start with sealab in any case, when the realm owns 64 volumes, when a call from a task gives a directory, and when the directory is not there or is not of the form that the member gives; permission_denied when a task calls and the realm is locked; not_found when the caller made no realm of that name or id; already_exists when the host offers a volume of the name, and in a realm when it holds a volume under the name or owns one; unavailable when the host's volumes cannot be listed now, when the realms of the host own 512 volumes, and when sealab is restarting; not_found when the realm is being removed; internal when the volume cannot be recorded or made.",
 				Examples: []service.Example{{
 					Input:  `{"name":"main.src"}`,
 					Output: `{"name":"main.src","realms":[]}`,
@@ -577,6 +577,9 @@ func (l *Linker) newOwned(ctx context.Context, caller, x *child, realm, name str
 	case x.closing:
 		l.mu.Unlock()
 		return volumeOutput{}, errRealmGoing
+	case l.checkLockLocked(caller, x) != nil:
+		l.mu.Unlock()
+		return volumeOutput{}, errLockedRealm
 	case slices.ContainsFunc(x.rec.Volumes, func(v volume) bool { return v.Name == name }):
 		l.mu.Unlock()
 		return volumeOutput{}, service.Errorf(service.AlreadyExists, "the realm holds a volume %s already", name)

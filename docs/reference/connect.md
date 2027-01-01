@@ -85,6 +85,7 @@ A malformed request or a request missing `Host` receives 400, and a head larger 
 | Status | `code` | When |
 |---|---|---|
 | 400 | `invalid_argument` | The request is not an ask, or a part of it breaks its rule or bound. |
+| 403 | `permission_denied` | A task asks for `/sys/task/Run` in a locked realm, or gives the run a secret. |
 | 404 | `not_found` | The realm does not have that name, the path is a set, or the server does not serve that name. |
 | 409 | `already_exists` | The server reports a conflict, such as `/sys/task/Run` when a label is already taken. |
 | 500 | `internal` | The Linker failed, or the server responded with a message that violates this specification. |

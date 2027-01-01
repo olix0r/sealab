@@ -193,7 +193,7 @@ func errorOf(answer []byte) *apiError {
 	}
 	e := apiError{Code: d.Code, Message: d.Message}
 	switch e.Code {
-	case "invalid_argument", "not_found", "already_exists", "internal", "unavailable", "unknown":
+	case "invalid_argument", "permission_denied", "not_found", "already_exists", "internal", "unavailable", "unknown":
 	default:
 		e.Message = fmt.Sprintf("%s (code %q)", e.Message, e.Code)
 		e.Code = "internal"
@@ -277,6 +277,8 @@ func codeOfStatus(status int) string {
 	switch status {
 	case http.StatusBadRequest:
 		return "invalid_argument"
+	case http.StatusForbidden:
+		return "permission_denied"
 	case http.StatusNotFound:
 		return "not_found"
 	case http.StatusConflict:

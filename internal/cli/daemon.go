@@ -19,7 +19,7 @@ import (
 func daemonVerbs() []*verb {
 	return []*verb{
 		{command{noun: "daemon", verb: "new",
-			flags: map[string]kind{"network": valueFlag, "device": multiFlag, "env": multiFlag, "workdir": valueFlag, "cron": valueFlag, "serve": multiFlag, "local": boolFlag},
+			flags: map[string]kind{"network": valueFlag, "device": multiFlag, "env": multiFlag, "workdir": valueFlag, "cron": valueFlag, "serve": multiFlag, "local": boolFlag, "secret": multiFlag},
 			hints: map[string]string{"image": "IMAGE is an argument", "args": "the task's own arguments go after --", "arg": "the task's own arguments go after --", "label": "a daemon's name is the argument NAME"},
 		}, daemonNewHelp, daemonNew},
 		{command{noun: "daemon", verb: "list"}, daemonListHelp, daemonList},
@@ -41,6 +41,7 @@ type daemonMembers struct {
 	Serve   []string          `json:"serve,omitempty"`
 	Local   bool              `json:"local,omitempty"`
 	Cron    string            `json:"cron,omitempty"`
+	Secrets []string          `json:"secrets,omitempty"`
 }
 
 // daemonOut is a daemon as /sys/task answers it.
@@ -67,6 +68,7 @@ type daemonOut struct {
 	LastEndedAt  time.Time         `json:"last_ended_at"`
 	MemoryBytes  *uint64           `json:"memory_bytes"`
 	CPUUsec      *uint64           `json:"cpu_usec"`
+	Secrets      []string          `json:"secrets"`
 }
 
 // stateCell is the state of a daemon as a cell: the state, and for a daemon
@@ -218,7 +220,7 @@ func daemonNew(c *client, a *args) error {
 		Name  string `json:"name"`
 		Realm string `json:"realm"`
 		daemonMembers
-	}{a.pos[0], a.realm, daemonMembers{a.pos[1], a.rest, a.vals["network"], a.multi["device"], env, a.vals["workdir"], a.multi["serve"], a.bools["local"], a.vals["cron"]}}
+	}{a.pos[0], a.realm, daemonMembers{a.pos[1], a.rest, a.vals["network"], a.multi["device"], env, a.vals["workdir"], a.multi["serve"], a.bools["local"], a.vals["cron"], a.multi["secret"]}}
 	var out daemonOut
 	answer, err := c.call(taskService, "NewDaemon", in, &out)
 	if err != nil {
@@ -266,6 +268,9 @@ func printDaemon(w io.Writer, d *daemonOut) error {
 		fmt.Fprintf(&b, "env     %s=%s\n", k, printable.Word(d.Env[k]))
 	}
 	field(&b, "serve", served(d.Serve, d.Local))
+	for _, s := range d.Secrets {
+		field(&b, "secret", printable.Word(s))
+	}
 	if d.Cron != "" {
 		fmt.Fprintf(&b, "cron    %s  (UTC)\n", d.Cron)
 	}

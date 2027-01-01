@@ -116,5 +116,6 @@ func stated(r *realmOut) statedRealm {
 // members writes a daemon that Show gave as the members of NewDaemon.
 func (d *daemonOut) members() daemonMembers {
 	return daemonMembers{Image: d.Word, Args: d.Args, Network: d.Network, Devices: slices.Sorted(slices.Values(d.Devices)),
-		Env: d.Env, Workdir: d.Workdir, Serve: slices.Sorted(slices.Values(d.Serve)), Local: d.Local, Cron: d.Cron}
+		Env: d.Env, Workdir: d.Workdir, Serve: slices.Sorted(slices.Values(d.Serve)), Local: d.Local, Cron: d.Cron,
+		Secrets: slices.Sorted(slices.Values(d.Secrets))}
 }

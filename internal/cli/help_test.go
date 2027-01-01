@@ -86,7 +86,7 @@ func partsOf(t *testing.T, name, help string) helpParts {
 
 // Each verb's help gives, under Options, exactly the flags that the verb takes
 // and the flags that every command takes, except --realm for the verbs of
-// host and "realm apply". Its usage starts "sealab NOUN VERB" and shows no flag that the
+// host, of secret and "realm apply". Its usage starts "sealab NOUN VERB" and shows no flag that the
 // verb lacks.
 func TestEachOptionsPartGivesExactlyTheFlagsOfItsVerb(t *testing.T) {
 	for noun, verbs := range nouns {
@@ -94,7 +94,7 @@ func TestEachOptionsPartGivesExactlyTheFlagsOfItsVerb(t *testing.T) {
 			name := noun + " " + v.verb
 			p := partsOf(t, name, v.help)
 			want := []string{"help", "json"}
-			if noun != "host" && name != "realm apply" {
+			if noun != "host" && noun != "secret" && name != "realm apply" {
 				want = append(want, "realm")
 			}
 			for f := range v.flags {

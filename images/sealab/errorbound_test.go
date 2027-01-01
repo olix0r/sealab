@@ -3,6 +3,7 @@ package sealab
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -29,5 +30,14 @@ func TestARefusalOfServeCutsItsMessageAsGoDoes(t *testing.T) {
 			m, _ := got["message"].(string)
 			t.Errorf("%s: a message of %d bytes, want one of %d", c.name, len(m), len(want["message"].(string)))
 		}
+	}
+}
+
+// serve and a client of the module read permission_denied, which the Linker
+// gives for a call that the caller's place bars.
+func TestTheModuleReadsPermissionDenied(t *testing.T) {
+	got := run(t, nil, "/none.sock", `import json, sealab; print(json.dumps({"status": sealab._refusal("permission_denied", "x")[0]}))`)
+	if got["status"] != float64(http.StatusForbidden) {
+		t.Errorf("permission_denied has the status %v", got["status"])
 	}
 }

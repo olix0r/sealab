@@ -150,6 +150,9 @@ func (r *Runner) checkImage(ctx context.Context, in StartInput, image *taskImage
 	if r.SealabImage != "" && strings.HasPrefix(workdir, sealabMount+"/") {
 		return service.Errorf(service.InvalidArgument, "the WORKDIR of the image %s, %s, is below %s, where the task has sealab: give --workdir", in.Image, workdir, sealabMount)
 	}
+	if in.Secrets && (workdir == secretsMount || strings.HasPrefix(workdir, secretsMount+"/")) {
+		return service.Errorf(service.InvalidArgument, "the working directory of the task, %s, is at or below %s, where the task has its secrets: give another --workdir", workdir, secretsMount)
+	}
 	if certs && strings.HasPrefix(workdir, certsDir+"/") {
 		return service.Errorf(service.InvalidArgument, "the WORKDIR of the image %s, %s, is below %s, where the task has the certificates of the host: give --workdir", in.Image, workdir, certsDir)
 	}
@@ -163,6 +166,9 @@ func (r *Runner) checkImage(ctx context.Context, in StartInput, image *taskImage
 	}
 	if certs {
 		paths = append(paths, CAPath)
+	}
+	if in.Secrets {
+		paths = append(paths, secretsMount)
 	}
 	for _, v := range in.Volumes {
 		paths = append(paths, v.Path)

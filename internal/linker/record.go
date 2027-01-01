@@ -246,6 +246,9 @@ type record struct {
 	// time after it that the daemon has not served is a missed time.
 	Cron      string    `json:"cron,omitempty"`
 	CronSince time.Time `json:"cron_since,omitzero"`
+	// Secrets are the --secret options of a daemon or a task, each
+	// NAME=SOURCE. A realm whose daemon or task has one is locked: see lock.go.
+	Secrets []string `json:"secrets,omitempty"`
 }
 
 // UnmarshalJSON reads a record, whose names can be in the name form.
@@ -416,6 +419,9 @@ func (l *Linker) readRecords(tidy bool) (map[string]record, []string, error) {
 		name := e.Name()
 		if name == rootRecordID+recordSuffix {
 			// restoreRoot reads it.
+			continue
+		}
+		if name == secretStoreDir {
 			continue
 		}
 		if strings.HasPrefix(name, ".") {

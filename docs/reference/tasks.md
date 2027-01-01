@@ -134,7 +134,7 @@ bin/sealab task remove "$id"
 `task wait` waits until the task has ended, and without `--output` prints one line on standard output: `task ID STATE, exit N`, or `task ID STATE` for a task with no exit status.
 `task wait` calls `/sys/task/Wait`, which the Linker keeps open for at most 60 seconds at a time, and repeats the call until the task ends.
 The `--for` flag limits the wait: `task wait` repeats the call only until the time has passed, and it accepts an end returned by the last call.
-With `--json`, `task wait` prints the last `Wait` response, showing the task in the format of `/sys/task/Show` without `args`, `env`, `workdir`, `serve`, `local`, and `tethers`.
+With `--json`, `task wait` prints the last `Wait` response, showing the task in the format of `/sys/task/Show` without `args`, `env`, `workdir`, `serve`, `local`, `tethers`, and `secrets`.
 `task wait --output` waits just like `task wait` and, once the task has ended, prints the same output as `task output` with nothing else on standard output, so `x=$(sealab task wait --output TASK)` captures only the result.
 It exits with the task's status.
 For a task that did not end as `exited`, the end line appears last on standard error.
@@ -159,7 +159,7 @@ When a standard error follow is cut and retried without `from`, the command prin
 Any other error returned by the Linker or the Runner ends the follow.
 An interrupt ends the follow without stopping the task.
 The exit status of `task output --follow` is the command's own status; use `task wait` to get the task's status.
-`task show` calls `/sys/task/Show` and displays the task's label, end reason, and image, the command, working directory, variables, and served names that its start gave, its state, its exit status, and how many bytes of standard output the Runner keeps and how many it dropped.
+`task show` calls `/sys/task/Show` and displays the task's label, end reason, and image, the command, working directory, variables, served names, and the names of the secrets that its start gave, its state, its exit status, and how many bytes of standard output the Runner keeps and how many it dropped.
 For a task with tethers, `task show` prints the tethers the task started with under `TETHER`.
 It prints a `realm` line for a task in a realm other than the caller's.
 For a running task, `task show` prints a `usage` line with the task's current resident memory and processor time used when the host provides them; `--json` includes both as `memory_bytes` and `cpu_usec` (`docs/realm-contract.md`), whereas `task list` prints neither.
@@ -255,6 +255,8 @@ bin/sealab realm remove team
 A task starts once, runs once, and ends once; nothing restarts it.
 A daemon is a standing order to run a task: it starts a task, and when that task ends, it starts the next one.
 Use a daemon to keep a program running across its own end, Linker restarts, and reboots.
+
+The host can give a daemon or a task a secret with `--secret NAME[=SOURCE]` (`docs/reference/volumes.md`, "A secret that the host stores").
 
 ```
 bin/sealab realm new team --image base
