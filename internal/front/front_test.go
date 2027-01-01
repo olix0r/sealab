@@ -335,7 +335,7 @@ func TestAnEmptyTaskIsRefused(t *testing.T) {
 // The front connects to the address of its kind before it starts the harness.
 // A socket that nobody serves is no address.
 func TestWithNoAddressOfItsKindTheFrontStartsNoHarness(t *testing.T) {
-	kinds := map[string][2]string{"claude": {"anthropic", "messages"}, "codex": {"openai", "responses"}, "agy": {"antigravity", "antigravity"}}
+	kinds := map[string][2]string{"claude": {"anthropic", "messages"}, "codex": {"openai", "responses"}, "agy": {"antigravity", "agy"}}
 	for name, k := range kinds {
 		for _, stale := range []bool{false, true} {
 			f := standIn(t, recorder)

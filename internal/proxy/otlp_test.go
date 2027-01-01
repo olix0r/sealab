@@ -86,7 +86,7 @@ func TestRunServesOTLPForARealmThatHoldsATelemetryService(t *testing.T) {
 				t.Errorf("POST %s: the status is %d, want 200", path, got)
 			}
 		}
-		for _, path := range []string{"/v1/profiles", "/", "/telemetry/write/Traces", "/v1/traces/"} {
+		for _, path := range []string{"/v1/profiles", "/", "/s/telemetry/Traces", "/v1/traces/"} {
 			if got := post(path, `{}`); got != http.StatusNotFound {
 				t.Errorf("POST %s: the status is %d, want 404", path, got)
 			}
@@ -110,7 +110,7 @@ func TestRunServesOTLPForARealmThatHoldsATelemetryService(t *testing.T) {
 		t.Errorf("stderr %q, want nothing", r.errput())
 	}
 	reqs := rl.seen()
-	want := []string{"/telemetry/write/Traces", "/telemetry/write/Metrics", "/telemetry/write/Logs"}
+	want := []string{"/s/telemetry/Traces", "/s/telemetry/Metrics", "/s/telemetry/Logs"}
 	if len(reqs) != len(want) {
 		t.Fatalf("the realm saw %d calls, want %d: %+v", len(reqs), len(want), reqs)
 	}
@@ -134,7 +134,7 @@ func TestRunServesOTLPForARealmThatHoldsATelemetryService(t *testing.T) {
 	}
 }
 
-// The proxy calls the intake at its path, /telemetry/write. A server of the
+// The proxy calls the intake at its path, /s/telemetry. A server of the
 // realm that states the protocol of the telemetry service, under a name that
 // sorts first, is no intake: the protocol grants no trust.
 func TestTheProxyCallsTheTelemetryServiceByItsPath(t *testing.T) {
@@ -153,12 +153,12 @@ func TestTheProxyCallsTheTelemetryServiceByItsPath(t *testing.T) {
 	if err != nil || status != 3 {
 		t.Fatalf("status %d, %v", status, err)
 	}
-	if reqs := rl.seen(); len(reqs) != 1 || reqs[0].uri != "/telemetry/write/Logs" {
-		t.Fatalf("the realm saw %+v, want one call of /telemetry/write/Logs", reqs)
+	if reqs := rl.seen(); len(reqs) != 1 || reqs[0].uri != "/s/telemetry/Logs" {
+		t.Fatalf("the realm saw %+v, want one call of /s/telemetry/Logs", reqs)
 	}
 }
 
-// A realm that holds no service at /telemetry/write gets no address of OTLP,
+// A realm that holds no service at /s/telemetry gets no address of OTLP,
 // whatever protocol its other services state.
 func TestTheProxyServesNoOTLPWithoutTheTelemetryPath(t *testing.T) {
 	rl := holdsTelemetry("a")

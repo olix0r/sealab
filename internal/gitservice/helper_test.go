@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -438,5 +439,15 @@ func TestAFetchGivesTheBundleToAGitThatReadsNoBundleFromADash(t *testing.T) {
 	}
 	if got := sh(t, env, dir, "cat-file", "-t", one); got != "commit" {
 		t.Errorf("the repository holds %s as %q", one, got)
+	}
+}
+
+// The line of a URL that names no service gives the remote of the job as its
+// example.
+func TestAURLThatNamesNoServiceShowsTheRemoteOfTheJob(t *testing.T) {
+	h := &Helper{Name: "a b"}
+	err := h.Run(t.Context(), strings.NewReader(""), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "sealab::s/git or sealab::s/git/NAME") {
+		t.Errorf("%v", err)
 	}
 }

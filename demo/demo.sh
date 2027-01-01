@@ -527,14 +527,14 @@ cmd "sealab realm bind --image $SVC_IMAGE=$PIMAGE --tether $TETHER='$RULE'"
 "$S" realm bind --image "$SVC_IMAGE=$PIMAGE" --tether "$TETHER=$RULE" || halt 2 "the root does not take the image and the tether of the demo"
 MADE_WORDS=yes
 pause
-note "Each daemon gets a volume of its key's directory, and a realm that holds the volume, the image and the tether, and /telemetry/write."
+note "Each daemon gets a volume of its key's directory, and a realm that holds the volume, the image and the tether, and /s/telemetry."
 for mk in main team; do
   eval "mk_s=\$SVC_$mk mk_v=\$VOL_$mk mk_k=\$KEYDIR_$mk"
   cmd "sealab volume new $mk_v --dir $mk_k"
   "$S" volume new "$mk_v" --dir "$mk_k" || halt 2 "sealab volume new $mk_v failed"
   eval "MADE_VOL_$mk=yes"
-  cmd "sealab realm new $mk_s --image svc=$SVC_IMAGE --tether /net/provider=$TETHER --volume $mk_v:key:ro --bind /telemetry/write"
-  "$S" realm new "$mk_s" --image "svc=$SVC_IMAGE" --tether "/net/provider=$TETHER" --volume "$mk_v:key:ro" --bind /telemetry/write || halt 2 "sealab realm new $mk_s failed"
+  cmd "sealab realm new $mk_s --image svc=$SVC_IMAGE --tether /net/provider=$TETHER --volume $mk_v:key:ro --bind /s/telemetry=/sys/telemetry/write"
+  "$S" realm new "$mk_s" --image "svc=$SVC_IMAGE" --tether "/net/provider=$TETHER" --volume "$mk_v:key:ro" --bind /s/telemetry=/sys/telemetry/write || halt 2 "sealab realm new $mk_s failed"
   eval "MADE_SVC_$mk=yes"
   cmd "sealab daemon new $mk --realm $mk_s --serve $mk svc -- --name $mk --key /vol/key/key $PROGARGS"
   # shellcheck disable=SC2086

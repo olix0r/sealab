@@ -275,7 +275,7 @@ func errNameForm(side, write string) error {
 }
 
 // recordNames are the boundNames of a record, which can hold the name form: a
-// side as a name, such as anthropic for /anthropic, and a right side
+// side as a name, such as bsky for /bsky, and a right side
 // REALM/.../NAME for ./REALM/.../NAME. Do not read a record as a client's
 // input: a realm with such a record would not restore.
 type recordNames boundNames

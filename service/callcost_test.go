@@ -209,7 +209,7 @@ func BenchmarkCallSpan(b *testing.B) {
 			slog.SetDefault(slog.New(dropped{slog.DiscardHandler, &drops}))
 			b.Cleanup(func() { slog.SetDefault(before) })
 			telemetry := connecttest.New(b)
-			telemetry.Serve("/telemetry/write", "h2c", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			telemetry.Serve("/s/telemetry", "h2c", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				io.Copy(io.Discard, r.Body)
 				got.Add(1)
 			}))

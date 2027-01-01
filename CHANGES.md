@@ -10,6 +10,32 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: sealab's tools look at new names of services
+
+### New
+
+A convention names services: `/s/...` is a job that a client depends on, `/sys/...` is sealab, and any other path is the project's own (`docs/realm-contract.md`, "The names of services").
+The tools look at `/s/agy`, `/s/telemetry` and `/sys/telemetry/read`, and no longer at `/s/antigravity`, `/telemetry/write` and `/telemetry/read`.
+The gate and the queue take `sealab::s/git` with no `--remote`, and the gate files at `/s/items` when its realm holds a list there, else in one that it finds by protocol, as before.
+
+### Do
+
+Bind before you install, and before a gate or a queue builds this version: a realm that holds `OLD=SOURCE` gets `NEW=SOURCE` beside it with `sealab realm bind REALM --bind NEW=SOURCE`, a realm before the realms below it.
+Keep each old bind, also in a text of `sealab realm apply`, which removes a bind that the text omits.
+Where `OLD` is a set, `NEW` takes one server in it, such as `/s/git=/git/sealab`; a realm with the set `/sys` or `/telemetry` binds `/s/telemetry` from its `.../write`.
+The root needs `/s/telemetry`, which leads to `/sys/telemetry/write`; a second run of its line is refused with `already_exists`:
+
+```
+sealab realm bind --bind /s/telemetry=./sys/telemetry/write
+```
+
+Then install, build the images again, and make each daemon again whose arguments name an old path.
+In a Nix description, state the new names: its fragments bind only their servers' realms, and give the root `/svc/NAME`.
+
+### Going back
+
+Install the version before, and build its images: the old binds still serve it, and the new ones can stay.
+
 ## 2027-01-01: an open span in a trace shows how long it has run
 
 ### New

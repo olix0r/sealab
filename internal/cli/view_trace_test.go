@@ -66,7 +66,7 @@ func openedTrace(socket, split string, command ...string) []string {
 // prints the id of the pane.
 func TestViewTraceOpenOpensAPaneAndPrintsItsId(t *testing.T) {
 	withProgram(t)
-	socket, _ := traceSocket(t, "telemetry/read", someSpan())
+	socket, _ := traceSocket(t, "sys/telemetry/read", someSpan())
 	s := rextest.New(t, "")
 	code, out, errb := inRex(socket, s, "view", "trace", "--open", "right", strings.ToUpper(testTrace))
 	if code != 0 || out != "block:00000000-0000-0000-0000-000000000001\n" || errb != "" {
@@ -85,7 +85,7 @@ func TestViewTraceOpenOpensAPaneAndPrintsItsId(t *testing.T) {
 // TRACE is 32 hexadecimal digits, not all zeros; SPAN is 16; any other text
 // is a misuse, and nothing reaches the socket or rex.
 func TestViewTraceMisuse(t *testing.T) {
-	socket, asked := traceSocket(t, "telemetry/read", someSpan())
+	socket, asked := traceSocket(t, "sys/telemetry/read", someSpan())
 	s := rextest.New(t, "")
 	for _, c := range []struct{ args, want string }{
 		{"view trace", `needs TRACE`},

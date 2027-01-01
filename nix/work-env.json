@@ -5,8 +5,11 @@
     "@TRACK@": {
       "bind": [
         "/git",
+        "/s/agy",
         "/s/antigravity",
+        "/s/git",
         "/s/messages",
+        "/s/telemetry",
         "/sys/realm",
         "/sys/service",
         "/sys/task",

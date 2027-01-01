@@ -124,10 +124,10 @@ Matching lines appear even inside folded subtrees, and clearing the filter resto
 Pressing Esc clears the filter without folding any lines.
 The view does not save state between runs and does not stop any tasks.
 It never shows content that a realm did not send; whether a realm exports prompts and tool output is controlled by its maker through the realm's environment.
-It does not count model calls handled by a server in a realm without `/telemetry/write`, because that server does not send spans.
+It does not count model calls handled by a server in a realm without `/s/telemetry`, because that server does not send spans.
 If no other calls were counted, the usage view displays `no model calls in this window` even when uncounted calls occurred.
 It also omits model calls that the inference service does not count, such as interrupted or refused calls.
-It reads from `/telemetry/read`, and ignores any other service implementing that protocol.
+It reads from `/sys/telemetry/read`, and ignores any other service implementing that protocol.
 Pressing Enter or `o`, or double-clicking a task, a realm, or `/`, opens the corresponding view: a task view, a realm view, or for `/` the root view (which is also a realm view).
 On a daemon line, they open the view for one of the daemon's tasks (see `docs/reference/tasks.md`, "A daemon").
 On `removed` or any line without spans, they do not open a view and the status line reports that the line has no spans.
@@ -195,7 +195,7 @@ The tree displays the realms and tasks that the caller can list; "The view of a 
 Inside a task, `List` on `/sys/task` does not return tasks that the host ran in the task's realm.
 `sealab top` and the task, realm, service, trace, span, and usage views require `/sys/realm`, `/sys/task`, and `/sys/service` in the task's realm.
 Without any of these services, they cannot read the lists.
-Calls, usage, and spans also require `/telemetry/read`.
+Calls, usage, and spans also require `/sys/telemetry/read`.
 
 Rex has no scoping: any process with access to its socket can type into every pane in the account.
 Therefore, a realm never receives the Rex socket, and an agent in a realm cannot open panes.
@@ -448,8 +448,8 @@ For a Linker-reported call, the status reflects what the Linker observed.
 Any field omitted by a server's span displays as `-`.
 At path `/`, the view matches server-reported calls by the service's name in the root, just as it matches Linker-reported calls.
 For system paths, the attribute stores the path without a leading `/`, such as `sys/task`.
-Because the Linker does not emit spans for calls to `/sys/realm`, `/sys/service`, `/sys/version`, `/sys/volume`, or `/telemetry/write` (see `telemetry.md`, "The Linker's spans"), the view for those names does not show calls and notes this in the upper part.
-The telemetry service also does not emit spans for calls it serves, so the view for `/telemetry/read` does not show calls.
+Because the Linker does not emit spans for calls to `/sys/realm`, `/sys/service`, `/sys/version`, `/sys/volume`, or `/sys/telemetry/write` (see `telemetry.md`, "The Linker's spans"), the view for those names does not show calls and notes this in the upper part.
+The telemetry service also does not emit spans for calls it serves, so the view for `/sys/telemetry/read` does not show calls.
 For a Linker-reported call, the endpoint, status, and byte counts come from `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up`, and `sealab.bytes_down`, displaying `-` for any missing attribute.
 The view keeps the newest 200 calls and shows `newest 200 of N calls` in the status line when more exist.
 `Calls` returns at most the newest 1,000 calls for the name, and calls are dropped along with their rows under the row limit.

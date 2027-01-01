@@ -22,7 +22,7 @@ If the proxy exits before the front starts, the proxy's own exit status takes pr
 Before starting the harness, the front exits with status 1 if the proxy cannot find a service of the kind `anthropic`, or with status 2 if the front rejects the task or a variable (see "The fronts").
 
 A Codex agent starts the same way, using `codex` instead of `claude` in a realm with `/s/responses` (see "The Codex CLI").
-An Antigravity CLI agent starts the same way, using `agy` in a realm with `/s/antigravity` (see "The Antigravity CLI").
+An Antigravity CLI agent starts the same way, using `agy` in a realm with `/s/agy` (see "The Antigravity CLI").
 
 If a parent sets `ANTHROPIC_BASE_URL` for a task, that value overrides the front's default, and the proxy ignores it.
 In that case, the front does not set `ANTHROPIC_UNIX_SOCKET`, and the harness calls the parent's address directly.
@@ -83,11 +83,11 @@ A status 200 response that is not JSON produces the code `internal` and status 2
 If the socket does not accept a connection, the error has code `unavailable`, status `None`, and message `cannot reach the socket SOCKET: REASON`.
 If an ask receives no readable answer, the error has code `unavailable`, status `None`, and message `no answer to the ask of PATH: REASON`, where PATH is the path the module asked for (such as `/inbox` for the name `inbox`).
 If a call breaks after the connection is established, the error has code `internal`, status `None`, and message `the call of PATH broke: REASON`, where PATH is the request path (such as `/a/B`).
-`sealab.stream(NAME, ENDPOINT, BODY)` calls an endpoint whose response is newline-delimited JSON (NDJSON), such as `/telemetry/read/Follow`.
+`sealab.stream(NAME, ENDPOINT, BODY)` calls an endpoint whose response is newline-delimited JSON (NDJSON), such as `/sys/telemetry/read/Follow`.
 It returns a generator that yields each line as a decoded object as it arrives:
 
 ```python
-for line in sealab.stream("/telemetry/read", "Follow", {"cursor": cursor}):
+for line in sealab.stream("/sys/telemetry/read", "Follow", {"cursor": cursor}):
     ...
 ```
 
@@ -198,7 +198,7 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
   A connection that waits 30 seconds for a read is closed, so a stalled sender cannot occupy a thread longer.
   A server accepts at most 256 concurrent connections and rejects any beyond that limit with `unavailable`.
   Each call runs in a `span` named for the endpoint, as a child of the trace context in the call's `traceparent` header (or, if absent, the ask's).
-  The module sends that span to `/telemetry/write` in its own realm when the realm has that service.
+  The module sends that span to `/s/telemetry` in its own realm when the realm has that service.
 - Inside the function, `sealab.caller()` returns the caller's realm path as a string, which the Linker provides with the connection ("A call into a served name" in the contract).
   No header on the call can change it.
   It returns `None` outside a call and in any thread started by the function.
@@ -267,7 +267,7 @@ When given a task, a front performs these steps in order:
    |---|---|---|
    | `claude` | `anthropic` | `/s/messages` |
    | `codex` | `openai` | `/s/responses` |
-   | `agy` | `antigravity` | `/s/antigravity` |
+   | `agy` | `antigravity` | `/s/agy` |
 
    A variable can specify a different path (see "The proxy").
 
@@ -593,12 +593,12 @@ The front gives the harness these variables:
   The front does not set `ANTIGRAVITY_OTEL_ENABLED`.
 
 A maker can change these variables, and set `AGY_MODEL`, `AGY_EFFORT`, and `AGY_HOME`, using `--env` on `sealab task run` or `sealab realm new`.
-To turn on telemetry for `agy`, the realm needs the `/telemetry/write` service and the maker sets `ANTIGRAVITY_OTEL_ENABLED=true` with `--env`, analogous to `CLAUDE_CODE_ENABLE_TELEMETRY` for Claude Code.
+To turn on telemetry for `agy`, the realm needs the `/s/telemetry` service and the maker sets `ANTIGRAVITY_OTEL_ENABLED=true` with `--env`, analogous to `CLAUDE_CODE_ENABLE_TELEMETRY` for Claude Code.
 With only the switch set, `agy` does not send any spans.
 With both variables set, a real task showed the spans `invoke_agent antigravity`, `language server startup`, `start cascade`, and `send user cascade message`, alongside the service's spans.
 `agy` does not read the task's trace context, and no known setting makes it do so: each of its spans starts its own trace.
 The telemetry service places them in the task's trace with a link to their original trace (see `docs/reference/telemetry.md`, "The intake"), so the task's trace view shows them.
-The realm has at `/s/antigravity` a service with the protocol `google.com/antigravity/v1`, whose login a person creates with `sealab-agy-login` (see `docs/reference/inference.md`, "The Antigravity service").
+The realm has at `/s/agy` a service with the protocol `google.com/antigravity/v1`, whose login a person creates with `sealab-agy-login` (see `docs/reference/inference.md`, "The Antigravity service").
 
 ## The image for the work
 
@@ -656,7 +656,7 @@ Without a network, a task using this image can:
 - Run `go build ./...`, `go vet ./...`, `go test ./...`, and `go test -race ./...` on sealab.
 - Commit with git or jj.
   An agent sets its own author with `jj metaedit --author`, while the committer stays `sealab work`.
-- Clone, fetch, and push with git or jj through the realm's `git` name, when its realm has one (see `docs/reference/git.md`, "The git service").
+- Clone, fetch, and push with git or jj through the realm's `/s/git`, when its realm holds it (see `docs/reference/git.md`, "The git service").
 
 A task using this image cannot:
 
@@ -752,14 +752,14 @@ The table lists the four kinds:
 | --- | --- | --- | --- | --- | --- |
 | `anthropic` | `anthropic.com/messages/v1` | `/v1/messages`, `Messages` | `messages` | `SEALAB_PROXY_ANTHROPIC_SERVICE` | the unix socket `/tmp/sealab-proxy/anthropic.sock` |
 | `openai` | `openai.com/responses/v1` | `/v1/responses`, `Responses` | `responses` | `SEALAB_PROXY_OPENAI_SERVICE` | the port `127.0.0.1:11811` |
-| `antigravity` | `google.com/antigravity/v1` | `/v1internal:loadCodeAssist`, `LoadCodeAssist`; `/v1internal:fetchAvailableModels`, `FetchAvailableModels`; `/v1internal:fetchAdminControls`, `FetchAdminControls`; `/v1internal:fetchUserInfo`, `FetchUserInfo`; `/v1internal:streamGenerateContent`, `StreamGenerateContent`; `/v1internal:generateContent`, `GenerateContent` | `antigravity` | `SEALAB_PROXY_ANTIGRAVITY_SERVICE` | the port `127.0.0.1:11812` |
+| `antigravity` | `google.com/antigravity/v1` | `/v1internal:loadCodeAssist`, `LoadCodeAssist`; `/v1internal:fetchAvailableModels`, `FetchAvailableModels`; `/v1internal:fetchAdminControls`, `FetchAdminControls`; `/v1internal:fetchUserInfo`, `FetchUserInfo`; `/v1internal:streamGenerateContent`, `StreamGenerateContent`; `/v1internal:generateContent`, `GenerateContent` | `agy` | `SEALAB_PROXY_ANTIGRAVITY_SERVICE` | the port `127.0.0.1:11812` |
 | `tinker` | `thinkingmachines.dev/tinker/v1` | `/api/v1/` and the path of each endpoint of the service below its base, to the endpoint of that name, such as `/api/v1/client/config`, `ClientConfig`; `GET /api/v1/get_server_capabilities`, `GetServerCapabilities`; `GET /api/v1/samplers/ID`, `Samplers` with the query `id=ID` | `tinker` | `SEALAB_PROXY_TINKER_SERVICE` | the port `127.0.0.1:11813` |
 
 The service for `openai.com/responses/v1` is `sealab-svc-openai` (see `docs/reference/inference.md`, "The OpenAI service").
 The `openai` kind entry stores its own strings, so `internal/proxy` does not import any package from that service.
 The service for `google.com/antigravity/v1` is `sealab-svc-antigravity` (see `docs/reference/inference.md`, "The Antigravity service").
 The `antigravity` kind entry gets its paths and endpoints from that service's provider, which defines them once.
-Google was observed returning 403 to calls not made by `agy`, such as `sealab service call /s/antigravity/FetchAvailableModels`.
+Google was observed returning 403 to calls not made by `agy`, such as `sealab service call /s/agy/FetchAvailableModels`.
 A `LoadCodeAssist` response cited the reason `GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT`.
 Because the Codex CLI does not speak to Unix sockets, `openai` uses a fixed loopback port that images must know.
 `antigravity` uses a fixed loopback port for the same reason: `agy` dials an origin.
@@ -879,10 +879,10 @@ On a 404, the harness may still blame the model in its own text: Claude Code 2.1
 The proxy's line then tells you what actually happened.
 
 The proxy also serves OTLP over HTTP alongside the kinds, though not as one of them.
-It reads the description of `/telemetry/write` and uses that path when it declares the protocol `opentelemetry.io/otlp/v1`.
+It reads the description of `/s/telemetry` and uses that path when it declares the protocol `opentelemetry.io/otlp/v1`.
 It looks for the service at no other name.
 In a realm where that service answers and declares the protocol, the proxy serves `127.0.0.1:4318` (the constant `OTLPAddress`) before starting the command.
-A POST to `/v1/traces`, `/v1/metrics`, or `/v1/logs` becomes a POST to `/Traces`, `/Metrics`, or `/Logs` on a connection to `/telemetry/write`; no other service with that protocol takes its place (see `docs/reference/telemetry.md`, "The telemetry service").
+A POST to `/v1/traces`, `/v1/metrics`, or `/v1/logs` becomes a POST to `/Traces`, `/Metrics`, or `/Logs` on a connection to `/s/telemetry`; no other service with that protocol takes its place (see `docs/reference/telemetry.md`, "The telemetry service").
 The answer passes through unchanged.
 Every other request receives 404 from the proxy without reaching the realm.
 No variable names this service, and `--require` does not recognize it: no command needs telemetry to start.

@@ -48,7 +48,7 @@ sealab.homeModules.default
       switch = "home-manager switch --flake /home/me/home#me";
     };
     realms.work = {
-      bind = [ "/s/messages=/anthropic" "/sys/service" ];
+      bind = [ "/s/messages=/svc/anthropic" "/sys/service" ];
       images = [ "base" "agent" ];
     };
   };

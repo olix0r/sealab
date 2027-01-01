@@ -23,7 +23,7 @@ import (
 )
 
 // telemetryStub is a Linker at a realm socket that switches each ask for
-// /telemetry/write, and the telemetry service on that connection. It keeps each
+// /s/telemetry, and the telemetry service on that connection. It keeps each
 // body that it gets, and answers the statuses in order, and 200 after them.
 type telemetryStub struct {
 	socket   string
@@ -69,7 +69,7 @@ func newTelemetryStub(t *testing.T, statuses ...int) *telemetryStub {
 }
 
 // askedListener gives each connection of a realm socket after the ask for
-// /telemetry/write on it, and refuses any other request.
+// /s/telemetry on it, and refuses any other request.
 type askedListener struct {
 	net.Listener
 	stub *telemetryStub
@@ -84,7 +84,7 @@ func (l askedListener) Accept() (net.Conn, error) {
 	br := bufio.NewReader(c)
 	r, err := http.ReadRequest(br)
 	refusal := l.stub.refused()
-	if err != nil || r.URL.Path != "/telemetry/write" || r.Header.Get("Upgrade") != upgrade || refusal != "" {
+	if err != nil || r.URL.Path != "/s/telemetry" || r.Header.Get("Upgrade") != upgrade || refusal != "" {
 		if refusal != "" && refusal != "broken" {
 			body := `{"code":"` + refusal + `","message":"refused"}`
 			fmt.Fprintf(c, "HTTP/1.1 %d Refused\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", statuses[refusal], len(body), body)
@@ -649,7 +649,7 @@ func statedAnswers(t *testing.T, bodies []string) []string {
 var oneSpan = []callSpan{{spannedCall: spannedCall{service: "model", connection: testConnection}, endpoint: "Ask"}}
 
 // After an ask that is answered not_found, the sender makes no ask for
-// spanPause, says once that the realm holds no /telemetry/write, and writes no
+// spanPause, says once that the realm holds no /s/telemetry, and writes no
 // line for the spans that it drops. The ask that follows sees a later bind.
 func TestARealmWithNoTelemetryIsAskedAgainAfterThePause(t *testing.T) {
 	stub := newTelemetryStub(t)
@@ -680,7 +680,7 @@ func TestARealmWithNoTelemetryIsAskedAgainAfterThePause(t *testing.T) {
 	if got := stub.got(); len(got) != 1 {
 		t.Errorf("the service got %q, want the one export after the bind", got)
 	}
-	if n := strings.Count(log.String(), "\n"); n != 1 || !strings.Contains(log.String(), "holds no /telemetry/write") {
+	if n := strings.Count(log.String(), "\n"); n != 1 || !strings.Contains(log.String(), "holds no /s/telemetry") {
 		t.Errorf("the log is %q, want the one line of the missing service", log.String())
 	}
 }

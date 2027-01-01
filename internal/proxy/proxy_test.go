@@ -130,12 +130,12 @@ func (rl *realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// A realm that holds the intake of telemetry describes it at its path.
-	if r.Method == http.MethodGet && r.URL.Path == "/telemetry/write" && slices.Contains(rl.services, r.URL.Path) {
+	if r.Method == http.MethodGet && r.URL.Path == "/s/telemetry" && slices.Contains(rl.services, r.URL.Path) {
 		json.NewEncoder(w).Encode(rl.entry(r.URL.Path))
 		return
 	}
-	// Else the stand-in has no /s and no /telemetry/write.
-	if r.Method == http.MethodGet && (r.URL.Path == "/s" || r.URL.Path == "/telemetry/write") {
+	// Else the stand-in has no /s and no /s/telemetry.
+	if r.Method == http.MethodGet && (r.URL.Path == "/s" || r.URL.Path == "/s/telemetry") {
 		w.WriteHeader(http.StatusNotFound)
 		io.WriteString(w, `{"code":"not_found","message":"not found"}`)
 		return

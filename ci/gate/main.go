@@ -109,7 +109,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	fs.StringVar(&cfg.NixOut, "nix-out", "/vol/nixout", "the volume of the outputs of the Nix checks, at this path in the gate's realm and in the two of the checks")
 	fs.StringVar(&cfg.Disk, "disk", "/vol/disk", "the volume of the disk of the machine of the Nix build, at this path in its realm")
 	fs.StringVar(&cfg.Tools, "tools", "/vol/nix", "the volume that holds qemu, at this path in the realm of the Nix build")
-	fs.StringVar(&cfg.Remote, "remote", "sealab::git", "the git remote of the commits")
+	fs.StringVar(&cfg.Remote, "remote", "sealab::s/git", "the git remote of the commits")
 	fs.DurationVar(&cfg.Daily, "daily", 24*time.Hour, "how often the gate runs the whole suite on a main that moved; 0 for never")
 	if err := fs.Parse(args); err != nil {
 		return err

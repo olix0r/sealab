@@ -31,12 +31,12 @@ func partsSocket(t *testing.T, parts [][]readapi.Span) (string, func() int) {
 	calls := 0
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"about":"x","services":[{"service":"/a.server","protocol":"` + readapi.Protocol + `","server":true},{"service":"/telemetry/read","protocol":"` + readapi.Protocol + `"}]}`))
+		w.Write([]byte(`{"about":"x","services":[{"service":"/a.server","protocol":"` + readapi.Protocol + `","server":true},{"service":"/sys/telemetry/read","protocol":"` + readapi.Protocol + `"}]}`))
 	})
-	mux.HandleFunc("/telemetry/read", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"service":"/telemetry/read","protocol":"` + readapi.Protocol + `"}`))
+	mux.HandleFunc("/sys/telemetry/read", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"service":"/sys/telemetry/read","protocol":"` + readapi.Protocol + `"}`))
 	})
-	mux.HandleFunc("/telemetry/read/Trace", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/sys/telemetry/read/Trace", func(w http.ResponseWriter, r *http.Request) {
 		var in readapi.TraceInput
 		json.NewDecoder(r.Body).Decode(&in)
 		mu.Lock()
@@ -56,7 +56,7 @@ func partsSocket(t *testing.T, parts [][]readapi.Span) (string, func() int) {
 // --open runs rex with the trace and the span, and prints the id of the pane.
 func TestViewSpanOpenOpensAPaneAndPrintsItsId(t *testing.T) {
 	withProgram(t)
-	socket, _ := traceSocket(t, "telemetry/read", someSpan())
+	socket, _ := traceSocket(t, "sys/telemetry/read", someSpan())
 	s := rextest.New(t, "")
 	code, out, errb := inRex(socket, s, "view", "span", "--open", "right", strings.ToUpper(testTrace), strings.ToUpper(testSpan))
 	if code != 0 || out != "block:00000000-0000-0000-0000-000000000001\n" || errb != "" {
@@ -105,8 +105,8 @@ func TestViewSpanReadsEachPartUpToTheBound(t *testing.T) {
 func TestViewSpanOfNoSpanOrNoReadServiceOpensNothing(t *testing.T) {
 	withProgram(t)
 	s := rextest.New(t, "")
-	empty, _ := traceSocket(t, "telemetry/read", nil)
-	otherSpan, _ := traceSocket(t, "telemetry/read", []readapi.Span{{Speaker: "task", Path: "/", SpanID: "1111111111111111", Name: "s"}})
+	empty, _ := traceSocket(t, "sys/telemetry/read", nil)
+	otherSpan, _ := traceSocket(t, "sys/telemetry/read", []readapi.Span{{Speaker: "task", Path: "/", SpanID: "1111111111111111", Name: "s"}})
 	none, _ := traceSocket(t, "", nil)
 	for _, c := range []struct {
 		socket, code string

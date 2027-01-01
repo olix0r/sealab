@@ -16,13 +16,13 @@ A realm can also have [*tethers*](docs/reference/install.md#tethers), which give
 A task reaches its realm's services through one Unix socket, and sealab puts no credential in the container, unless the host gives the task a secret with `--secret`.
 
 ```console
-$ sealab realm new reef --bind /s/messages=/anthropic --bind /sys/service --image agent --memory 2G --cpus 2
+$ sealab realm new reef --bind /s/messages=/svc/anthropic --bind /sys/service --image agent --memory 2G --cpus 2
 realm   reef
 id      rn2ceetx
 limits  memory 2G, processes 512, cpus 2, live -
 
 SERVICE       PROTOCOL                      SOURCE
-/s/messages   anthropic.com/messages/v1     /anthropic
+/s/messages   anthropic.com/messages/v1     /svc/anthropic
 /sys/service  sealab.olix0r.net/service/v1  /sys/service
 
 IMAGE  SOURCE
@@ -38,7 +38,7 @@ realm reef removed
 
 The agent talks only to its model.
 Without `2>/dev/null`, your terminal also shows each step the agent takes.
-`--bind /s/messages=/anthropic` lends the `/anthropic` service to the realm.
+`--bind /s/messages=/svc/anthropic` lends the `/svc/anthropic` service to the realm.
 A daemon in another realm serves that service and keeps the API key, so the agent never sees the key.
 By convention, a realm has a model at `/s/NAME`, where NAME is `messages` for Claude Code, `responses` for Codex, and `antigravity` for the Antigravity CLI ([agents.md](docs/reference/agents.md#the-proxy)).
 The *root* is the host's own realm, and the *operator* is the person who runs sealab on the host.

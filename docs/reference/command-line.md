@@ -114,7 +114,7 @@ echo '{"realm":"daftpunk"}' | sealab service call /sys/realm/Show -
 
 `KEY=VALUE` pairs are typed according to the endpoint's input schema: use `KEY=a KEY=b` for a list, and `KEY.NAME=VALUE` for an object of strings, such as `bind./s/messages=/main.anthropic`.
 An argument that starts with `{` or `@`, or is a lone `-`, supplies a whole JSON body; you cannot mix a whole JSON body with `KEY=VALUE` pairs.
-`SERVICE` is either a path starting with `/` with `/` between its parts, such as `/sys/task` or `/anthropic`, or a name representing a one-part path.
+`SERVICE` is either a path starting with `/` with `/` between its parts, such as `/sys/task` or `/s/messages`, or a name representing a one-part path.
 The last part of `/sys/task/List` is the endpoint.
 `describe` treats a path as the whole service when the path has a description, when the path is a set, or when its parent is not a service.
 `call` reads the service's description first to learn the endpoint's input.

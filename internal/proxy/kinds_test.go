@@ -106,7 +106,7 @@ var kindCases = []kindCase{
 		map[int]string{404: "not_found_error", 503: "api_error", 403: "permission_error", 500: "api_error", 502: "api_error", 409: "conflict_error", 504: "timeout_error", 401: "authentication_error", 413: "request_too_large", 429: "rate_limit_error"}, "not_found_error", false},
 	{"openai", "/v1/responses", "/responses/Responses", readOpenAI,
 		map[int]string{404: "invalid_request_error", 503: "server_error", 403: "invalid_request_error", 401: "invalid_request_error", 429: "rate_limit_error", 500: "server_error", 502: "server_error", 409: "invalid_request_error"}, "invalid_request_error", true},
-	{"antigravity", "/v1internal:loadCodeAssist", "/antigravity/LoadCodeAssist", readGoogle,
+	{"antigravity", "/v1internal:loadCodeAssist", "/agy/LoadCodeAssist", readGoogle,
 		map[int]string{404: "NOT_FOUND", 503: "UNAVAILABLE", 403: "PERMISSION_DENIED", 401: "UNAUTHENTICATED", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 502: "UNAVAILABLE", 409: "ABORTED"}, "NOT_FOUND", false},
 	{"tinker", "/api/v1/client/config", "/tinker/ClientConfig", readTinker,
 		map[int]string{404: "", 503: "", 403: "", 401: "", 429: "", 500: "", 502: "", 409: ""}, "", false},
@@ -692,7 +692,7 @@ func TestARealmThatHoldsEveryNameGetsEveryAddress(t *testing.T) {
 		got = append(got, s.uri)
 	}
 	slices.Sort(got)
-	if want := []string{"/s/antigravity/LoadCodeAssist", "/s/messages/Messages", "/s/responses/Responses", "/s/tinker/ClientConfig"}; !slices.Equal(got, want) {
+	if want := []string{"/s/agy/LoadCodeAssist", "/s/messages/Messages", "/s/responses/Responses", "/s/tinker/ClientConfig"}; !slices.Equal(got, want) {
 		t.Errorf("the realm saw %q, want %q", got, want)
 	}
 	o := r.kind("openai")

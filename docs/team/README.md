@@ -27,7 +27,7 @@ A line "Its start is BRANCH." makes the worker repair the work of that branch.
 
 A driver runs in a realm that holds:
 
-- the services `/git`, `/s/messages`, `/sys/realm`, `/sys/service` and `/sys/task`, and, when the team is to send telemetry, `/telemetry/write`;
+- the services `/s/git`, `/s/messages`, `/sys/realm`, `/sys/service` and `/sys/task`, and, when the team is to send telemetry, `/s/telemetry`;
 - the images `agent`, `work` and `base`, where `agent` leads to `localhost/sealab-work-agent:dev`, the agent image on the base for the work, with jj, git and Go (`docs/reference/install.md`, "The images");
   The realm of a track has the one image `dev` in their place;
 - the volumes `src`, for the repository, the workspaces and the Go cache, and `trace`, which is the realm's own directory of the records, and the variable `GOCACHE=/vol/src/gocache`;
@@ -52,7 +52,7 @@ A realm without the tether builds from what its image and its volumes hold; with
 An agent in a realm that holds those services, images and volumes makes the driver's realm below itself, and lends its own volumes, with a directory of its records that it makes first:
 
     mkdir -p /vol/trace/track
-    sealab realm new track --bind /git --bind /s/messages --bind /sys/realm --bind /sys/service --bind /sys/task \
+    sealab realm new track --bind /s/git --bind /s/messages --bind /sys/realm --bind /sys/service --bind /sys/task \
       --image agent --image work --image base \
       --volume src:src --volume trace/track:trace --env GOCACHE=/vol/src/gocache \
       --tether /deps/go --tether /deps/crates --env GOMODCACHE=/vol/src/gomodcache \
@@ -74,7 +74,7 @@ A new volume holds none.
 For another realm, make the clone once for a volume, with a task of the image `work`, which starts in `/vol/src`:
 
     sealab task run --realm REALM work -- \
-      sh -c 'git clone sealab::git sealab && cd sealab && jj git init --colocate'
+      sh -c 'git clone sealab::s/git sealab && cd sealab && jj git init --colocate'
 
 An agent whose `/vol/src` holds no clone makes it there with the same three commands.
 

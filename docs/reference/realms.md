@@ -93,9 +93,10 @@ A bind that leads to nothing answers `unavailable`, and a path that matches no b
 
 A source that the maker does not have returns `not_found`, the same error as a path that does not exist; the command line names the source and lists what the maker has.
 To supply a missing source in `PARENT/NAME`, bind that path in `PARENT` from a path that its maker has.
-The system's services are `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version`, and `/sys/volume`, and the telemetry service is at `/telemetry/write` and `/telemetry/read`.
+The system's services are `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version`, and `/sys/volume`, and the telemetry service is at `/sys/telemetry/write` and `/sys/telemetry/read`.
 A realm binds them like any other path: under the same path, under another path such as `/t=/sys/task`, or through the set with `--bind /sys` (see `docs/realm-contract.md`, "The system's paths").
-The names `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write`, and `sealab.telemetry.read` are read as five of those paths, so `--bind /sealab.task` is the same as `--bind /sys/task`.
+The names `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write`, and `sealab.telemetry.read` are read as paths: the first three as those, and the two of telemetry as `/telemetry/write` and `/telemetry/read`, at which the root also holds the telemetry service.
+So `--bind /sealab.task` is the same as `--bind /sys/task`.
 `/sys/version` and `/sys/service` have no alternate name.
 `/sys/version` reports only the build and platform of the Linker and the Runner, and whether the Runner has a path for `sealab-tether` (see `docs/realm-contract.md`, "The system's services").
 You can bind the volume service only together with the realm service: any `New` or `Bind` call whose binds lead to the volume service without the realm service returns `invalid_argument`, regardless of the paths used.
@@ -492,7 +493,7 @@ A call that changes nothing is not an error, except for an inward bind that the 
 Adding a bind above or below an existing bind in the realm is an exception, because it changes where a path leads.
 That call is refused while a task is running in the realm, or in a realm below that reaches the path.
 A call that gives a bind a different source whose path ends at the same server or the same set in the same realm is also accepted at any time.
-For example, `realm bind team --bind /git=/git/team` moves `/git` from `/git.team` while tasks run, when both root names lead to the same daemon.
+For example, `realm bind team --bind /s/git=/git/team` moves `/s/git` from `/git.team` while tasks run, when both root names lead to the same daemon.
 Rebinding a path in that way is refused while a task is running if a realm above has a longer bind below either the old source or the new source, because that bind routes some paths elsewhere.
 A call that gives a word another source leading to the same host image, network, or device is also accepted at any time.
 So is a call that gives a tether path another source with the same text.

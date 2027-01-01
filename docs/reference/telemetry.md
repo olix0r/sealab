@@ -3,13 +3,22 @@
 Telemetry is the third unit of the system, alongside the Linker and the Runner.
 It collects spans from the Linker, call spans from servers, and telemetry from tasks in a realm, and answers readers from what it collects.
 One process serves two names on a single socket: the intake `telemetry/write`, which accepts telemetry, and the read service `telemetry/read`, which serves readers.
-The realm `sys` has both names, and the root has them at `/telemetry/write` and `/telemetry/read` through its bind `/telemetry=./sys/telemetry` (`docs/realm-contract.md`, "The realm `sys`").
-A realm binds those paths, for example with `--bind /telemetry/write`.
+The realm `sys` has both names, and the root holds them at `/sys/telemetry/write` and `/sys/telemetry/read` (`docs/realm-contract.md`, "The realm `sys`").
+A client sends to the intake at `/s/telemetry`, a job that a bind leads to `/sys/telemetry/write` (`docs/realm-contract.md`, "The names of services").
+The Linker does not make that name.
+The root holds it after this command on the host:
+
+```
+sealab realm bind --bind /s/telemetry=./sys/telemetry/write
+```
+
+The root refuses a second run with `already_exists`, and keeps the bind.
+The Linker sends its own spans through the socket of `--telemetry`, whether or not the root holds the name.
 The Linker reaches the unit at the socket named by `--telemetry` through a `sealab.olix0r.net/connect/v1` delivery, just as it reaches every server, and sends its own spans to `telemetry/write` the same way.
 The Linker does not send spans to the read service.
-A view finds the read service at `/telemetry/read` and checks its protocol (see `command-line.md`).
+A view finds the read service at `/sys/telemetry/read` and checks its protocol (see `command-line.md`).
 A server records each call it serves in its own span, including the call's facts (`docs/reference/connect.md`, "Records").
-A server sends that span only when its realm has `/telemetry/write`.
+A server sends that span only when its realm has `/s/telemetry`.
 Without that span, `Usage` and `Calls` do not include the call.
 A realm's maker binds each name separately, so a realm that sends telemetry cannot read it unless it also has the read service's name.
 `docs/notes/observability.md` explains the reasons for this design.
@@ -85,7 +94,7 @@ The image has no directory for temporary files, so the service configures SQLite
 `--max-bytes` and `--max-rows-bytes` limit the store on disk, and no flag limits the service's memory.
 The unit sets `MemoryMax=2G`: above that limit the kernel kills the service, and systemd starts it again.
 Nobody has measured how much memory the service needs, and a host with more readers may need a larger value.
-A realm sends telemetry with `--bind /telemetry/write` and reads it with `--bind /telemetry/read`.
+A realm sends telemetry with `--bind /s/telemetry=/sys/telemetry/write`, or with `--bind /s/telemetry` when its maker holds that name, and reads it with `--bind /sys/telemetry/read`.
 A bind of `/sealab.telemetry.write` or `/sealab.telemetry.read` is treated as a bind of its path, and a bind without a leading `/` is refused.
 `sealab top` on the host needs no bind because the host's socket has both names.
 
@@ -420,7 +429,7 @@ Callers therefore do not learn any IDs above themselves, while the root reads ev
 A task's own path has nothing below it, because any realm a task creates sits below the task's realm.
 A task that has the read service's name can read only what it sent itself, and only the root can read a whole tree.
 Running `sealab service call` on the host reads as the root, as the examples below do.
-For the causes of `invalid_argument`, run `sealab service describe /telemetry/read/ENDPOINT`.
+For the causes of `invalid_argument`, run `sealab service describe /sys/telemetry/read/ENDPOINT`.
 
 - **`Usage`** returns model-call totals for a path and all paths below it.
   Its input accepts optional `path`, `since`, `until`, and `after` fields; `since` and `until` are RFC 3339 timestamps, and `until` is exclusive (the first instant after the window).
@@ -436,7 +445,7 @@ For the causes of `invalid_argument`, run `sealab service describe /telemetry/re
   A token count above 2^40 in one call is ignored, and a total exceeding the maximum 64-bit integer stays at that maximum.
   Totals above 2^53 are approximate rather than exact because the service sums counts as floating-point numbers.
   ```
-  sealab service call /telemetry/read/Usage '{"since":"2026-12-14T00:00:00Z"}'
+  sealab service call /sys/telemetry/read/Usage '{"since":"2026-12-14T00:00:00Z"}'
   ```
 - **`Trace`** returns the spans of one trace that the caller can read.
   Its input requires `trace_id` (32 hexadecimal digits) and accepts optional `path` and `cursor` fields.
@@ -484,12 +493,12 @@ For the causes of `invalid_argument`, run `sealab service describe /telemetry/re
   A `system` span named `sealab.task` is the span of a task's life: it appears as an open span from the Linker's start record and is replaced by the ended span when the task ends ("The Linker's spans").
   The trace contains the session's spans, the Linker's spans for asks and calls from the task that carried no trace context of their own, the servers' spans for those calls, and the corresponding spans for each task started by those calls:
   ```
-  sealab service call /telemetry/read/Trace '{"trace_id":"cdf9b9efdaedd503b946077fc4b15db7"}'
+  sealab service call /sys/telemetry/read/Trace '{"trace_id":"cdf9b9efdaedd503b946077fc4b15db7"}'
   ```
   The top span of a session names the Linker's `Spawn` or `Run` span as its parent, and the response includes that span (with speaker `system`) when the caller can read the starting caller's path (see "The Linker's spans").
 - **`Calls`** returns the newest calls reported by connection servers for a service that a path and the paths below it have.
   Its input requires `service` (the name under which the callers have the service) and accepts an optional `path`.
-  Omit the leading `/` in `service`: use `anthropic` for the root's `/anthropic`, and `s/messages` for a realm that has it at `/s/messages`.
+  Omit the leading `/` in `service`: use `s/messages` for a realm that has it at `/s/messages`.
   When a caller at the root requests path `/`, `service` is matched against the root's service name (as in `sealab.host_service`), returning every caller's calls regardless of the name each caller uses; for any other caller or path, it matches the name under which the callers have the service.
   Its response contains `calls` (oldest first, at most 1000) and `rows_after` (as in `Trace`).
   Each call has `path` (the path that made the connection), `service`, `endpoint`, `trace_id`, `span_id`, `start`, `duration_ns`, `error` (omitted when false), and `status`, `bytes_up`, and `bytes_down` (each omitted when absent from the server's span).
@@ -498,7 +507,7 @@ For the causes of `invalid_argument`, run `sealab service describe /telemetry/re
   Because the Linker's connection span ends at the ask response while the connection continues, the response includes every call starting at or after the connection span's start time ("The store").
   A call arriving after its connection record was evicted is not included.
   ```
-  sealab service call /telemetry/read/Calls '{"service":"anthropic"}'
+  sealab service call /sys/telemetry/read/Calls '{"service":"s/messages"}'
   ```
 - **`Follow`** streams exports after a cursor as they arrive until the caller ends the call, or, with `once`, until it has returned what the service had when the call began.
   Its request body is a JSON object with optional fields `path`, `signals` (a list of `traces`, `metrics`, and `logs`), `cursor`, `last`, and `once`.
@@ -521,7 +530,7 @@ For the causes of `invalid_argument`, run `sealab service describe /telemetry/re
   `gone` lines and slow readers overtaken by old-export eviction behave the same as without `once`.
   A `once` call does not wait for new exports and never sends empty objects.
   ```
-  sealab service call /telemetry/read/Follow '{"once":true,"last":20,"signals":["traces"]}'
+  sealab service call /sys/telemetry/read/Follow '{"once":true,"last":20,"signals":["traces"]}'
   ```
 
   A path's exports include exports sent by that path and paths below it, as well as exports from a server at another path that contain a call on one of their connections.

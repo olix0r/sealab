@@ -5,7 +5,7 @@ Each program in a realm is a task, running in a rootless podman container as a s
 A task can access only what its realm grants.
 This boundary matters because an agent runs unreviewed code and may follow text placed in its path.
 
-![Host running realm reef. A task in reef calls /s/messages, which a bind routes to the host's /anthropic service. Because reef has no tether, the task has no network access. The host also has /git/sealab, which reef cannot access.](overview.svg)
+![Host running realm reef. A task in reef calls /s/messages, which a bind routes to the host's /svc/anthropic service. Because reef has no tether, the task has no network access. The host also has /git/sealab, which reef cannot access.](overview.svg)
 
 The sessions below ran in order on one host after [the install guide](../install.md), starting without a realm `reef` (`sealab realm remove reef` removes the one from the guide).
 That host has more than a new install: `curl` and `python3` in its `agent` image, `jq`, a local model at `/inkspren`, a git service at `/git/sealab`, a tether `/net/crates`, and a bridge.
@@ -16,7 +16,7 @@ A realm starts empty.
 A bind is the only way to give it a service (an API that tasks call by path): the bind maps a path in the realm to that service.
 
 ```console
-$ sealab realm new reef --bind /s/messages=/anthropic --bind /sys/service --image agent --memory 2G --cpus 2
+$ sealab realm new reef --bind /s/messages=/svc/anthropic --bind /sys/service --image agent --memory 2G --cpus 2
 realm   reef
 id      chiu622t
 limits  memory 2G, processes 512, cpus 2, live -
@@ -37,11 +37,11 @@ It lists only two services, `/s/messages` (Anthropic Messages API) and `/sys/ser
 `/s/messages` is the model, and `/sys/service` lets a task list what its realm has.
 The agent can reach the model, but it has no network access.
 The host also runs `/git/sealab`, a git service the agent cannot see because you did not bind it into `reef`.
-On this host, `/anthropic` is itself a bind to a daemon (a standing order to run a task) in the realm `svc/ant`, shown under `SOURCE`.
+On this host, `/svc/anthropic` is itself a bind to a daemon (a standing order to run a task) in the realm `svc/ant`, shown under `SOURCE`.
 
 The path `/s/messages` says what the agent needs: a service that speaks the Messages API.
 The bind says which service that is.
-Only the service `/anthropic` knows the provider and has its key, so you can bind the same path to [another service](#one-path-another-provider) and the task does not change.
+Only the service `/svc/anthropic` knows the provider and has its key, so you can bind the same path to [another service](#one-path-another-provider) and the task does not change.
 `sealab-proxy`, which passes the harness's calls to the realm ([Credentials](#credentials)), looks for the model at `/s/messages` by convention.
 
 **Each task uses its own Unix socket as its identity.**
@@ -54,7 +54,7 @@ Because rootless containers share one host user, a shared socket cannot tell cal
 Bind `/sys/realm` into a realm to let its tasks create child realms, and `/sys/task` to let them run tasks.
 A task can lend a child realm only what its own realm has, or less.
 
-![Child realm helper inside reef. A bind maps /s/messages in helper to /s/messages in reef, which binds to /anthropic on the host. The host also has /git/sealab, which reef cannot access or lend to helper.](realms.svg)
+![Child realm helper inside reef. A bind maps /s/messages in helper to /s/messages in reef, which binds to /svc/anthropic on the host. The host also has /git/sealab, which reef cannot access or lend to helper.](realms.svg)
 
 ```console
 $ sealab realm bind reef --bind /sys/realm --bind /sys/task
@@ -95,7 +95,7 @@ Each realm is a systemd slice (a cgroup) inside its parent's slice, so any limit
 A provider's inference service reads the provider's credential from a key file on the host, so the agent calling the model never has it.
 It strips any header that could carry a credential, adds the credential, and forwards the call.
 
-![A task in reef has no API key and calls /s/messages. A bind routes the call to /anthropic, which adds the key before calling api.anthropic.com. The same path can be bound to /inkspren, a local model, instead.](credentials.svg)
+![A task in reef has no API key and calls /s/messages. A bind routes the call to /svc/anthropic, which adds the key before calling api.anthropic.com. The same path can be bound to /inkspren, a local model, instead.](credentials.svg)
 
 ```console
 $ sealab task run --realm reef agent -- claude 'Run this script, and reply with its exact output, with no code fence and no other word:
@@ -208,27 +208,27 @@ Instead, `sealab-tether` creates a network and does not terminate TLS: for a `tl
 A task keeps files in its realm's volumes, at `/vol/NAME`.
 It reaches a git repository through a git service, which is bound like any other service.
 
-![A task in reef has the volume work at /vol/work and does not have a key. It clones and pushes through /git. A bind routes each call to the service /git/sealab, which has the key of the remote. The service pushes refs/heads/dev/* to the remote and rejects a push of any other ref.](code.svg)
+![A task in reef has the volume work at /vol/work and does not have a key. It clones and pushes through /s/git. A bind routes each call to the service /git/sealab, which has the key of the remote. The service pushes refs/heads/dev/* to the remote and rejects a push of any other ref.](code.svg)
 
 ```console
 $ sealab volume new work
 …
-$ sealab realm bind reef --bind /git=/git/sealab --volume work:work
+$ sealab realm bind reef --bind /s/git=/git/sealab --volume work:work
 …
 SERVICE       PROTOCOL                      SOURCE
-/git          sealab.olix0r.net/git/v1      /svc/git/sealab/git
+/s/git        sealab.olix0r.net/git/v1      /svc/git/sealab/git
 …
 VOLUME  PATH       MODE  SOURCE
 work    /vol/work  rw    work
 
 $ sealab task run --realm reef agent -- sh -c '
-  git clone -q sealab::git /vol/work/sealab && cd /vol/work/sealab &&
+  git clone -q sealab::s/git /vol/work/sealab && cd /vol/work/sealab &&
   git log --format=%h -1 && git push origin HEAD:refs/heads/release
 '
 f2de5320
-To sealab::git
+To sealab::s/git
  ! [remote rejected]   HEAD -> release (the service pushes no ref refs/heads/release: its configuration allows refs/heads/dev/*)
-error: failed to push some refs to 'sealab::git'
+error: failed to push some refs to 'sealab::s/git'
 task 2eoonv5w failed, exit 1
 
 $ sealab task run --realm reef agent -- ls /vol/work

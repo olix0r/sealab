@@ -64,19 +64,19 @@ A symbolic ref at the remote is another name for its target: when one points to 
 
 git runs the program `git-remote-NAME` for a remote with the URL `NAME::REST`.
 The `sealab` binary provides that program under the name `git-remote-sealab`, a link beside `sealab` in the base image and in images built on it.
-For the URL `sealab::git`, the helper calls the realm's name `git` on the realm socket that the command line finds (see `docs/reference/command-line.md`, "What a command prints").
+For the URL `sealab::s/git`, the helper calls the path `/s/git` on the realm socket that the command line finds (see `docs/reference/command-line.md`, "What a command prints").
 It handles `list` with `Refs`, `fetch` with `Fetch` and `git bundle unbundle /dev/stdin` (because git 2.39 does not read a bundle from `-`), and `push` with a bundle of what the remote lacks and `Push`.
-For the URL `sealab::git/NAME`, the helper calls the path `/git/NAME` in the realm; a leading `/`, as in `sealab::/git/NAME`, changes nothing.
+The URL names the path: `sealab::git/NAME` calls `/git/NAME`; a leading `/`, as in `sealab::/git/NAME`, changes nothing.
 The helper checks the entire `Refs` response before printing its first line to git: every ID must be a SHA-1 hash, every ref name must be a branch or tag that `git check-ref-format` accepts, no ref name may appear twice, and `HEAD` must name a branch in the list.
 After a fetch, the helper runs `git rev-list --objects --stdin --not --all --quiet` to verify that the repository contains every object git requested and every object reachable from them, matching how git checks a fetch.
 The old value of a ref is the lease that git provides (as jj provides with each push), or the value from the last `list` if git does not provide a lease.
 Before calling the helper, git itself refuses a non-fast-forward push without `+` and refuses a lease that differs from the list.
 The service's own lease stops a ref that moved at the remote since the list.
 In this example, `/vol/src/sealab` is a directory in one of the task's writable volumes, and `dev/` is a ref prefix that the service allows (see "Setup"); the caller supplies its own values.
-From a task running the work image in a realm that has `git`:
+From a task running the work image in a realm that has `/s/git`:
 
 ```
-git clone sealab::git /vol/src/sealab
+git clone sealab::s/git /vol/src/sealab
 cd /vol/src/sealab
 git fetch origin
 git push origin HEAD:refs/heads/dev/change
@@ -85,7 +85,7 @@ jj git push --bookmark dev/change
 ```
 
 jj runs git to fetch and push, so it reaches the remote through the helper, including from a workspace that `jj workspace add` created.
-A task in a realm that does not have the name `git` receives `this realm holds no name git, which the remote sealab::git calls`, and the line says what the maker binds.
+A task in a realm that does not have that path receives `this realm holds no name s/git, which the remote sealab::s/git calls`, and the line says what the maker binds.
 
 ## Setup
 
@@ -95,7 +95,7 @@ Replace each with your own values.
 This setup requires the image `localhost/sealab-svc-git:dev`, built in `docs/reference/install.md`, "The other services".
 
 The daemon `sealab`, in the realm `svc/git/sealab`, serves the name `git`.
-The root has that name at the path `/git/sealab`, and a realm receives it as `/git`, which the helper calls for `sealab::git`.
+The root has that name at the path `/git/sealab`, and a realm receives it as `/s/git`, which the helper calls for `sealab::s/git`.
 First, place the key and the remote's host key in `~/.config/sealab/secrets/git-sealab` (see "The key of SSH").
 Then run these commands on the host:
 
@@ -113,7 +113,7 @@ bin/sealab daemon new sealab --realm svc/git/sealab --serve git git -- \
   --name git --key /vol/key/key --state /vol/state \
   --remote src@localhost:sealab.git --address host.sealab.internal --allow 'refs/heads/dev/*'
 bin/sealab realm bind --bind /git/sealab=./svc/git/sealab/git
-bin/sealab realm new top --bind /git=/git/sealab --volume src:src --workdir /vol/src \
+bin/sealab realm new top --bind /s/git=/git/sealab --volume src:src --workdir /vol/src \
   --image work
 ```
 
@@ -126,7 +126,7 @@ bin/sealab realm new top --bind /git=/git/sealab --volume src:src --workdir /vol
 - For a remote on another host, point the tether at that host, such as `out tcp to example.org:22`, and omit `--address`.
 - On a host that does not create tethers, give the realm a network instead of a tether (`docs/reference/realms.md`, "Networks of the host").
 - A second remote has its own realm below `svc/git`, its own directories, and volumes with different names.
-- A Nix installation configures the service with the `git` fragment (`docs/reference/install.md`, "A fragment"), which places the daemon in the realm `svc/git` and gives the root the path `/git`.
+- A Nix installation configures the service with the `git` fragment (`docs/reference/install.md`, "A fragment"), which places the daemon in the realm `svc/git` and gives the root the paths `/svc/git` and `/git`.
   Do not use this setup alongside that fragment: the root cannot have both `/git` and `/git/sealab`, and a second remote is a second use of the fragment.
 
 ### The volumes and the flags

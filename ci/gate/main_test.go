@@ -89,3 +89,12 @@ func TestTheImageOfTheNixChecksHasOneName(t *testing.T) {
 		}
 	}
 }
+
+// With no --remote, the gate reads the remote of its job.
+func TestTheGatesRemoteIsThatOfTheJob(t *testing.T) {
+	var help strings.Builder
+	serve(t.Context(), []string{"-h"}, &help)
+	if !strings.Contains(help.String(), `(default "sealab::s/git")`) {
+		t.Errorf("the help: %s", help.String())
+	}
+}

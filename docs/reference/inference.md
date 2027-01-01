@@ -17,7 +17,7 @@ A maker binds a service into a realm just like any other service it has, under a
 The proxy, `sealab-proxy`, looks for a service of a given kind at `/s/NAME`, such as `/s/messages` (see `docs/reference/agents.md`, "The proxy").
 
 `POST /Messages?<query>` on the service becomes `POST https://api.anthropic.com/v1/messages?<query>`.
-A realm that has the service bound as `anthropic` asks for `/anthropic` and sends `POST /Messages` on that connection.
+A realm that has the service bound as `/s/messages` asks for `/s/messages` and sends `POST /Messages` on that connection.
 Request and response bodies use the provider's format and pass through as they arrive, in parts of at most 32 KiB, with each part flushed immediately.
 A Server-Sent Events (SSE) response stream reaches the client event by event.
 The service forwards the provider's status, headers, and body so a harness can retry based on them.
@@ -170,7 +170,7 @@ The reader extracts `usage` and `model` from these locations only:
 
 The service records the token count as facts of the call and writes the same facts on the `call` line under their keys.
 The facts appear in the span that the server sends for the call, and never in any header or trailer of the response (see `docs/reference/connect.md`, "Records").
-If a daemon runs in a realm that does not have `/telemetry/write`, its server does not send spans, so its facts appear only on the `call` line.
+If a daemon runs in a realm that does not have `/s/telemetry`, its server does not send spans, so its facts appear only on the `call` line.
 
 | Key | Value |
 | --- | --- |
@@ -313,7 +313,7 @@ Then start the daemon ("Install a service" explains what each command does):
 ```
 bin/sealab realm bind --image openai=localhost/sealab-svc-openai:dev --tether /net/openai='out tls to api.openai.com:443'
 bin/sealab volume new openai.key --dir ~/.config/sealab/secrets/main.openai
-bin/sealab realm new openai --image svc=openai --tether /net/openai --volume openai.key:key:ro --bind /telemetry/write
+bin/sealab realm new openai --image svc=openai --tether /net/openai --volume openai.key:key:ro --bind /s/telemetry=/sys/telemetry/write
 bin/sealab daemon new openai --realm openai --serve main.openai svc -- --name main.openai --key /vol/key/key --kind key
 bin/sealab realm bind --bind /main.openai=./openai/main.openai
 ```
@@ -351,7 +351,7 @@ Do not mount all of `~/.codex`, or the service would see the CLI's transcripts a
    ```
    bin/sealab realm bind --image openai=localhost/sealab-svc-openai:dev --tether /net/openai='out tls to chatgpt.com:443'
    bin/sealab volume new openai.key --dir DIR
-   bin/sealab realm new openai --image svc=openai --tether /net/openai --volume openai.key:key:ro --bind /telemetry/write
+   bin/sealab realm new openai --image svc=openai --tether /net/openai --volume openai.key:key:ro --bind /s/telemetry=/sys/telemetry/write
    bin/sealab daemon new openai --realm openai --serve main.openai svc -- --name main.openai --key /vol/key/auth.json --kind account
    bin/sealab realm bind --bind /main.openai=./openai/main.openai
    ```
@@ -493,9 +493,9 @@ The login steps stay the same, because the next run of the renewal writes the ac
    ```
    bin/sealab realm bind --image antigravity=localhost/sealab-svc-antigravity:dev --tether /net/antigravity='out tls to daily-cloudcode-pa.googleapis.com:443'
    bin/sealab volume new antigravity.key --dir ~/.config/sealab/secrets/antigravity
-   bin/sealab realm new antigravity --image svc=antigravity --tether /net/antigravity --volume antigravity.key:key:ro --bind /telemetry/write
+   bin/sealab realm new antigravity --image svc=antigravity --tether /net/antigravity --volume antigravity.key:key:ro --bind /s/telemetry=/sys/telemetry/write
    bin/sealab daemon new antigravity --realm antigravity --serve antigravity svc -- --name antigravity --key /vol/key/antigravity-oauth-token
-   bin/sealab realm bind --bind /antigravity=./antigravity/antigravity
+   bin/sealab realm bind --bind /svc/antigravity=./antigravity/antigravity
    ```
 6. Start the renewal daemon ("The renewal").
 
@@ -563,11 +563,11 @@ bin/sealab daemon new renew --realm antigravity-login --cron '*/2 * * * *' --env
 When a run of the renewal has written the access file, start the service:
 
 ```
-bin/sealab realm new antigravity --image svc=antigravity --tether /net/antigravity --volume antigravity.access:key:ro --bind /telemetry/write
+bin/sealab realm new antigravity --image svc=antigravity --tether /net/antigravity --volume antigravity.access:key:ro --bind /s/telemetry=/sys/telemetry/write
 bin/sealab daemon new antigravity --realm antigravity --serve antigravity svc -- --name antigravity --key /vol/key/antigravity-oauth-token
 ```
 
-The root's bind of `/antigravity` from the steps above stays.
+The root's bind of `/svc/antigravity` from the steps above stays.
 
 `sealab-agy-login` unsets `CLOUD_CODE_URL` before running `agy`, so `agy` connects to Google instead of the proxy address.
 It sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so `agy` does not fetch releases of itself.
@@ -607,7 +607,7 @@ mkdir -p -m 0700 ~/.config/sealab/secrets/jev
 # put the key in ~/.config/sealab/secrets/jev/key, of mode 0600
 bin/sealab realm bind --image jev=localhost/sealab-svc-jev:dev --tether /net/jev='out tls to api.typesafe.ai:443'
 bin/sealab volume new jev.key --dir ~/.config/sealab/secrets/jev
-bin/sealab realm new jev --image svc=jev --tether /net/jev --volume jev.key:key:ro --bind /telemetry/write
+bin/sealab realm new jev --image svc=jev --tether /net/jev --volume jev.key:key:ro --bind /s/telemetry=/sys/telemetry/write
 bin/sealab daemon new jev --realm jev --serve jev svc -- --name jev --key /vol/key/key
 bin/sealab realm bind --bind /jev=./jev/jev
 ```
@@ -720,7 +720,7 @@ mkdir -p -m 0700 ~/.config/sealab/secrets/tinker
 # put the key in ~/.config/sealab/secrets/tinker/key, of mode 0600
 bin/sealab realm bind --image svc-tinker=localhost/sealab-svc-tinker:dev --tether /net/tinker='out tls to tinker.thinkingmachines.dev:443'
 bin/sealab volume new tinker.key --dir ~/.config/sealab/secrets/tinker
-bin/sealab realm new svc-tinker --image svc=svc-tinker --tether /net/tinker --volume tinker.key:key:ro --bind /telemetry/write
+bin/sealab realm new svc-tinker --image svc=svc-tinker --tether /net/tinker --volume tinker.key:key:ro --bind /s/telemetry=/sys/telemetry/write
 bin/sealab daemon new tinker --realm svc-tinker --serve tinker svc -- --name tinker --key /vol/key/key
 bin/sealab realm bind --bind /tinker=./svc-tinker/tinker
 ```
@@ -795,7 +795,7 @@ While the server loads the model, a call gets the server's own 503 with the mess
 After the model loads, calls pass.
 With the model file in the page cache, the server was ready within a few seconds.
 
-On a host with the telemetry service, add `--bind /telemetry/write` to `realm new` so `sealab top` shows call token counts.
+On a host with the telemetry service, add `--bind /s/telemetry=/sys/telemetry/write` to `realm new` so `sealab top` shows call token counts.
 
 To give Claude Code this model, bind the service at its kind's path: `--bind /s/messages=/llama`.
 
@@ -905,7 +905,7 @@ install -d -m 700 ~/.config/sealab/secrets/main.anthropic
 ```
 bin/sealab realm bind --image anthropic=localhost/sealab-svc-anthropic:dev --tether /net/anthropic='out tls to api.anthropic.com:443'
 bin/sealab volume new anthropic.key --dir ~/.config/sealab/secrets/main.anthropic
-bin/sealab realm new anthropic --image svc=anthropic --tether /net/anthropic --volume anthropic.key:key:ro --bind /telemetry/write
+bin/sealab realm new anthropic --image svc=anthropic --tether /net/anthropic --volume anthropic.key:key:ro --bind /s/telemetry=/sys/telemetry/write
 bin/sealab daemon new anthropic --realm anthropic --serve main.anthropic svc -- --name main.anthropic --key /vol/key/key
 bin/sealab realm bind --bind /main.anthropic=./anthropic/main.anthropic
 bin/sealab service list
@@ -914,7 +914,7 @@ bin/sealab service list
 1. `realm bind` gives the root a word for the image and the tether to the provider.
 2. `volume new` creates a volume from the key directory (`docs/reference/volumes.md`, "A volume of a directory of the host").
 3. `realm new` creates the daemon's realm with the image, the tether, and the read-only volume.
-   `--bind /telemetry/write` lets the server send the span of each call so `sealab top` shows the tokens.
+   `--bind /s/telemetry=/sys/telemetry/write` lets the server send the span of each call so `sealab top` shows the tokens.
    Omit this flag on a host without the telemetry service.
 4. `daemon new` starts the service, passing its flags after `--`.
 5. The final `realm bind` gives the root the name (`docs/reference/services.md`, "A name that the root binds").

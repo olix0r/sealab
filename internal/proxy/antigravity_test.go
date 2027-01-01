@@ -49,7 +49,7 @@ func TestEachCallOfTheKindAntigravityReachesItsEndpointAndNothingElseDoes(t *tes
 		t.Fatalf("the realm saw %d requests, want %d", len(seen), len(theCalls))
 	}
 	for i, c := range theCalls {
-		if want := "/antigravity/" + c.endpoint + c.query; seen[i].method != http.MethodPost || seen[i].uri != want {
+		if want := "/agy/" + c.endpoint + c.query; seen[i].method != http.MethodPost || seen[i].uri != want {
 			t.Errorf("the realm saw %s %s, want POST %s", seen[i].method, seen[i].uri, want)
 		}
 	}
@@ -61,7 +61,7 @@ func TestEachCallOfTheKindAntigravityReachesItsEndpointAndNothingElseDoes(t *tes
 		{http.MethodPost, "/v1internal:listExperiments"},
 		{http.MethodPost, "/v1internal"},
 		{http.MethodPost, "/v1internal%3AloadCodeAssist"},
-		{http.MethodPost, "/antigravity/LoadCodeAssist"},
+		{http.MethodPost, "/agy/LoadCodeAssist"},
 		{http.MethodHead, "/api/hello"},
 	} {
 		resp, err := client.Do(mustRequest(r.method, "http://localhost"+r.path))
@@ -121,7 +121,7 @@ func TestTheCallsReachTheProviderThroughTheProxyAndTheService(t *testing.T) {
 		}
 	}
 	write(time.Now().Add(time.Hour))
-	svc, err := inference.New(inference.Config{Name: "antigravity", KeyFile: login, Provider: antigravity.Provider(nil), Upstream: provider.URL, Log: slog.New(slog.DiscardHandler)})
+	svc, err := inference.New(inference.Config{Name: "agy", KeyFile: login, Provider: antigravity.Provider(nil), Upstream: provider.URL, Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestAQueryOnFetchUserInfoAndAnUnservedCallNeverReachTheProvider(t *testing.
 	if err := os.WriteFile(login, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := inference.New(inference.Config{Name: "antigravity", KeyFile: login, Provider: antigravity.Provider(nil), Upstream: provider.URL, Log: slog.New(slog.DiscardHandler)})
+	svc, err := inference.New(inference.Config{Name: "agy", KeyFile: login, Provider: antigravity.Provider(nil), Upstream: provider.URL, Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}

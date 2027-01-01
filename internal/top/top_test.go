@@ -132,8 +132,8 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"about":"x",`+realm+`"services":[`+services+`]}`)
 	case r.Method == "GET" && h.describe[strings.TrimPrefix(r.URL.Path, "/")] != "":
 		io.WriteString(w, h.describe[strings.TrimPrefix(r.URL.Path, "/")])
-	case r.Method == "GET" && r.URL.Path == "/telemetry/read" && h.read == "telemetry/read":
-		io.WriteString(w, `{"service":"/telemetry/read","protocol":"`+readapi.Protocol+`"}`)
+	case r.Method == "GET" && r.URL.Path == "/sys/telemetry/read" && h.read == "sys/telemetry/read":
+		io.WriteString(w, `{"service":"/sys/telemetry/read","protocol":"`+readapi.Protocol+`"}`)
 	case r.URL.Path == "/sys/realm/List" && h.failList:
 		w.WriteHeader(http.StatusServiceUnavailable)
 		io.WriteString(w, `{"code":"unavailable","message":"the Runner does not answer"}`)

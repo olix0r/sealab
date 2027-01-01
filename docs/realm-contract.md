@@ -253,7 +253,7 @@ So an own bind hides nothing, and its removal uncovers nothing.
 
 The member `bind` of `/sys/realm/New` and of `/sys/realm/Bind` gives the binds:
 
-- An object from each left side to its right side, such as `{"/anthropic":"/team.anthropic","/bsky":"./svc/bsky"}`.
+- An object from each left side to its right side, such as `{"/s/messages":"/team.anthropic","/bsky":"./svc/bsky"}`.
 - A list of paths, such as `["/sys/task"]`, which binds each path under itself.
 - Any other JSON value is refused with `invalid_argument`, and so is a list that gives a path twice.
   An object cannot give a left side twice: a body that repeats a member is refused with `invalid_argument`, as every body of sealab's own services is, and so is an object that writes one left side in two forms.
@@ -285,7 +285,7 @@ The parts below the server are put before the rest of each ask: with `/cider=/pe
 Such a part has the form of a part of a path, and no other rule holds for it.
 The Linker hands each part that an ask has below the name of a server to that server, whatever its form.
 The Linker asks no server when a bind is made, so a bind of a server that is away is made, and an ask of it answers `unavailable`.
-A right side below `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version`, `/sys/volume`, `/telemetry/write` or `/telemetry/read` gets `invalid_argument`, under whatever path leads there, because a bind names a whole service of the system.
+A right side below `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version`, `/sys/volume`, `/sys/telemetry/write` or `/sys/telemetry/read` gets `invalid_argument`, under whatever path leads there, because a bind names a whole service of the system.
 The same spelling below a server, such as `/peers/apple/sys/task`, is a bind below that server.
 
 A source lends a path that it holds by a bind of the path, by a bind of a path above it, whether that leads to a set or to a server, or by one bind or more below it.
@@ -1460,6 +1460,37 @@ No set holds that path, and no bind leads to it, so no realm can be given them.
   A daemon with `cron` does so only when it missed a time.
 - A task does not persist. A task that the host no longer holds, as after a reboot, ends and stays as an ended task stays ("A task's end"): `Show`, `Wait` and `List` give it `stopped`, with the reason `lost` and no exit status, and `Output` gives an empty answer. Nothing starts it again. A task that ended before the reboot is `lost` too: its state, its status and what it printed were the host's.
 
+## The names of services
+
+A convention says where sealab's tools look for a service by default, and where a person looks.
+Nothing enforces it.
+The Linker gives a name no right and no meaning for its prefix, and refuses no name for its spelling.
+A maker binds any service at any path.
+A variable that names another path, such as `SEALAB_PROXY_ANTHROPIC_SERVICE`, still names it.
+Discovery by protocol stays as it is.
+
+| A path | What it names |
+| --- | --- |
+| `/s/JOB` | A job that a client depends on, which a bind leads to whoever does it: `/s/messages`, `/s/responses`, `/s/agy`, `/s/tinker`, `/s/git`, `/s/items`, `/s/telemetry`. |
+| `/sys/...` | sealab itself: `/sys/task`, `/sys/realm`, `/sys/service`, `/sys/volume`, `/sys/version`, `/sys/telemetry/read`. `/sys/telemetry/write` is the source that `/s/telemetry` leads to. |
+| Any other path | The project's own, such as `/bsky/read` or `/ci/gate`. |
+
+The name of a vendor or of an engine belongs in the source, such as `/svc/ant/anthropic`, and not in the name that a client's realm holds.
+
+### Parents and the realm of the work
+
+- A parent realm arranges names to hand out, at any path that suits it, such as `/svc/ant/anthropic`.
+- In the realm where the work runs, `/s/JOB` is what its clients use.
+  The bind is the configuration, such as `--bind /s/messages=/svc/inkspren/inkspren` or `--bind /s/telemetry=/sys/telemetry/write`.
+- A name below `/sys` or `/svc` does not say that a client uses the service.
+  `/s/telemetry` does: sealab's servers send their spans there.
+- All clients of one realm use the same names.
+  No path is for agents alone or for services alone: each program of a task can ask for each name of its realm, so such a path would look like a wall and be none.
+  Work that needs another target runs in another realm, or sets the variable of its client.
+  Telemetry has no such variable.
+- Of two services of one job in one realm, one is `/s/JOB`, and the other has a name that the project chooses.
+  With `--bind /s/messages=/svc/ant/anthropic --bind /draft/messages=/svc/inkspren/inkspren`, a client uses the first, and one with `SEALAB_PROXY_ANTHROPIC_SERVICE=/draft/messages` the second.
+
 ## The system's paths
 
 The realm `sys` holds the names of the system, and the root holds them at these paths:
@@ -1471,8 +1502,10 @@ The realm `sys` holds the names of the system, and the root holds them at these 
 | `/sys/task` | The task service of the Linker. |
 | `/sys/version` | The version service of the Linker. |
 | `/sys/volume` | The volume service of the Linker. |
-| `/telemetry/write` | The intake of telemetry, the third unit of the system. |
-| `/telemetry/read` | The read half of telemetry. |
+| `/sys/telemetry/write` | The intake of telemetry, the third unit of the system. |
+| `/sys/telemetry/read` | The read half of telemetry. |
+
+The root also holds the two of telemetry at `/telemetry/write` and `/telemetry/read`.
 
 ### The realm `sys`
 
@@ -1760,7 +1793,7 @@ When the Linker hands a connection to a server, it states the scope once, in the
 The Linker knows the caller from the socket that the ask arrived on.
 Each call on the connection has that caller, for as long as the connection lives.
 A header of a call never states the caller, also a header `Sealab-Realm`.
-On its own exports to `/telemetry/write`, the Linker sets `caller` to the path that the export is about, and the field `speaker` says that the Linker sends it.
+On its own exports to `/sys/telemetry/write`, the Linker sets `caller` to the path that the export is about, and the field `speaker` says that the Linker sends it.
 
 For a call to the Runner that the Linker makes for its own work, the Linker states the scope in the header `Sealab-Realm`, on a socket that no realm holds.
 
@@ -1795,7 +1828,7 @@ A connection that switched keeps its server: a change of a bind, and a removal o
 When it hands a connection to a server:
 
 - It connects to the server's socket once for each connection of a client, and sends the message `CONNECT` with the client's connection as a descriptor (`docs/reference/connect.md`, "The server's side").
-- It gives the server the server's own name, and the rest. An ask of `/anthropic` in a realm that binds `/anthropic=/team.anthropic` reaches the service with the name `team.anthropic`.
+- It gives the server the server's own name, and the rest. An ask of `/s/messages` in a realm that binds `/s/messages=/team.anthropic` reaches the service with the name `team.anthropic`.
   The parts of a right side below the server are at the start of the rest.
 - It gives the server the caller's path, the trace, and the bytes that the client sent after the head.
 - It passes no header of the ask, but for the trace of `Traceparent` and the label of `Sealab-Caller-Label`.
@@ -1857,12 +1890,12 @@ The trace:
 - It says who chose the trace, in `trace_by` on the line of a call of a name that the Linker serves itself and on the span of an ask and of a call: `linker`, `client` or `maker` (`docs/reference/telemetry.md`, "The Linker's spans").
   The trace of a task is the same for every call of the task that brings no `traceparent`, but for a call on a connection whose ask named another trace.
 
-When the Linker has a socket of telemetry, it sends `/telemetry/write` a span of each ask, in the caller's path: the path that the client asked for, the service, the status of the answer, the message of a refusal, the server, and the ids of the trace.
+When the Linker has a socket of telemetry, it sends `/sys/telemetry/write` a span of each ask, in the caller's path: the path that the client asked for, the service, the status of the answer, the message of a refusal, the server, and the ids of the trace.
 For a start object of `/sys/task/Run` that is refused with `invalid_argument`, the span holds `the start object is refused` in the place of that message, and no text of the object; the message of a refusal with another code can repeat a word of the object, such as its image, its realm or its label.
 The span ends with the answer, and not with the connection.
 The Linker sends a span of a call for `/sys/task/Spawn` alone.
 It also sends the span of each task's life.
-The server of a connection sends a span of each call, with its facts, when its realm holds `/telemetry/write` ("What a service does").
+The server of a connection sends a span of each call, with its facts, when its realm holds `/s/telemetry` ("What a service does").
 The caller's realm needs no name for this, and a reader of the telemetry service that can read the caller's path reads them.
 An ask does not wait for the telemetry service, and a span that the service does not take is dropped (`docs/reference/telemetry.md`, "The Linker's spans").
 
@@ -1909,7 +1942,7 @@ The value depends on where the two are, and not on the realms through which the 
 For a server in a realm directly below the root and a caller below another such realm, and for the unit of telemetry, it is the whole path.
 A task in the server's own realm and a task in a realm above it each start at the first id below that realm: `/TASK` for a task of the realm, `/DAEMON/TASK` for a task of a daemon, and `/TASK/TASK2` for a task that a task ran; the path does not say which of the two realms the task is in.
 The value `/` is the host, which reads a description or asks for a name that the root binds, and no task.
-A server whose realm holds `/telemetry/write` records each call in a span, with its facts, and the telemetry service counts them for the caller of the connection (`docs/reference/connect.md`, "Records").
+A server whose realm holds `/s/telemetry` records each call in a span, with its facts, and the telemetry service counts them for the caller of the connection (`docs/reference/connect.md`, "Records").
 A server whose realm does not hold it does not send a span, and the views do not count the tokens of its calls.
 The bind is the grant to count what the server states: there is no second grant.
 Across a bridge, the server on the lending host records the call and its facts there, and the borrowing host records the connection to the bridge.
@@ -1948,7 +1981,7 @@ These rules bind every service, whatever its format.
   The Linker does not check this ("What a realm can learn about names").
 - It never holds more than 1 MiB of one body or of one answer in memory. Whatever is larger passes through it in parts, as "A stream" defines.
   Several realms share one service, and this bound keeps one realm's call from taking the service's memory.
-- It sends a span of each call to the `/telemetry/write` that its own realm holds, when it holds one (`docs/reference/connect.md`, "Records").
+- It sends a span of each call to the `/s/telemetry` that its own realm holds, when it holds one (`docs/reference/connect.md`, "Records").
   No other part records a call of it.
 - The span may state facts of the call, such as its tokens.
   A key of a fact is at most 64 bytes of words of `[a-z0-9_]+` with one dot between two words.

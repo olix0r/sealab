@@ -46,7 +46,7 @@ func TestOneCommandAsksForDiscoveryOnceInARealmWithoutIt(t *testing.T) {
 			l := connecttest.New(t)
 			l.Serve("/sys/realm", "h2c", answers(`{"id":"abcdefgh","realms":[]}`))
 			l.Serve("/sys/task", "h2c", answers(`{"tasks":[]}`))
-			l.Serve("/telemetry/read", "h2c", answers(`{"protocol":"`+readapi.Protocol+`"}`))
+			l.Serve("/sys/telemetry/read", "h2c", answers(`{"protocol":"`+readapi.Protocol+`"}`))
 			for command := 1; command <= 2; command++ {
 				code, out, errb := runConnect(l, "", c.args...)
 				if code != 1 || !strings.Contains(out+errb, c.says) {

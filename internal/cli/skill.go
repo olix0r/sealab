@@ -166,7 +166,7 @@ A realm name is unique among the realms directly below the same parent.
 Each part is 1 to 63 lower-case ASCII letters, digits or hyphens, and starts with a letter.
 A realm holds names that its maker bound, that its daemons and tasks serve, and that were bound inward from below.
 With `+"`/sys/realm`"+`, a task adds the last kind with `+"`sealab realm bind --bind PATH=./REALM/.../SERVED`"+`, each REALM directly below the one before.
-`+"`/sys/task`"+`, `+"`/sys/realm`"+`, `+"`/sys/volume`"+`, `+"`/sys/version`"+`, `+"`/sys/service`"+`, `+"`/telemetry/write`"+` and `+"`/telemetry/read`"+` bind under any path, `+"`/sys/volume`"+` only in a realm that holds the realm service too.
+`+"`/sys/task`"+`, `+"`/sys/realm`"+`, `+"`/sys/volume`"+`, `+"`/sys/version`"+`, `+"`/sys/service`"+`, `+"`/sys/telemetry/write`"+` and `+"`/sys/telemetry/read`"+` bind under any path, `+"`/sys/volume`"+` only in a realm that holds the realm service too.
 `+"`sealab volume new SOURCE`"+` makes one, which no task mounts; `+"`--volume SOURCE:NAME`"+` lends it to a realm below, whose tasks have it at `+"`/vol/NAME`"+`.
 `+"`--volume SOURCE/PATH:NAME`"+` lends the directory `+"`PATH`"+` alone; it must exist; a task of a realm that holds the volume makes it. A task with a link on the path does not start. A task has at most %[2]d such volumes.
 In `+"`sealab volume list`"+`, `+"`-`"+` under `+"`OWNER`"+` is your realm.

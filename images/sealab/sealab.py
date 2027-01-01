@@ -50,7 +50,7 @@ _OTLP = ("127.0.0.1", 4318)
 # The bound in seconds of the whole send at the end of a span, from the
 # connect to the status line of the answer. The telemetry service waits up to
 # 5 seconds for its next receiver before it answers. The span of a call that
-# serve answers, which goes on a connection to /telemetry/write, has it for each
+# serve answers, which goes on a connection to /s/telemetry, has it for each
 # step.
 _OTLP_TIMEOUT = 10
 
@@ -422,7 +422,7 @@ class span:
 
     At its end the span sends itself as OTLP to 127.0.0.1:4318, which the
     proxy of a task relays to the realm's telemetry service; the span of a
-    call that serve answers goes to /telemetry/write. The send is best
+    call that serve answers goes to /s/telemetry. The send is best
     effort, and no error of it reaches the caller. It waits at most
     _OTLP_TIMEOUT seconds in all, and for the span of a call that serve answers
     at most that long for each step. A span object is entered once.
@@ -891,7 +891,7 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
     an endpoint that takes a rest goes to it, and rest() gives what follows its
     part. Each call runs in a span named for the endpoint, a child of the trace
     context of the header traceparent, else of the trace of CONNECT. The span
-    goes to /telemetry/write with a link to the span of the connection.
+    goes to /s/telemetry with a link to the span of the connection.
 
     A function that raises Error answers that error, but the code unknown and
     any code outside the table of "Errors" answer internal. Any other exception
@@ -1071,7 +1071,7 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
             s._link = record.trace
             s._kind, s._scope, s._service = 2, "sealab.service", name
             s._send = lambda sp: _request(
-                "POST", "/telemetry/write", "/Traces", _otlp(sp, name, s._scope),
+                "POST", "/s/telemetry", "/Traces", _otlp(sp, name, s._scope),
                 traceparent=s.traceparent, timeout=_OTLP_TIMEOUT)
             _caller.set(record.caller)
             _rest.set(below)

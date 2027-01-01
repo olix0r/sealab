@@ -55,7 +55,7 @@ func TestTheReadServiceIsFoundAtItsPathAlone(t *testing.T) {
 			got, err := readerOf(c)
 			want := ""
 			if l.Layout == findtest.Paths {
-				want = "/telemetry/read"
+				want = "/sys/telemetry/read"
 			}
 			if got != want || (err == nil) != (want != "") || s.Count("GET /") != 0 {
 				t.Errorf("readerOf = %q, %v, want %q and no GET /; saw %v", got, err, want, s.Seen())
@@ -132,14 +132,14 @@ func TestAServiceAtItsPathIsASystemService(t *testing.T) {
 func TestAPathBelowASetIsDescribedWhole(t *testing.T) {
 	s := &findtest.Stand{Layout: findtest.Paths}
 	set := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/telemetry" {
+		if r.URL.Path == "/sys/telemetry" {
 			io.WriteString(w, `{"entries":[]}`)
 			return
 		}
 		s.ServeHTTP(w, r)
 	})
-	code, out, errb := runAt(findListen(t, set), "service", "describe", "/telemetry/read")
-	if code != 0 || !strings.HasPrefix(out, "/telemetry/read\n") {
+	code, out, errb := runAt(findListen(t, set), "service", "describe", "/sys/telemetry/read")
+	if code != 0 || !strings.HasPrefix(out, "/sys/telemetry/read\n") {
 		t.Errorf("exit %d, %q %q; saw %v", code, out, errb, s.Seen())
 	}
 }

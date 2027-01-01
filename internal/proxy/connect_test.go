@@ -24,15 +24,15 @@ const connectTrace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 func TestTheProxyAsksForTheModel(t *testing.T) {
 	l := connecttest.New(t)
 	l.Discovery(`{"services":[]}`, map[string]string{
-		"/s":               `{"entries":[{"service":"/s/messages","protocol":"` + anthropic.Protocol + `"}]}`,
-		"/telemetry/write": `{"protocol":"` + otlp.Protocol + `"}`,
+		"/s":           `{"entries":[{"service":"/s/messages","protocol":"` + anthropic.Protocol + `"}]}`,
+		"/s/telemetry": `{"protocol":"` + otlp.Protocol + `"}`,
 	})
 	answer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		io.WriteString(w, r.Method+" "+r.URL.Path+" "+string(body))
 	})
 	l.Serve("/s/messages", "h2c", answer)
-	l.Serve("/telemetry/write", "http/1.1", answer)
+	l.Serve("/s/telemetry", "http/1.1", answer)
 	r := newRun(t, l.Socket, `while [ ! -e "$DIR/done" ]; do sleep 0.05; done`)
 	r.c.Environ = append(r.c.Environ, service.TraceEnv+"="+connectTrace)
 	r.c.otlpAddress = freeAddress(t)
@@ -79,7 +79,7 @@ func TestTheProxyAsksForTheModel(t *testing.T) {
 	post("http://localhost/v1/messages", "POST /Messages {}")
 	post("http://localhost/v1/messages", "POST /Messages {}")
 	post("http://otlp/v1/traces", "POST /Traces {}")
-	if got := l.Paths(); !slices.Equal(got, []string{"/sys/service", "/s/messages", "/telemetry/write"}) {
+	if got := l.Paths(); !slices.Equal(got, []string{"/sys/service", "/s/messages", "/s/telemetry"}) {
 		t.Errorf("asks %v; %s", got, r.errput())
 	}
 	for _, a := range l.Asks() {

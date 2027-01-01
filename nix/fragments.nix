@@ -22,10 +22,18 @@ let
       throw "sealab.lib.fragments.${fragment}: ${realm} is no name of a realm: a lower-case letter and then lower-case letters, digits and `-`; give `realm` beside `name`"
     else
       value;
-  # A server sends the span of each call to the `/telemetry/write` that its own
+  # A server sends the span of each call to the `/s/telemetry` that its own
   # realm holds, so each realm of a server states the bind, and `svc` above it.
-  # A host with no telemetry service has nothing to bind.
-  spans = config: lib: lib.optional config.services.sealab.telemetry.enable "/telemetry/write";
+  # `svc` takes it from `/sys/telemetry/write`, which the root holds whether or
+  # not the operator binds `/s/telemetry` in the root. A host with no telemetry
+  # service has nothing to bind.
+  spans = from: config: lib: lib.optional config.services.sealab.telemetry.enable "/s/telemetry${from}";
+  # The root has the service at `/svc/NAME`, the source that a realm's
+  # `/s/JOB` leads to, and at `/NAME`, which an earlier description binds.
+  rootServices = name: realm: {
+    "/${name}" = "./svc/${realm}/${name}";
+    "/svc/${name}" = "./svc/${realm}/${name}";
+  };
   # Two uses with one realm would join their flags into one daemon: of the
   # git service, one that serves the last remote with the patterns of both.
   single = fragment: realm: config: lib: [
@@ -72,7 +80,7 @@ let
 in
 {
   # The git service for one remote, as a daemon in the realm `svc/REALM`.
-  # The root has it as `/NAME`, and it has the words `git`, for the image of
+  # The root has it as `/svc/NAME` and `/NAME`, and it has the words `git`, for the image of
   # the service, and `work`, for the image of the agents with git and jj.
   #
   # `remote` is the URL of the remote, as git takes it. `state` is a
@@ -145,9 +153,9 @@ in
         images.git = lib.mkDefault packages.svc-git-image;
         images.work = lib.mkDefault packages.work-image;
         inherit (out.root) tethers networks;
-        services."/${name}" = "./svc/${realm}/${name}";
+        services = rootServices name realm;
         realms.svc = {
-          bind = spans config lib;
+          bind = spans "=/sys/telemetry/write" config lib;
           images = [ "git" ];
           inherit (out.realm) tethers networks;
           directories = {
@@ -155,7 +163,7 @@ in
           }
           // lib.optionalAttrs keyed { "${name}.key" = secret; };
           realms.${realm} = {
-            bind = spans config lib;
+            bind = spans "" config lib;
             images = [ "git" ];
             inherit (out.realm) tethers networks;
             volumes = [ "${name}.state:state" ] ++ lib.optional keyed "${name}.key:key:ro";
@@ -187,8 +195,8 @@ in
     );
 
   # The inference service for Anthropic, as a daemon in the realm `svc/REALM`.
-  # The root has it as `/NAME`, and it has the word `agent`, for the image of
-  # the agents. `secret` is the directory of the
+  # The root has it as `/svc/NAME` and `/NAME`, and it has the word `agent`,
+  # for the image of the agents. `secret` is the directory of the
   # host that holds the key in the file `key`. The images of the agents of
   # the description hold the harness `claude`.
   anthropic =
@@ -218,14 +226,14 @@ in
         images.agent = lib.mkDefault packages.agent-image;
         harnesses = [ "claude" ];
         inherit (out.root) tethers networks;
-        services."/${name}" = "./svc/${realm}/${name}";
+        services = rootServices name realm;
         realms.svc = {
-          bind = spans config lib;
+          bind = spans "=/sys/telemetry/write" config lib;
           images = [ "ant" ];
           inherit (out.realm) tethers networks;
           directories."${name}.key" = secret;
           realms.${realm} = {
-            bind = spans config lib;
+            bind = spans "" config lib;
             images = [ "ant" ];
             inherit (out.realm) tethers networks;
             volumes = [ "${name}.key:key:ro" ];
@@ -286,14 +294,14 @@ in
         images.agent = lib.mkDefault packages.agent-image;
         harnesses = [ "codex" ];
         inherit (out.root) tethers networks;
-        services."/${name}" = "./svc/${realm}/${name}";
+        services = rootServices name realm;
         realms.svc = {
-          bind = spans config lib;
+          bind = spans "=/sys/telemetry/write" config lib;
           images = [ "oai" ];
           inherit (out.realm) tethers networks;
           directories."${name}.key" = secret;
           realms.${realm} = {
-            bind = spans config lib;
+            bind = spans "" config lib;
             images = [ "oai" ];
             inherit (out.realm) tethers networks;
             volumes = [ "${name}.key:key:ro" ];
@@ -373,9 +381,9 @@ in
           out.root.tethers
           outLogin.root.tethers
         ];
-        services."/${name}" = "./svc/${realm}/${name}";
+        services = rootServices name realm;
         realms.svc = {
-          bind = spans config lib;
+          bind = spans "=/sys/telemetry/write" config lib;
           images = [
             "antigravity"
             "agy-login"
@@ -387,7 +395,7 @@ in
           }
           // lib.optionalAttrs (access != null) { "${name}.access" = access; };
           realms.${realm} = {
-            bind = spans config lib;
+            bind = spans "" config lib;
             images = [ "antigravity" ];
             inherit (out.realm) tethers networks;
             volumes = [ "${name}.${if access == null then "key" else "access"}:key:ro" ];

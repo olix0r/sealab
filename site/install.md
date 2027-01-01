@@ -117,10 +117,10 @@ sealab realm bind --image anthropic=ghcr.io/olix0r/sealab-svc-anthropic:$V \
   --tether /net/anthropic='out tls to api.anthropic.com:443'
 sealab volume new anthropic.key --dir ~/.config/sealab/secrets/anthropic
 sealab realm new anthropic --image svc=anthropic --tether /net/anthropic \
-  --volume anthropic.key:key:ro --bind /telemetry/write
+  --volume anthropic.key:key:ro --bind /s/telemetry=/sys/telemetry/write
 sealab daemon new anthropic --realm anthropic --serve anthropic svc \
   -- --name anthropic --key /vol/key/key
-sealab realm bind --bind /anthropic=./anthropic/anthropic
+sealab realm bind --bind /svc/anthropic=./anthropic/anthropic
 ```
 
 #### 3. Build an image with Claude Code
@@ -136,7 +136,7 @@ sealab realm bind --image agent=localhost/agent:latest
 
 #### 4. Start the agent in a realm
 ```
-sealab realm new reef --bind /s/messages=/anthropic --bind /sys/service --image agent
+sealab realm new reef --bind /s/messages=/svc/anthropic --bind /sys/service --image agent
 sealab task run --realm reef agent -- claude 'What can you reach from here?'
 ```
 
@@ -159,7 +159,7 @@ Add these two entries to your home-manager `modules` list.
 })
 {
   services.sealab.realms.reef = {
-    bind = [ "/s/messages=/anthropic" "/sys/service" ];
+    bind = [ "/s/messages=/svc/anthropic" "/sys/service" ];
     images = [ "agent" ];
   };
 }

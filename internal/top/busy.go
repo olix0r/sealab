@@ -56,13 +56,20 @@ func callsIn(export json.RawMessage) []linkerCall {
 			for _, sp := range ss.Spans {
 				from, okFrom := nanos(sp["startTimeUnixNano"])
 				to, okTo := nanos(sp["endTimeUnixNano"])
-				if name, _ := sp["name"].(string); okFrom && okTo && to > from && name != otlp.TaskSpanName && name != otlp.ConnectionSpanName && !find.TelemetryWrite.Is(name[:max(0, strings.LastIndexByte(name, '/'))]) {
+				if name, _ := sp["name"].(string); okFrom && okTo && to > from && name != otlp.TaskSpanName && name != otlp.ConnectionSpanName && !intake(name[:max(0, strings.LastIndexByte(name, '/'))]) {
 					out = append(out, linkerCall{time.Unix(0, from), time.Unix(0, to)})
 				}
 			}
 		}
 	}
 	return out
+}
+
+// intake reports whether path, of a span's name, is one of the intake of
+// telemetry: the job, the path below /sys, or a name that the Linker reads as
+// its own, which the program of an earlier build calls.
+func intake(path string) bool {
+	return find.TelemetryWrite.Is(path) || find.LinkerTelemetryWrite.Is(path) || find.URL(path) == "/sys/"+otlp.WriteName
 }
 
 // busy holds the calls that ended lately. The goroutine of watch alone uses

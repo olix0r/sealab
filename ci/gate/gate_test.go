@@ -1024,3 +1024,27 @@ func TestTheDescriptionIsComplete(t *testing.T) {
 		t.Errorf("the endpoints: %v", endpoints)
 	}
 }
+
+// With two lists in its realm, the gate files at /s/items, whatever the order
+// of their names.
+func TestTheGateFilesAtTheListOfItsJob(t *testing.T) {
+	h := newHarness(t)
+	h.stop()
+	var mu sync.Mutex
+	var calls []string
+	h.linker.Discovery(`{"services":[{"service":"/items/ci","protocol":"`+itemservice.Protocol+`"},{"service":"/s/items","protocol":"`+itemservice.Protocol+`"}]}`, nil)
+	for _, name := range []string{"/items/ci", "/s/items"} {
+		h.linker.Serve(name, "h2c", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			calls = append(calls, name+r.URL.Path)
+			io.WriteString(w, `{}`)
+		}))
+	}
+	h.g.fileItem(t.Context())
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(calls, []string{"/s/items/Close"}) {
+		t.Errorf("the calls: %q", calls)
+	}
+}

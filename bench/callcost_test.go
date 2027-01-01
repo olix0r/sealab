@@ -201,7 +201,7 @@ func BenchmarkCallCostTasks(b *testing.B) {
 }
 
 // BenchmarkCallCostExport is the round trip of one export of one span to the
-// /telemetry/write of this realm, one after another, as the sender of a server
+// /s/telemetry of this realm, one after another, as the sender of a server
 // posts them. It adds b.N spans to the telemetry service of the host.
 func BenchmarkCallCostExport(b *testing.B) {
 	if os.Getenv(callCostDir) == "" {
@@ -214,7 +214,7 @@ func BenchmarkCallCostExport(b *testing.B) {
 		now := time.Now().UnixNano()
 		body := fmt.Sprintf(`{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"callcost"}}]},"scopeSpans":[{"spans":[{"traceId":%q,"spanId":%q,"name":"Echo","kind":2,"startTimeUnixNano":"%d","endTimeUnixNano":"%d"}]}]}]}`,
 			service.NewTraceID(), service.NewSpanID(), now, now+1000)
-		resp, err := client.Post("http://sealab/telemetry/write/Traces", "application/json", strings.NewReader(body))
+		resp, err := client.Post("http://sealab/s/telemetry/Traces", "application/json", strings.NewReader(body))
 		if err != nil {
 			b.Fatal(err)
 		}
