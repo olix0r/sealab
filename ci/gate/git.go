@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -122,7 +123,9 @@ func (m *mirror) export(ctx context.Context, commit, dir string) error {
 }
 
 // tests says which of the names the commit has, each by its package and its
-// name. It reads the test files and runs nothing of them.
+// name. It reads the source files and runs nothing of them. It has a Rust test
+// when a .rs file below the directory of its crate holds a function with the
+// last part of the test's path as its name.
 func (m *mirror) tests(ctx context.Context, commit string, names []testName) (map[testName]bool, error) {
 	has := map[testName]bool{}
 	if len(names) == 0 {
@@ -143,6 +146,18 @@ func (m *mirror) tests(ctx context.Context, commit string, names []testName) (ma
 	}
 	read := map[string]bool{}
 	for _, n := range names {
+		if i := slices.IndexFunc(programs, func(p program) bool { return p.name == n.Package }); i >= 0 {
+			name := n.Test[strings.LastIndex(n.Test, ":")+1:]
+			_, err := git(ctx, "-C", m.dir, "grep", "-q", "-F", "-e", "fn "+name+"(", commit, "--", programs[i].dir+"/*.rs")
+			var exit *exec.ExitError
+			switch {
+			case err == nil:
+				has[n] = true
+			case !errors.As(err, &exit) || exit.ExitCode() != 1:
+				return nil, err
+			}
+			continue
+		}
 		if read[n.Package] {
 			continue
 		}

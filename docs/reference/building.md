@@ -334,9 +334,10 @@ A run of a part does the same with its packages.
 
 A run has up to three tasks, each in a realm directly under the gate's realm: a fetch in `fetch`, the suite in `suite`, and the machine in `machine`.
 The fetch and the suite have the `dev` image.
-A run that builds neither `sealab-tether` nor `sealab-bridge` needs no fetch, as for a commit with neither `tether/Cargo.toml` nor `bridge/Cargo.toml`.
+A run that neither builds nor tests `sealab-tether` or `sealab-bridge` needs no fetch, as for a commit with neither `tether/Cargo.toml` nor `bridge/Cargo.toml`.
 
 The fetch runs `cargo fetch --locked` for those two manifests, and keeps the crates in the `crates` volume.
+It brings each crate of each `Cargo.lock`, so also those that only the tests need.
 When the crates of the two `Cargo.lock` are there already, `cargo fetch --offline` passes, and the fetch uses no network.
 The fetch runs no code of the commit.
 A `.cargo/config.toml` can name programs that cargo runs, and cargo reads it from the directory in which it starts and from those above, not from that of a manifest.
@@ -351,21 +352,37 @@ The suite first builds `sealab-tether` and `sealab-bridge` of the commit, when t
 It gives each later command the path of each program that it built: `SEALAB_TEST_TETHER` and `SEALAB_TETHER_BIN` for `sealab-tether`, and `SEALAB_TEST_BRIDGE` and `SEALAB_BRIDGE_BIN` for `sealab-bridge`.
 A build or a fetch that fails fails the commit: `failures` has an entry with no package, the program as its test, and the error of cargo.
 The Go tests still run, and those that need that program skip.
+The Rust tests of that crate do not run.
+
+Beside the Go tests, the suite runs the Rust tests of the crates that the run needs, one crate after the other: `cargo test --release --locked` in `tether/`, and `cargo test --locked` in `bridge/`, each with `--offline` and `--no-fail-fast`.
+A failed Rust test has `sealab-tether` or `sealab-bridge` as its package, its name, and its output.
+It runs once more, alone (`--exact`), after the first tries.
+Each `cargo test` has a limit of 10 minutes, because libtest has none, and at the limit its whole process group ends, also the test binary.
+A test that libtest named as running for over 60 seconds and that has no result then counts as failed, and its second try has a limit of 3 minutes.
+One more `cargo test` of the crate, with `--skip` for each test that has a result or that hangs, runs the other tests that had no result.
+When that one meets the limit too, the commit fails.
+Test code that does not compile, a test binary that ends with no result, as at an abort, and a limit with no test named each fail the commit with no test.
+A test that is `ignored` counts in `not_run`, and `Log` names it with its reason.
+The release build of `tether/` leaves out the tests under `cfg(debug_assertions)`, and `docs/reference/testing.md` leaves them for the host.
+The suite has no interface but loopback, so some tests of `tether/` leave out their check of an address of another interface of the host, and count as passed.
 
 Then the suite runs `gofmt -l .`, `go vet ./...`, and `go test -race -count=1 -v -timeout 25m` on every package, all in parallel.
-A run of a part runs the packages of its choice, and `gofmt` and `go vet` only when the change has a Go file.
+A run of a part runs the packages and the crates of its choice, and `gofmt` and `go vet` only when the change has a Go file.
 `internal/linker`, `internal/cli`, and `internal/top` are split into shards, and each test runs exactly once (`ci/gate/suite.go`, `shards`).
 It also runs `TestHeldByAgreesWithExplainOnRandomTrees` without `-race` and with `SEALAB_PROP_CASES=60`.
 The suite's realm has no services, network, podman, or systemd.
-A test that requires any of these skips there, and the machine runs it (see "The machine").
-`not_run` counts the tests that ran in neither place.
+A Go test that requires any of these skips there, and the machine runs it (see "The machine"); the machine runs no Rust test.
+`not_run` counts the Go tests that ran in neither place, and the `ignored` Rust tests.
 
-A commit passes if `gofmt` and `go vet` report nothing, every test listed by `go test -list` has a result, and no test fails.
-A failed test runs once more on its own, unless its package's test binary ended before printing its last line, for example after a panic or a timeout.
+A commit passes if `gofmt` and `go vet` report nothing, every test listed by `go test -list` has a result, no test fails, no build fails, and no `cargo test` fails outside a test.
+A failed Go test runs once more on its own, unless its package's test binary ended before printing its last line, for example after a panic or a timeout.
 If it then passes, and the remote's `main` at the start of the run has a test with the same package and name, the test is flaky: the commit passes, and `flaky` lists the test.
+A Rust test is flaky in the same way, when a `.rs` file below the directory of its crate on that `main` holds `fn NAME(`, where `NAME` is the last part of the test's path.
 A test that `main` does not have is new. It fails the commit, with `new_flaky` set to true and the output of its first try.
-Faults outside a test get no second try: a `go.mod` that does not parse, a failed build of a package or of a program, a panic or timeout that ends a test binary, and a race that no failed test reports.
-The `passed`, `failed`, and `not_run` counts come from the first try, in the suite with `-race`, so a test that flakes there is counted in `failed`.
+Faults outside a test get no second try: a `go.mod` that does not parse, a failed build of a package or of a program, a panic or timeout that ends a test binary, a race that no failed test reports, and for a crate, code that does not compile, a test binary that aborts and a limit with no test named.
+The `passed`, `failed`, and `not_run` counts have the Go tests and the Rust tests.
+They come from the first tries, so a test that flakes there is counted in `failed`.
+The first try of a Go test is the one in the suite, with `-race`.
 The 60-case run of `TestHeldByAgreesWithExplainOnRandomTrees` is not included in any count, and its failure appears in `failures` or `flaky`.
 For a panic, a fatal error or a timeout, the text of a failure begins at the line that says so.
 A result contains at most 50 failures, followed by one entry with no package and no test whose text says how many more there are.
@@ -373,7 +390,7 @@ A result contains at most 50 failures, followed by one entry with no package and
 A failed commit is a valid result.
 `Check` returns an error if the gate could not determine a result, and no result is kept.
 This happens if a task of the run was stopped, a signal ended a shard, or the go command could not start its own programs, for example at the process limit.
-It also happens if a signal killed cargo or the compiler, or cargo had no memory, process or disk left.
+It also happens if a signal killed cargo or the compiler, if SIGKILL ended a Rust test binary, or cargo had no memory, process or disk left.
 A test that cannot start a program for the same reason fails like any other test, so give the runs' realm enough processes.
 "The machine" says when its part gives no result.
 
@@ -385,6 +402,9 @@ The build directory of cargo, `target` in the `work` volume, stays between runs.
 A build that finds more than 4 GiB there removes the directory first.
 On 6 CPUs, the two programs took 63 s to build from nothing, and 8 s with the crates and the last build there.
 The build directory then held 580 MiB.
+The Rust tests took 52 s for `tether/` and 49 s for `bridge/` with nothing built, and 35 s and 9 s with the last build of the tests there.
+On 2 CPUs they took 119 s and 101 s, and then 71 s and 18 s.
+With the builds and the tests of both crates, the build directory held 2.1 GiB.
 The `crates` volume has no bound: it held 690 MiB for one version of each `Cargo.lock`, and it grows with each new version of a crate.
 To empty it, remove its files while no run is under way: the next run fetches what it needs.
 
@@ -398,7 +418,7 @@ The machine is one virtual machine of NixOS with KVM (`nix/gate-machine.nix`).
 It holds podman, systemd, gVisor's `runsc`, and the other programs that the tests call.
 The third task of a run starts the NixOS test driver with the script of the gate (`ci/gate/machine.py`).
 The script boots the machine when the suite gives it the first test.
-It runs each test that the suite skipped, whatever its reason, so a new test that needs podman or systemd needs no change of the gate.
+It runs each Go test that the suite skipped, whatever its reason, so a new Go test that needs podman or systemd needs no change of the gate.
 A test that skips there too is in `not_run`, and `Log` gives the reason of the machine.
 
 The suite builds what the machine runs, from the commit: one test binary for each package with a skipped test, `sealab`, `sealab-tether`, and `sealab-bridge`.

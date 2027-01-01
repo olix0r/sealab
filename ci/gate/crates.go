@@ -14,17 +14,18 @@ import (
 )
 
 // program is a program of a commit that the tests run, with the directory of
-// its crate and the variables that give a test its path.
+// its crate, the variables that give a test its path, and the flags of the
+// cargo test of its crate.
 type program struct {
-	name, dir string
-	variables []string
+	name, dir       string
+	variables, test []string
 }
 
 // No test reads SEALAB_BRIDGE_BIN: the tests of a bridge read
 // SEALAB_TEST_BRIDGE.
 var programs = []program{
-	{"sealab-tether", "tether", []string{"SEALAB_TEST_TETHER", "SEALAB_TETHER_BIN"}},
-	{"sealab-bridge", "bridge", []string{"SEALAB_BRIDGE_BIN", "SEALAB_TEST_BRIDGE"}},
+	{"sealab-tether", "tether", []string{"SEALAB_TEST_TETHER", "SEALAB_TETHER_BIN"}, []string{"--release"}},
+	{"sealab-bridge", "bridge", []string{"SEALAB_BRIDGE_BIN", "SEALAB_TEST_BRIDGE"}, nil},
 }
 
 // The files and the directories of the builds. The build directory is in the
@@ -35,12 +36,23 @@ const (
 )
 
 // maxTarget is the most bytes of the build directory at the start of a build. A
-// larger one goes whole. A build of both programs from nothing takes about 580
-// MiB.
+// larger one goes whole. The builds and the tests of both crates from nothing
+// take about 2.1 GiB.
 const maxTarget = 4 << 30
 
 // fetchLimit is the most time of one cargo fetch. A test sets a shorter one.
 var fetchLimit = 10 * time.Minute
+
+// testLimit is the most time of one cargo test of a crate, because libtest has
+// no limit, and hungLimit that of the second try of a test that met testLimit. A
+// test sets shorter ones.
+var testLimit, hungLimit = 10 * time.Minute, 3 * time.Minute
+
+// testLine matches the line in which libtest says how a test ended.
+var testLine = regexp.MustCompile(`^test (.+?)(?: - should panic)? \.\.\. (ok|FAILED|ignored)(?:,.*)?$`)
+
+// slowLine matches the line in which libtest says that a test runs on.
+var slowLine = regexp.MustCompile(`^test (.+) has been running for over \d+ seconds$`)
 
 // fetchTries is the most fetches of a commit that meet fetchLimit.
 const fetchTries = 3
@@ -113,7 +125,7 @@ func fetch(ctx context.Context, dir string) fetched {
 	}
 	for _, p := range programs {
 		path, ok := manifest(filepath.Join(dir, srcDir), p.dir)
-		if !ok || !c.builds(p) {
+		if !ok || !c.needs(p) {
 			continue
 		}
 		limited, cancel := context.WithTimeout(ctx, fetchLimit)
@@ -159,8 +171,9 @@ func size(dir string) (n int64) {
 }
 
 // build builds each program of the source, and gives each command that follows
-// the path of those that it built. failed holds the programs whose crates the
-// fetch could not bring. An error says that a build could not tell.
+// the path of those that it built. It puts in s.crates the programs whose crates
+// get their tests. failed holds the programs whose crates the fetch could not
+// bring. An error says that a build could not tell.
 func (s *suite) build(failed map[string]string) error {
 	target := filepath.Join(filepath.Dir(s.dir), targetDir)
 	if size(target) > maxTarget {
@@ -169,12 +182,15 @@ func (s *suite) build(failed map[string]string) error {
 		}
 	}
 	for _, p := range programs {
-		if _, ok := manifest(s.src, p.dir); !ok || !s.choice.builds(p) {
+		if _, ok := manifest(s.src, p.dir); !ok || !s.choice.needs(p) {
 			continue
 		}
 		text, ok := failed[p.name]
 		if ok {
 			s.section("fetch "+p.name, text)
+		} else if !s.choice.builds(p) {
+			s.crates = append(s.crates, p)
+			continue
 		} else {
 			// The program of an earlier commit must not stand for one that
 			// this build does not make.
@@ -205,10 +221,206 @@ func (s *suite) build(failed map[string]string) error {
 						return err
 					}
 				}
+				if s.choice.tests(p) {
+					s.crates = append(s.crates, p)
+				}
 				continue
 			}
 		}
 		s.rep.Failures = append(s.rep.Failures, failure{testName: testName{"", p.name}, Text: text})
+	}
+	return nil
+}
+
+// crateTest is the end of a cargo test of the crate of a program.
+type crateTest struct {
+	program program
+	done    done
+	// late says that the tests met limit.
+	late  bool
+	limit time.Duration
+	// hung are the tests that libtest named as slow and that have no result at
+	// the limit. A late run with none of them fails the commit.
+	hung []string
+}
+
+// cargoTest runs cargo test in the crate of p, with args after its flags, under
+// limit. At the limit the whole process group ends, also the test binary.
+func (s *suite) cargoTest(p program, limit time.Duration, args ...string) (crateTest, error) {
+	ctx, cancel := context.WithTimeout(s.ctx, limit)
+	defer cancel()
+	limited := &suite{ctx: ctx, env: s.env, group: true}
+	head := strings.Join(append([]string{"cargo test", p.name}, args...), " ")
+	args = slices.Concat([]string{"cargo", "test"}, p.test, []string{"--locked", "--offline", "--no-fail-fast"}, args)
+	d, err := limited.command(filepath.Join(s.src, p.dir), []string{"CARGO_TARGET_DIR=" + filepath.Join(filepath.Dir(s.dir), targetDir)}, args...)
+	late := ctx.Err() != nil && s.ctx.Err() == nil
+	if err != nil {
+		return crateTest{}, fmt.Errorf("cargo test of %s: %v", p.name, err)
+	}
+	s.section(fmt.Sprintf("%s: exit %d, %d s", head, d.code, d.seconds), string(d.out)+string(d.stderr))
+	return crateTest{program: p, done: d, late: late, limit: limit}, nil
+}
+
+// cargoTests runs the tests of each crate of s.crates, one after the other:
+// they share the build directory, which cargo locks. After a run that met its
+// limit in a test that libtest named, one more run has the tests with no result.
+// It skips the others by name, which is unique in a crate.
+func (s *suite) cargoTests() (all []crateTest, err error) {
+	for _, p := range s.crates {
+		t, err := s.cargoTest(p, testLimit)
+		if err != nil {
+			return nil, err
+		}
+		var ran []*rustTest
+		if t.late {
+			ran, t.hung = libtest(string(t.done.out))
+		}
+		all = append(all, t)
+		if len(t.hung) == 0 {
+			continue
+		}
+		skip := []string{"--", "--exact"}
+		for _, r := range ran {
+			skip = append(skip, "--skip", r.name)
+		}
+		for _, name := range t.hung {
+			skip = append(skip, "--skip", name)
+		}
+		if t, err = s.cargoTest(p, testLimit, skip...); err != nil {
+			return nil, err
+		}
+		all = append(all, t)
+	}
+	return all, nil
+}
+
+// rustTest is what libtest said of one test: ok, FAILED or ignored, and the
+// output of a failed one.
+type rustTest struct {
+	name, result string
+	text         strings.Builder
+}
+
+// libtest reads the output of the test binaries of a crate: the tests with a
+// result, and those that it named as slow and gave none.
+func libtest(out string) (tests []*rustTest, hung []string) {
+	// open is the test whose output the lines are.
+	var open *rustTest
+	var slow []string
+	failed := func(name string) bool {
+		return slices.ContainsFunc(tests, func(t *rustTest) bool { return t.name == name && t.result == "FAILED" })
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	for i, line := range lines {
+		// A failed test can print a line of these forms.
+		if open == nil {
+			if m := testLine.FindStringSubmatch(line); m != nil {
+				tests = append(tests, &rustTest{name: m[1], result: m[2]})
+				continue
+			}
+			if m := slowLine.FindStringSubmatch(line); m != nil {
+				slow = append(slow, m[1])
+				continue
+			}
+		}
+		if name, ok := strings.CutPrefix(line, "---- "); ok {
+			name = strings.TrimSuffix(name, " stdout ----")
+			open = nil
+			// Two binaries of a crate can have a test of one name.
+			for _, t := range tests {
+				if t.name == name && t.result == "FAILED" && t.text.Len() == 0 {
+					open = t
+				}
+			}
+			continue
+		}
+		// The list of the failed tests ends the output of the last one. A test
+		// can print the word too.
+		if line == "failures:" && i+1 < len(lines) {
+			if name, ok := strings.CutPrefix(lines[i+1], "    "); ok && failed(name) {
+				open = nil
+			}
+		}
+		if open != nil {
+			open.text.WriteString(line + "\n")
+		}
+	}
+	for _, name := range slow {
+		if !slices.ContainsFunc(tests, func(t *rustTest) bool { return t.name == name }) {
+			hung = append(hung, name)
+		}
+	}
+	return tests, hung
+}
+
+// rustTry is a Rust test that gets a second try, under limit.
+type rustTry struct {
+	program program
+	test    string
+	limit   time.Duration
+}
+
+// judgeCrate counts what libtest said, adds the failures to the report, and
+// returns the tests that get a second try.
+func (s *suite) judgeCrate(t crateTest) (again []rustTry, err error) {
+	name, stderr := t.program.name, string(t.done.stderr)
+	said := cause(t.done.stderr)
+	if !t.late && (t.done.code < 0 || t.done.code != 0 && unfinished(said)) {
+		return nil, fmt.Errorf("cargo test of %s: exit %d: %s", name, t.done.code, said)
+	}
+	first := len(s.rep.Failures)
+	fail := func(test, text string, limit time.Duration) {
+		s.rep.Failed++
+		s.rep.Failures = append(s.rep.Failures, failure{testName: testName{name, test}, Text: text})
+		s.rep.Ran = append(s.rep.Ran, testName{name, test})
+		again = append(again, rustTry{t.program, test, limit})
+	}
+	tests, _ := libtest(string(t.done.out))
+	for _, r := range tests {
+		switch r.result {
+		case "FAILED":
+			fail(r.name, tail(r.text.String()), testLimit)
+			continue
+		case "ok":
+			s.rep.Passed++
+		default:
+			s.rep.NotRun++
+		}
+		s.rep.Ran = append(s.rep.Ran, testName{name, r.name})
+	}
+	for _, test := range t.hung {
+		fail(test, fmt.Sprintf("it ran for over 60 seconds, and had no result when cargo test met its limit of %v", t.limit), hungLimit)
+	}
+	// A binary that ends with no result, as at an abort, and code that does not
+	// compile have no test that failed to name.
+	abort := strings.Contains(stderr, "process didn't exit successfully")
+	switch {
+	case t.late && len(t.hung) > 0 && !abort:
+		return again, nil
+	case t.late:
+		said = fmt.Sprintf("cargo test has no end in %v\n", t.limit) + tail(string(t.done.out))
+	case t.done.code == 0 || len(s.rep.Failures) > first && !abort:
+		return again, nil
+	}
+	s.rep.Failures = append(s.rep.Failures, failure{testName: testName{name, ""}, Text: said})
+	return again, nil
+}
+
+// secondRust runs a failed Rust test once more, alone.
+func (s *suite) secondRust(r rustTry) error {
+	t, err := s.cargoTest(r.program, r.limit, "--", "--exact", r.test)
+	if err != nil {
+		return fmt.Errorf("the second try of %s %s: %v", r.program.name, r.test, err)
+	}
+	if t.late {
+		return nil
+	}
+	if said := cause(t.done.stderr); t.done.code < 0 || t.done.code != 0 && unfinished(said) {
+		return fmt.Errorf("the second try of %s %s has no end: exit %d: %s", r.program.name, r.test, t.done.code, said)
+	}
+	tests, _ := libtest(string(t.done.out))
+	if t.done.code == 0 && slices.ContainsFunc(tests, func(x *rustTest) bool { return x.name == r.test && x.result == "ok" }) {
+		s.rep.Failures[s.index(testName{r.program.name, r.test}, false)].PassedAlone = true
 	}
 	return nil
 }

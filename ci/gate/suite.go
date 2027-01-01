@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -302,6 +303,10 @@ type suite struct {
 	offers *offers
 	// choice is what the run runs.
 	choice choice
+	// crates are the programs whose crates get their Rust tests.
+	crates []program
+	// group says that the end of ctx ends the whole process group of a command.
+	group bool
 
 	mu  sync.Mutex
 	log *os.File
@@ -315,6 +320,10 @@ func (s *suite) command(dir string, env []string, args ...string) (done, error) 
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	// A process that a test leaves behind must not hold the run.
 	cmd.WaitDelay = time.Minute
+	if s.group {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	}
 	began := time.Now()
 	err := cmd.Run()
 	var exit *exec.ExitError
@@ -520,6 +529,9 @@ func (s *suite) run() error {
 		return err
 	}
 	var all sync.WaitGroup
+	var rust []crateTest
+	var rustErr error
+	all.Go(func() { rust, rustErr = s.cargoTests() })
 	for _, j := range jobs {
 		all.Go(func() {
 			if j.done, j.err = s.command(j.dir, j.env, j.args...); j.err == nil {
@@ -565,9 +577,25 @@ func (s *suite) run() error {
 	if err != nil {
 		return err
 	}
+	if rustErr != nil {
+		return rustErr
+	}
+	var rustAgain []rustTry
+	for _, t := range rust {
+		failedOnes, err := s.judgeCrate(t)
+		if err != nil {
+			return err
+		}
+		rustAgain = append(rustAgain, failedOnes...)
+	}
 
 	for _, t := range again {
 		if err := s.second(t); err != nil {
+			return err
+		}
+	}
+	for _, t := range rustAgain {
+		if err := s.secondRust(t); err != nil {
 			return err
 		}
 	}

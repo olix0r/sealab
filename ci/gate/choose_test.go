@@ -555,3 +555,63 @@ func (h *harness) check0(t *testing.T, commit string) {
 	h.stop()
 	h.cfg.Daily = daily
 }
+
+// A word cargo: of a row runs the Rust tests of one crate, also of a program
+// that no package of the run needs, and covers names the crate that it left
+// out.
+func TestARowRunsTheRustTestsOfItsCrate(t *testing.T) {
+	cargo := standinCargo(t)
+	h := newTableHarness(t)
+	rows := strings.Replace(table, "| All else", "| Bridge | `bridge/` | `cargo:bridge` | |\n| All else", 1)
+	h.commit("main", merge(crate("tether", "sealab-tether", "x"), crate("bridge", "sealab-bridge", "x"), map[string]string{"docs/reference/testing.md": rows}))
+	res := h.check(t, h.change(t, map[string]string{"bridge/src/main.rs": "fn main() {}\n", "docs/note.md": "new\n"}), false)
+	tests := calls(t, cargo, "test")
+	if res.Result != passed || res.Covers.Whole || len(tests) != 1 || !strings.Contains(tests[0], "/bridge test ") ||
+		online(t, cargo) != 1 || len(calls(t, cargo, "build")) != 0 {
+		t.Errorf("%+v, tests %q, %d fetches", res.Covers, tests, online(t, cargo))
+	}
+	if !slices.Contains(res.Covers.LeftOut, "sealab-tether") || slices.Contains(res.Covers.LeftOut, "sealab-bridge") {
+		t.Errorf("left out: %q", res.Covers.LeftOut)
+	}
+}
+
+// A change of a crate runs its Rust tests by the table of the repository, and a
+// change of a Cargo file runs those of both.
+func TestTheRowsOfTheCratesRunTheirRustTests(t *testing.T) {
+	text, err := os.ReadFile(filepath.Join("../..", tableFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := parseTable(string(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string][]string{
+		"tether/src/main.rs": {"tether"},
+		"bridge/src/main.rs": {"bridge"},
+		"tether/Cargo.lock":  {"bridge", "tether"},
+		"bridge/Cargo.toml":  {"bridge", "tether"},
+	} {
+		picked, _ := pick(rows, file)
+		var got []string
+		for _, r := range picked {
+			for _, run := range r.runs {
+				if run.dir == cargoWord {
+					got = append(got, run.pattern)
+				}
+			}
+		}
+		slices.Sort(got)
+		if got = slices.Compact(got); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", file, got, want)
+		}
+	}
+}
+
+// A word cargo: names the directory of a program.
+func TestACargoWordOfNoProgramDoesNotParse(t *testing.T) {
+	_, err := parseTable(strings.Replace(table, "`./a:^TestA`", "`cargo:nope`", 1))
+	if err == nil || !strings.Contains(err.Error(), `"cargo:nope" is no crate`) {
+		t.Errorf("%v", err)
+	}
+}

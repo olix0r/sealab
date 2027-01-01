@@ -722,6 +722,10 @@ The host must have `ip` and `nft` installed.
   It requires a kernel with seccomp and Landlock ABI 6.
   The seat tests simulate podman, systemd, and the container runtime, substituting a script for `up` via `SEALAB_TETHER_TEST_UP`, which exists solely for those tests.
   Release builds ignore that variable, and `cargo test --release` skips the tests that depend on it.
+  Some tests of `tests/cli.rs` require root of a user namespace, and are `ignored` with that reason.
+  `podman unshare cargo test --release --test cli -- --ignored` runs them; those that also require no capability skip there.
+  One test of the opener requires an IPv4 route, and is `ignored` with that reason.
+  `cargo test --release a_flow_ends_when_its_far_end -- --ignored` runs it.
 - `cargo test --features misbehave` adds tests simulating a compromised opener, mover, and resolver.
 - `cargo test --release --test confined the_cost -- --ignored --nocapture` benchmarks 2,000 short connections through the confined opener and mover.
 - The scripts under `tests/host/` run on a host with podman.

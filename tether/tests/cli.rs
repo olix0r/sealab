@@ -433,6 +433,7 @@ fn root_below() -> bool {
 }
 
 #[test]
+#[ignore = "needs root of a user namespace"]
 fn up_refuses_a_path_that_holds_something_and_leaves_it() {
     if !root_below() {
         eprintln!("skip: this test needs root of a user namespace");
@@ -452,6 +453,7 @@ fn up_refuses_a_path_that_holds_something_and_leaves_it() {
 }
 
 #[test]
+#[ignore = "needs root of a user namespace"]
 fn a_start_that_fails_leaves_no_path_no_port_and_no_process() {
     if !root_below() {
         eprintln!("skip: this test needs root of a user namespace");
@@ -502,6 +504,7 @@ fn a_start_that_fails_leaves_no_path_no_port_and_no_process() {
 }
 
 #[test]
+#[ignore = "needs root of a user namespace"]
 fn a_fifo_with_no_reader_ends_the_start_with_one_line() {
     if !root_below() {
         eprintln!("skip: this test needs root of a user namespace");
@@ -536,6 +539,7 @@ fn a_fifo_with_no_reader_ends_the_start_with_one_line() {
 }
 
 #[test]
+#[ignore = "needs root of a user namespace with no capability"]
 fn a_start_that_fails_ends_when_nobody_reads_standard_error() {
     if !root_below() || own_status("CapEff") != "0000000000000000" {
         eprintln!("skip: this test needs root of a user namespace with no capability");
@@ -570,6 +574,7 @@ fn lock_of(path: &Path) -> PathBuf {
 }
 
 #[test]
+#[ignore = "needs root of a user namespace"]
 fn a_path_that_another_up_holds_is_refused_and_nothing_changes() {
     if !root_below() {
         eprintln!("skip: this test needs root of a user namespace");
@@ -595,6 +600,7 @@ fn a_path_that_another_up_holds_is_refused_and_nothing_changes() {
 }
 
 #[test]
+#[ignore = "needs root of a user namespace with no capability"]
 fn a_lock_file_that_nobody_holds_is_taken_and_goes_at_the_end() {
     if !root_below() || own_status("CapEff") != "0000000000000000" {
         eprintln!("skip: this test needs root of a user namespace with no capability");
@@ -612,6 +618,7 @@ fn a_lock_file_that_nobody_holds_is_taken_and_goes_at_the_end() {
 }
 
 #[test]
+#[ignore = "needs root of a user namespace with no capability"]
 fn a_signal_at_any_moment_of_a_start_leaves_nothing() {
     if !root_below() || own_status("CapEff") != "0000000000000000" {
         eprintln!("skip: this test needs root of a user namespace with no capability");
