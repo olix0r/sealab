@@ -81,9 +81,10 @@ type callSpan struct {
 }
 
 // connectSpan is what the span of a connection states beside the members of a
-// call: the id of the connection, the realm path of the server, and the label
-// of the caller.
-type connectSpan struct{ id, server, label string }
+// call: the id of the connection, the realm path of the server, the label of
+// the caller, the path that the client asked for, and the message of a
+// refusal.
+type connectSpan struct{ id, server, label, asked, reason string }
 
 // connectSpanName is the name of the span of a connection.
 const connectSpanName = "sealab.connection"
@@ -98,6 +99,12 @@ func (s *spanSender) connections() bool {
 // connectionSpan returns the span of a connection in the form of OTLP.
 func connectionSpan(sp callSpan) map[string]any {
 	attrs := []any{}
+	if asked := otlp.ConnectionText(sp.connect.asked, otlp.MaxConnectionPath); asked != "" {
+		attrs = append(attrs, strAttr(otlp.ConnectionPathAttr, asked))
+	}
+	if reason := otlp.ConnectionText(sp.connect.reason, otlp.MaxConnectionReason); reason != "" {
+		attrs = append(attrs, strAttr(otlp.ConnectionReasonAttr, reason))
+	}
 	if sp.service != "" {
 		attrs = append(attrs, strAttr("sealab.service", sp.service))
 	}

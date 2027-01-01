@@ -37,6 +37,8 @@ type Members struct {
 	Realm      string `json:"realm,omitempty"`
 	Tool       string `json:"tool,omitempty"`
 	Command    string `json:"command,omitempty"`
+	// Connect is the text of the line of the span of a connection.
+	Connect string `json:"connect,omitempty"`
 }
 
 // Row is a row of the first picture of a view: how deep it stands, what its
@@ -425,6 +427,9 @@ func (rd *rowReader) membersOf(s *tspan) Members {
 		r.Realm = clip(rd.realmName(s), maxText)
 	}
 	r.Tool, r.Command = rd.attrs[s.key].toolText()
+	if _, _, ok := s.connect(); ok {
+		r.Connect = clip(s.title(), maxText)
+	}
 	return r
 }
 

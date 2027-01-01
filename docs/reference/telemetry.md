@@ -137,7 +137,8 @@ No other test starts the unit itself.
 
   First, for exports from the speaker `system`, the service removes the `sealab.server.path` attribute from every span and log record after reading it.
   That attribute contains the connection server's path, which can expose IDs above the caller's realm.
-  The connection span row and the connection record keep that path, the name under which the caller has the service, and the root's name from `sealab.host_service`, and `Trace` returns none of them.
+  The connection span row and the connection record keep that path, the name under which the caller has the service, and the root's name from `sealab.host_service`.
+  `Trace` returns the two names, and returns the path only to a reader whose own path holds it ("The read service").
   A connection span includes `sealab.host_service`, just as the Linker's span for a `Spawn` call does.
 
   Second, the intake moves a task's spans and log records into the task's trace, as described next.
@@ -182,7 +183,7 @@ It does not create spans for calls on a connection; the server records each call
 - The Linker sends a `sealab.connection` span for every `sealab-connect/1` ask from any caller and for any name, including asks refused by the Linker's rules.
   For a `Run` ask, this is the only span; the Linker does not emit a second one.
   The span runs from the ask to the response.
-  It includes the attributes `sealab.service`, `sealab.host_service`, `sealab.server.path`, `sealab.connection.id`, `sealab.caller_label`, `http.response.status_code`, and `sealab.trace_by`, each when it has a value.
+  It includes the attributes `url.path`, `error.message`, `sealab.service`, `sealab.host_service`, `sealab.server.path`, `sealab.connection.id`, `sealab.caller_label`, `http.response.status_code`, and `sealab.trace_by`, each when it has a value.
 - A call's span uses the IDs from the Linker's log line for that call: `traceId` and `spanId` match `trace_id` and `span_id`, and `parentSpanId` matches `parent_span_id`.
   A call without trace context joins its task's trace under the span of the task's life, or, on a connection switched by an ask, joins the ask's trace under the ask's span (`docs/realm-contract.md`, "What the Linker does").
   If a harness does not send `traceparent` on its model calls, the servers' spans for those calls appear alongside the harness's steps in the trace rather than under them.
@@ -207,6 +208,7 @@ It does not create spans for calls on a connection; the server records each call
   A span for a task whose record has a trace but no recorded `sealab.trace_by` value omits `sealab.trace_by`.
 
   A span without an error status does not mean the call succeeded: response codes below 500, such as 404, do not mark the span as an error.
+  For a refused ask, `Trace` sets `error` all the same ("The read service").
 - The Linker's export carries the caller's path, and `CONNECT` identifies the Linker as the speaker.
   The telemetry service then sets `sealab.speaker` to `system` on the export and stores the span with that speaker.
   Callers cannot set this attribute themselves: the service takes the speaker only from `CONNECT`.
@@ -304,7 +306,7 @@ Connection records are separate from both layers and have their own retention ru
   The service creates a row from a server's span that links to a connection span, or from a `system` span, using the facts on the span (`docs/reference/inference.md`, "The count of tokens").
 
   A connection span is a `sealab.connection` span from the speaker `system` for a connection that a caller asks for.
-  It is the Linker's record of a `sealab.olix0r.net/connect/v1` ask, with the attributes `sealab.service`, `sealab.host_service`, `sealab.server.path`, `sealab.connection.id`, `sealab.caller_label`, and `http.response.status_code`.
+  It is the Linker's record of a `sealab.olix0r.net/connect/v1` ask, with the attributes `url.path`, `error.message`, `sealab.service`, `sealab.host_service`, `sealab.server.path`, `sealab.connection.id`, `sealab.caller_label`, and `http.response.status_code`.
   The Linker sends it after answering the ask, including when it refuses the ask.
   The span ends at that response, while the connection continues.
   The Linker does not emit `sealab.connection.started` log records.
@@ -342,7 +344,8 @@ Connection records are separate from both layers and have their own retention ru
 
   A row stores facts for `system` spans and for server spans with a marked link as `key=value` pairs: the first 16 attributes (in span order) whose key and value follow the call-fact rules (`service.ValidFact`).
   Attributes that break a rule are not facts, and a row stores at most one fact per key.
-  In addition to those, a `system` `sealab.connection` span stores one value each for the server's path (at most 256 bytes), the caller's name, the root's name, and a refusal.
+  In addition to those, a `system` `sealab.connection` span stores one value each for the server's path (at most 256 bytes), the caller's name, the root's name, the status, the asked path (at most 1024 bytes), and the reason of a refusal (at most 512 bytes).
+  The column writes each `%`, `,` and `=` of the last two as three bytes, and the row's size counts the bytes as written.
   Among other attributes, a `system` span row keeps the `sealab.trace_by` value.
   The span of a task's life has no facts: its `process.exit.code` and `error.type` come from the Linker, not from a service.
   For a `system` span of a task's life (open or ended), the row stores two additional values: the task's label from `sealab.task.label` and its realm's name from `sealab.realm.name`.
@@ -378,6 +381,7 @@ Connection records are separate from both layers and have their own retention ru
   The server-span rule reads this table, while the connection span itself is also stored in `span` like any other span for `Trace` and `Follow`.
   Only the speaker `system` writes to this table, and refused asks write nothing because they do not create a connection.
   `--max-rows-bytes` does not count this table.
+  A record holds the server's path and the two names, and none of the other values of the span.
   It stores at most 65,536 records (the constant `maxConnections` in `internal/telemetry/store.go`).
   A maximum-size record uses about 1270 bytes on disk, so the table and its two indexes use at most about 80 MiB.
   A record counts as used when the service inserts it and again whenever the service accepts a server span attributed to that connection.
@@ -441,8 +445,19 @@ For the causes of `invalid_argument`, run `sealab service describe /telemetry/re
   `open` is true for an open row created from a task or connection start record, before the ended span arrives, with `duration_ns` set to 0 (see "The store").
   `rows_after` is present whenever rows were evicted under the row limit, giving the arrival time of the latest export whose rows were evicted; spans from exports received up to that time may be gone, and a span that arrived twice is evicted with its first export.
 
-  A span named `sealab.connection` has no `facts`.
+  For a `system` `sealab.connection` span, `facts` holds these, each when the store has it:
+  `url.path`, the path that the client asked for;
+  `sealab.service`, the name by which the caller has the service;
+  `sealab.host_service`, the root's name of it;
+  `http.response.status_code`;
+  `error.message`, the reason of a refusal;
+  and `sealab.server.path`, the server's path.
+  `Trace` returns `sealab.server.path` only when it is at or below the reader's own path, and relative to that path; the `path` of the request does not change this.
+  `error` is true for a refused ask, also with a status below 500.
+  A span of an older Linker has no `url.path` and no `error.message`.
+  A row that an older service stored has no status 101.
   `facts` contains the facts reported by the call's service: on a `system` span as that span reports them, and on a server span attributed to its connection's caller as the server wrote them; it is omitted on all other `task` spans, on the span of a task's life, and on any span with no facts.
+  A span named `sealab.connection` from another speaker than `system` has no `facts`.
   `label` and `realm_name` appear only on a `system` span of a task's life (see "The store").
   `links` lists the `trace_id` and `span_id` of each linked span, first those chosen by the sender in sender order, then the link added by the intake if the span was moved (see "The intake").
   It is omitted when the span has no links.
@@ -456,7 +471,7 @@ For the causes of `invalid_argument`, run `sealab service describe /telemetry/re
 
   The response also includes each server span attributed to a connection from a path the caller can read (see "The store").
   If the requested `path` includes the server's path, the response returns the span with speaker `task` at the server's path.
-  Otherwise, it returns the span with speaker `server` and the path that made the connection, and never reveals the server's path even when the caller can read that path.
+  Otherwise, it returns the span with speaker `server` and the path that made the connection, and that span does not name the server's path; the connection's own span gives it in `sealab.server.path` when the caller can read that path.
   A trace with no spans the caller can read returns an empty list, the same as an unknown trace.
 
   Because senders choose their own span IDs, two paths (or a task and the system at one path) can emit the same `span_id` in one trace, and the response returns each of them: a span is identified by its path, speaker, and `span_id` together.

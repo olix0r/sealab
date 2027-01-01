@@ -496,16 +496,20 @@ func (p nameParts) fit(width int) string {
 // label of the task, or its id, in the place of the span's name, and a tool has
 // the name of the tool, and what it ran after ": ". Repeats have the name, the
 // count and the longest, and a chain has after its first span the names of its
-// second level, "…", and its last.
+// second level, "…", and its last. The span of a connection has what was asked
+// and reached in the place of its name: see tspan.connect.
 func (tv *traceView) partsOf(i int) nameParts {
 	l := tv.lines[i]
 	p := nameParts{indent: strings.Repeat("  ", min(l.depth, maxIndent)), name: cell(l.s.name, maxName)}
-	switch {
-	case l.group != nil:
-		p.more = fmt.Sprintf("×%d", len(l.group.members))
+	if head, tail, ok := l.s.connect(); ok {
+		p.name, p.more, p.command = "", cell(head, maxCommand), cell(tail, maxCommand)
+	}
+	if l.group != nil {
+		count := fmt.Sprintf("×%d", len(l.group.members))
 		if l.group.ended {
-			p.more += fmt.Sprintf(" (longest %s)", durText(l.group.longest, false))
+			count += fmt.Sprintf(" (longest %s)", durText(l.group.longest, false))
 		}
+		p.more = strings.TrimSpace(p.more + " " + count)
 		return p
 	}
 	if l.s.isLife() {
@@ -517,7 +521,11 @@ func (tv *traceView) partsOf(i int) nameParts {
 	for j, c := range l.chain {
 		switch {
 		case j == 1 || j == len(l.chain)-1:
-			p.levels += " › " + cell(c.name, maxName)
+			most := maxName
+			if _, _, ok := c.connect(); ok {
+				most = maxCommand
+			}
+			p.levels += " › " + cell(c.title(), most)
 		case j == 2:
 			p.levels += " › …"
 		}

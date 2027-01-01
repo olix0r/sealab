@@ -5,12 +5,14 @@ package telemetry
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
@@ -98,9 +100,9 @@ func TestTheCallerReadsAServersSpanThatCounts(t *testing.T) {
 					t.Errorf("%s gives the path of the server: %s", endpoint, got)
 				}
 			}
-			// The facts of a connection hold its server's path and the name.
+			// The row of a connection holds its server's path.
 			for _, sp := range traceOf(t, h, "/ab", `{"trace_id":"`+traceA+`"}`).Spans {
-				if sp.Name == "sealab.connection" && sp.Facts != nil {
+				if sp.Name == "sealab.connection" && sp.Facts[otlp.ServerPathAttr] != "" {
 					t.Errorf("Trace gives the connection the facts %v", sp.Facts)
 				}
 			}
@@ -307,8 +309,9 @@ func TestCallsAtTheRootFindsACallByTheNameOfTheHost(t *testing.T) {
 				}
 			}
 			for _, sp := range traceOf(t, h, "/", `{"trace_id":"`+traceA+`"}`).Spans {
-				if sp.Name == "sealab.connection" && sp.Facts != nil {
-					t.Errorf("Trace gives the connection the facts %v", sp.Facts)
+				want := map[string]string{"sealab.service": "model", "sealab.host_service": "main.model", otlp.ServerPathAttr: "/svc/s1"}
+				if sp.Name == "sealab.connection" && !maps.Equal(sp.Facts, want) {
+					t.Errorf("Trace gives the root's connection the facts %v, want %v", sp.Facts, want)
 				}
 			}
 		})

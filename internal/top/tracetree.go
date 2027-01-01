@@ -1,7 +1,10 @@
 package top
 
 import (
+	"cmp"
+	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -452,7 +455,7 @@ func (t *tree) kidRows(p *tspan) []kidRow {
 			rows = append(rows, kidRow{s: c})
 			continue
 		}
-		k := shape{c.name, c.err}
+		k := shape{c.title(), c.err}
 		i, ok := at[k]
 		if !ok {
 			at[k] = len(rows)
@@ -473,12 +476,54 @@ func (t *tree) kidRows(p *tspan) []kidRow {
 	return rows
 }
 
+// connect returns the two parts of the line of the Linker's span of a
+// connection: what was asked and reached, and of a refusal the status and the
+// reason. It returns false for another span, and for one with neither, which
+// keeps its name.
+func (s *tspan) connect() (head, tail string, ok bool) {
+	if s.name != otlp.ConnectionSpanName || s.key.speaker != "system" {
+		return "", "", false
+	}
+	held, asked := s.facts["sealab.service"], strings.TrimPrefix(s.facts[otlp.ConnectionPathAttr], "/")
+	head = "connect"
+	if status := s.facts["http.response.status_code"]; status != "" && status != "101" {
+		// The path as the client wrote it shows a mistake in it.
+		if what := cmp.Or(asked, held); what != "" {
+			head += " " + what
+		}
+		code, _ := strconv.Atoi(status)
+		return head, status + " " + cmp.Or(s.facts[otlp.ConnectionReasonAttr], strings.ToLower(http.StatusText(code))), true
+	}
+	name := cmp.Or(held, asked)
+	if name == "" {
+		return "", "", false
+	}
+	head += " " + name
+	if root := s.facts["sealab.host_service"]; root != "" && root != name {
+		head += " → " + root
+	}
+	return head, "", true
+}
+
+// title is what the line of the span says in the place of its name: two spans
+// are repeats only when it is one.
+func (s *tspan) title() string {
+	head, tail, ok := s.connect()
+	switch {
+	case !ok:
+		return s.name
+	case tail == "":
+		return head
+	}
+	return head + ": " + tail
+}
+
 // groupKey returns the key of the unfold map for the repeats of the span c
 // below p. An id is a sender's text, and a key that it forges at worst opens
 // or closes repeats.
 func groupKey(p, c *tspan) spanKey {
 	k := p.key
-	k.id += "\x00" + c.name
+	k.id += "\x00" + c.title()
 	if c.err {
 		k.id += "\x00error"
 	}

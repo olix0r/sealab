@@ -863,12 +863,20 @@ func keepConnection(ctx context.Context, tx *sql.Tx, seq int64, caller string, c
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO connection(trace_id, span_id, path, start, facts, used) VALUES(?, ?, ?, ?, ?, ?)
 		ON CONFLICT(trace_id, span_id) DO UPDATE SET start = excluded.start, facts = excluded.facts, used = excluded.used WHERE connection.path = excluded.path`,
-		conn.traceID, conn.spanID, caller, conn.start, factsText(conn.facts), seq)
+		conn.traceID, conn.spanID, caller, conn.start, factsText(ruleFacts(conn.facts)), seq)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
 	return n > 0, err
+}
+
+// ruleFacts returns the facts of facts that the record of a connection holds:
+// those that the rule of a server's span reads.
+func ruleFacts(facts []service.Fact) []service.Fact {
+	return slices.DeleteFunc(slices.Clone(facts), func(f service.Fact) bool {
+		return f.Key != serverPathKey && f.Key != callerNameKey && f.Key != hostNameKey
+	})
 }
 
 // recorded reports whether the store holds the record of the connection that
