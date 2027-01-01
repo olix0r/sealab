@@ -626,7 +626,7 @@ A download does not answer when the log of a build has a line of Nix or of Go wi
 The build runs beside the suite and the machine when the memory limit that binds the gate holds the limits of `suite`, `nix` and, when the gate has one, `machine`, and 2 GiB more.
 Else it runs after the suite, beside the machine when that fits, and else after the machine.
 The limit of `check` counts in place of that of `nix` when it is larger.
-The test drivers run one at a time.
+At most two test drivers run at one time, and a second try runs alone.
 
 The machine keeps its store between runs, on the disk `kept.qcow2`, over the disk `clean.qcow2` of the operator.
 At the start of a build, the machine removes the out-links of the build before it.
@@ -672,7 +672,7 @@ Wait until `List` shows no run, and run these commands:
 
 ```
 sealab daemon stop --realm sealab/ci/gate gate
-sealab realm bind sealab/ci --image gate-nix --device kvm --tether /deps/nix
+sealab realm bind sealab/ci --image gate-nix --device kvm --tether /deps/nix --memory 38G
 sealab volume new job --realm sealab/ci
 sealab volume new closure --realm sealab/ci
 sealab volume new nixout --realm sealab/ci
@@ -698,7 +698,7 @@ Then make the two realms, build the gate, and start it:
 ```
 sealab realm new sealab/ci/gate/nix --image gate-nix --device kvm --tether /deps/go --tether /deps/crates --tether /deps/nix \
   --volume job:job:ro --volume tools:nix:ro --volume closure:closure --volume nixout:nixout --volume disk:disk \
-  --cpus 6 --memory 16G --processes 1024
+  --cpus 6 --memory 12G --processes 1024
 sealab realm new sealab/ci/gate/check --image gate-nix --device kvm \
   --volume job:job:ro --volume closure:nix:ro --volume nixout:nixout --cpus 4 --memory 12G --processes 1024
 sealab task run --realm sealab/ci/gate dev -- sh -c \

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"tangled.org/olix0r.net/sealab/service"
@@ -110,6 +111,10 @@ const (
 	// nixTries is the most builds of one run while a download does not
 	// answer.
 	nixTries = 3
+	// checksAtOnce is the most test drivers at one time. The check nixos takes
+	// longer than all others together, so more than two end no sooner, and
+	// take more memory of the realm.
+	checksAtOnce = 2
 	// namesFile holds the names of the part, one on each line.
 	namesFile = "names"
 	// buildDir is the directory of the output of the build in that of the run.
@@ -142,8 +147,8 @@ type nixDone struct {
 	err error
 }
 
-// runNix builds the checks of e and runs their test drivers, one at a time. A
-// check that failed runs once more, alone, after the first tries.
+// runNix builds the checks of e and runs their test drivers, checksAtOnce at a
+// time. A check that failed runs once more, alone, after the first tries.
 func (g *gate) runNix(ctx context.Context, e entry) (d nixDone) {
 	var names []nixName
 	for _, word := range e.Choice.Nix {
@@ -187,7 +192,7 @@ func (g *gate) runNix(ctx context.Context, e entry) (d nixDone) {
 	}
 	d.rep = built
 
-	check := func(name, label, dir string) (report, error) {
+	check := func(name, label, dir string, log *[]byte) (report, error) {
 		_, err := g.checks.state(ctx, label)
 		if isCode(err, service.NotFound) {
 			err = g.checks.spawn(ctx, label, "/", nil, filepath.Join(g.cfg.Job, binaryFile), "check",
@@ -196,14 +201,22 @@ func (g *gate) runNix(ctx context.Context, e entry) (d nixDone) {
 		if err != nil {
 			return report{}, err
 		}
-		rep, err := g.joinTask(ctx, e, g.checks, label, dir, &d.log)
+		rep, err := g.joinTask(ctx, e, g.checks, label, dir, log)
 		if err != nil {
 			// A driver of the commit can write this text.
 			err = errors.New(tail(err.Error()))
 		}
 		return rep, err
 	}
-	var again []failure
+	type tried struct {
+		name string
+		rep  report
+		log  []byte
+		err  error
+	}
+	var all []*tried
+	var first sync.WaitGroup
+	places := make(chan struct{}, checksAtOnce)
 	for _, n := range names {
 		word := testName{nixWord + ":" + n.name, ""}
 		broke := slices.ContainsFunc(built.Failures, func(f failure) bool {
@@ -213,20 +226,34 @@ func (g *gate) runNix(ctx context.Context, e entry) (d nixDone) {
 		if !n.driver || broke || !slices.Contains(built.Ran, word) {
 			continue
 		}
-		rep, err := check(n.name, e.checkLabel(n.name), n.name)
-		if err != nil {
-			d.err = fmt.Errorf("the check %s: %w", n.name, err)
-			return d
+		c := &tried{name: n.name}
+		all = append(all, c)
+		// The names start in their order.
+		places <- struct{}{}
+		first.Go(func() {
+			defer func() { <-places }()
+			c.rep, c.err = check(c.name, e.checkLabel(c.name), c.name, &c.log)
+		})
+	}
+	first.Wait()
+	var again []failure
+	for _, c := range all {
+		d.log = append(d.log, c.log...)
+		if c.err != nil {
+			d.err = cmp.Or(d.err, fmt.Errorf("the check %s: %w", c.name, c.err))
 		}
 		// A driver of the commit can write the report, so the gate takes from
 		// it only whether the check failed, and one text.
-		if len(rep.Failures) > 0 {
-			again = append(again, failure{testName: word, Text: tail(rep.Failures[0].Text)})
+		if len(c.rep.Failures) > 0 {
+			again = append(again, failure{testName: testName{nixWord + ":" + c.name, ""}, Text: tail(c.rep.Failures[0].Text)})
 		}
+	}
+	if d.err != nil {
+		return d
 	}
 	for _, f := range again {
 		name := strings.TrimPrefix(f.Package, nixWord+":")
-		rep, err := check(name, e.againLabel(name), name+".again")
+		rep, err := check(name, e.againLabel(name), name+".again", &d.log)
 		if err != nil {
 			d.err = fmt.Errorf("the second try of the check %s: %w", name, err)
 			return d

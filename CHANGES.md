@@ -10,6 +10,24 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: the Nix part of the gate runs beside the suite
+
+### New
+
+The gate runs two test drivers of the Nix checks at one time.
+Its documented limits of memory let the Nix part run beside the suite and the machine: 38G for `sealab/ci` and 12G for `sealab/ci/gate/nix`.
+Before, the Nix part waited for the end of the suite.
+
+### Do
+
+Set the limits while the gate runs nothing, when the realm above `sealab/ci` and the host have the memory:
+```
+sealab daemon stop --realm sealab/ci/gate gate
+sealab realm bind sealab/ci --memory 38G
+sealab realm bind sealab/ci/gate/nix --memory 12G
+```
+Then build the gate again and start it again, as `docs/reference/building.md`, "The gate", says.
+
 ## 2027-01-01: Follow of a narrow path reads less of a large telemetry store
 
 ### New

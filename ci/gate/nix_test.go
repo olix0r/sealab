@@ -207,6 +207,30 @@ func TestAWholeRunHasTheFiveNixChecks(t *testing.T) {
 	}
 }
 
+// Two test drivers run at one time, and no third beside them.
+func TestTwoTestDriversRunAtOneTime(t *testing.T) {
+	h, marks := nixHarness(t, nil)
+	withFlake(h)
+	// Each driver notes how many run with it. The first waits for a second.
+	for _, c := range nixNames {
+		if !c.driver {
+			continue
+		}
+		wait := ""
+		if c.name == "nixos" {
+			wait = "i=0; while [ $(ls \"$MARKS/live\" | wc -l) -lt 2 ] && [ $i -lt 300 ]; do i=$((i+1)); sleep 0.1; done\n"
+		}
+		put(t, filepath.Join(marks, "run-"+c.name), "mkdir -p \"$MARKS/live\"; : > \"$MARKS/live/"+c.name+"\"\n"+wait+
+			"ls \"$MARKS/live\" | wc -l >> \"$MARKS/count\"; sleep 0.3; rm \"$MARKS/live/"+c.name+"\"\n")
+	}
+	res := h.check(t, h.git("rev-parse", "main"), false)
+	data, _ := os.ReadFile(filepath.Join(marks, "count"))
+	counts := strings.Fields(string(data))
+	if res.Result != passed || len(counts) != 4 || !slices.Contains(counts, "2") || slices.Max(counts) != "2" {
+		t.Errorf("%s, drivers at one time: %q", res.Result, counts)
+	}
+}
+
 func TestAChangeThatNeedsNoNixStartsNothingOfIt(t *testing.T) {
 	h, _ := nixHarness(t, nil)
 	withFlake(h)
