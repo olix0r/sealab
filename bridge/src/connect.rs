@@ -283,6 +283,7 @@ pub async fn deliver(
         string(&mut header, field);
     }
     let (mut from, mut to) = client.split();
+    let mut refusal = None;
     let up = async {
         send.write_all(&header).await.map_err(|_| None)?;
         forward(&mut from, &mut send, None).await
@@ -303,7 +304,9 @@ pub async fn deliver(
         });
         delivery.send(&answer.encode()).await.map_err(|_| None)?;
         if matches!(answer, Answer::Refuse { .. }) {
-            refused(&delivery).await;
+            // The wait comes when the stream has ended: a refused connection
+            // holds no stream of the link.
+            refusal = Some(delivery);
             return Err(None);
         }
         let mut kind = [0];
@@ -324,6 +327,9 @@ pub async fn deliver(
     if let Err(cut) = ended {
         let _ = send.reset(1u32.into());
         let _ = recv.stop(1u32.into());
+        if let Some(delivery) = refusal {
+            refused(&delivery).await;
+        }
         if let Some(line) = cut {
             return Err(line);
         }

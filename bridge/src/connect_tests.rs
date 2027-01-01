@@ -821,6 +821,28 @@ async fn a_delivery_above_the_limit_of_the_link_waits_until_others_end_or_it_end
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_refused_connection_that_waits_holds_no_stream_of_the_link() {
+    let p = pair().await;
+    let cider = connect_message(CALLER, "/cider", b"");
+    let mut kept = Vec::new();
+    let first = std::time::Instant::now();
+    for _ in 0..MAX_CALLS {
+        let (delivery, client) = delivery(&p.serve, &cider).await;
+        let (conn, _) = ask(&p.linker).await;
+        refuse(conn, "409 Conflict", "already_exists", "taken").await;
+        assert_eq!(code(&message(&delivery).await), "already_exists");
+        kept.push((delivery, client));
+    }
+    let _next = delivery(&p.serve, &cider).await;
+    ask(&p.linker).await;
+    // The bridge keeps a refused client for 2 s: an ask that waits for a stream
+    // of one comes later than that.
+    let took = first.elapsed();
+    assert!(took < Duration::from_secs(2), "the next ask took {took:?}");
+    p.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_stops_reading_still_answers() {
     let p = pair().await;
     let (delivery, mut client) = delivery(&p.serve, &connect_message(CALLER, "/cider", b"")).await;
