@@ -2,6 +2,7 @@ package connectclient
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"slices"
 	"testing"
@@ -24,6 +25,11 @@ func TestOnlyANotFoundOfDiscoveryIsKeptForACallThatKeepsIt(t *testing.T) {
 		}
 		resp, err := c.RoundTrip(req)
 		if err != nil {
+			t.Fatal(err)
+		}
+		// A body that is not read to its end can cost the connection, and the
+		// next call then adds an ask to the count.
+		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
