@@ -51,6 +51,7 @@ type Covers struct {
 	Only    map[string][]string `json:"only,omitempty" jsonschema:"The packages of which only the tests that match one of these patterns ran."`
 	Host    []string            `json:"host" jsonschema:"The checks of the rows that are left for the host. Empty when nothing is left: when the gate cannot tell, one entry says so."`
 	Nix     []string            `json:"nix,omitempty" jsonschema:"The Nix checks and builds of the run, each as nix:NAME."`
+	NoNix   string              `json:"no_nix,omitempty" jsonschema:"Why a run of the whole suite left the Nix checks out. Empty when it had them, and for a run of a part."`
 	Race    bool                `json:"race,omitempty" jsonschema:"true when the Go tests of the suite ran with -race, as in the daily run of main."`
 }
 
@@ -292,6 +293,81 @@ func usersOf(all map[string]goPackage, changed map[string]bool) []string {
 	return found
 }
 
+// nixPaths are the files that the recipes of the Nix checks read beside the Go
+// code, as the paths of a row. CHANGES.md is not here: the programs only carry
+// it. go.mod and go.sum are also the input of a hash in nix/.
+var nixPaths = []string{"nix/", "flake.*", "tether/", "bridge/", "units/", "go.mod", "go.sum",
+	"images/agent/Containerfile", "images/sealab/sealab.py", "images/sealab/sealab-agy-login"}
+
+// noNix is why a run of the whole suite has no Nix check.
+const noNix = "the change has no file that the Nix checks build or read"
+
+// nixReads says whether the Nix checks build or read one of the files: one of
+// nixPaths, or one of a package that a program of cmd/ or its tests hold. The
+// recipes run the tests of each program that they build, and no other Go test.
+// all are the packages of the commit. A Go file whose package is gone counts when it was
+// below a directory that the recipes take.
+func nixReads(files map[string]bool, all map[string]goPackage) bool {
+	byPath := map[string]goPackage{}
+	for _, p := range all {
+		byPath[p.ImportPath] = p
+	}
+	built := map[string]bool{}
+	var hold func(p goPackage)
+	hold = func(p goPackage) {
+		if built[p.dir()] {
+			return
+		}
+		built[p.dir()] = true
+		for _, i := range p.Imports {
+			if q, ok := byPath[i]; ok {
+				hold(q)
+			}
+		}
+	}
+	for dir, p := range all {
+		if strings.HasPrefix(dir, "cmd/") {
+			hold(p)
+			for _, i := range slices.Concat(p.TestImports, p.XTestImports) {
+				if q, ok := byPath[i]; ok {
+					hold(q)
+				}
+			}
+		}
+	}
+	for file := range files {
+		if slices.ContainsFunc(nixPaths, func(p string) bool { return matches(p, file) }) {
+			return true
+		}
+		isGo := strings.HasSuffix(file, ".go")
+		if strings.HasPrefix(file, "cmd/") && !strings.HasSuffix(file, ".md") {
+			return true
+		}
+		if strings.HasSuffix(file, "_test.go") || strings.HasSuffix(file, ".md") || strings.Contains(file, "testdata/") {
+			continue
+		}
+		dir := path.Dir(file)
+		if _, ok := all[dir]; isGo && !ok {
+			top, _, _ := strings.Cut(file, "/")
+			if slices.Contains([]string{"internal", "service", file}, top) {
+				return true
+			}
+			continue
+		}
+		// A file that is no Go code can be embedded in the package above it.
+		for !isGo && dir != "." {
+			if _, ok := all[dir]; ok {
+				break
+			}
+			dir = path.Dir(dir)
+		}
+		if (isGo || dir != ".") && built[dir] {
+			return true
+		}
+	}
+	return false
+}
+
 // changes are the files by which commit differs from its merge bases with
 // main, each with whether it is gone, and the bases. With no file it says why.
 func (m *mirror) changes(ctx context.Context, commit, main string) (files map[string]bool, bases []string, why string, err error) {
@@ -386,15 +462,22 @@ func (g *gate) choose(ctx context.Context, commit, main, src, tmp string, full b
 	}
 	slices.Sort(c.Rows)
 	slices.Sort(c.Host)
-	if doubt != "" || full {
+	if full {
 		c.Why = cmp.Or(doubt, "full asks for it")
 		return c, nil
 	}
 
 	all, err := goList(ctx, src)
 	if err != nil {
-		c.Why = err.Error()
+		c.Why = cmp.Or(doubt, err.Error())
 		return c, ctx.Err()
+	}
+	if doubt != "" {
+		c.Why = doubt
+		if !nixReads(files, all) {
+			c.NoNix = noNix
+		}
+		return c, nil
 	}
 	graphs := []map[string]goPackage{all}
 	// A file that is gone can leave no trace of its users.

@@ -10,6 +10,22 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: the gate skips the Nix checks for a change that they cannot see
+
+### New
+
+A change that needs the whole suite, such as one of `ci/gate/` or of most files below `images/`, had the five Nix checks each time.
+It now has them only when it touches a file that they build or read (`docs/reference/testing.md`, "How the gate reads it").
+`covers.no_nix` of a result says when a whole run left them out.
+A call of `Check` with `full=true`, and a commit on `main`, still has the five.
+
+The list can miss a file that a check needs.
+Such a fault reaches `main`, and the daily run of `main` finds it and files the item `main-fails`.
+
+### Do
+
+Build the gate again and start it again, as `docs/reference/building.md`, "The gate", says.
+
 ## 2027-01-01: the Nix part of the gate runs beside the suite
 
 ### New

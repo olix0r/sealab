@@ -599,7 +599,8 @@ sealab daemon start --realm sealab/ci/gate gate
 ### The Nix checks
 
 The Nix part of a run builds with Nix, in a sandbox, what the checks of the flake need, and runs their test drivers.
-`docs/reference/testing.md` says which change needs which check, and a whole run has `switch`, `tethers`, `sealab-tether-two-machines`, `nixos` and `profile`.
+`docs/reference/testing.md` says which change needs which check, and the five checks of a whole run are `switch`, `tethers`, `sealab-tether-two-machines`, `nixos` and `profile`.
+A whole run leaves them out when the change has no file that they build or read, and `covers.no_nix` of its result says so.
 A run that needs none starts nothing of this part.
 
 The part has one task of the realm `nix`, and one task of the realm `check` for each test driver.

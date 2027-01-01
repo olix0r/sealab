@@ -67,11 +67,11 @@ func (n nixName) attr() string {
 }
 
 // setNix gives c the Nix checks and builds of the run of the source in src: a
-// whole run has each check, and a run of a part those of its rows. A source
-// with no flake has none.
+// whole run has each check, or none when NoNix says why, and a run of a part
+// those of its rows. A source with no flake has none.
 func (c *choice) setNix(src string) {
 	if _, err := os.Stat(filepath.Join(src, "flake.nix")); err != nil {
-		c.Nix = nil
+		c.Nix, c.NoNix = nil, ""
 		return
 	}
 	if c.Whole {
@@ -80,6 +80,8 @@ func (c *choice) setNix(src string) {
 	for _, n := range nixNames {
 		word := nixWord + ":" + n.name
 		switch {
+		case c.Whole && n.check && c.NoNix != "":
+			c.LeftOut = append(c.LeftOut, word)
 		case c.Whole && n.check:
 			c.Nix = append(c.Nix, word)
 		case !c.Whole && !slices.Contains(c.Nix, word):

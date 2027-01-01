@@ -279,8 +279,11 @@ func (g *gate) check(ctx context.Context, in checkInput) (Result, error) {
 	return Result{}, service.Errorf(service.Unavailable, "the call ends before the run of %s, which goes on", full)
 }
 
-// answers says whether the kept result r answers a call with again and full.
-func answers(r Result, again, full bool) bool { return !again && (!full || r.Covers.Whole) }
+// answers says whether the kept result r answers a call with again and full. A
+// run of the whole suite that left the Nix checks out is not full.
+func answers(r Result, again, full bool) bool {
+	return !again && (!full || r.Covers.Whole && r.Covers.NoNix == "")
+}
 
 // join returns the run of the commit, which it puts in the queue when it is
 // not there, or no run and the result that there is. With full it joins no run

@@ -27,7 +27,7 @@ People read it, and the gate reads it from the commit that it tests (see `docs/r
 The gate tests at two levels.
 The container level is the suite in containers and the machine that runs what the suite skips, for each change.
 The machine level is the build with Nix in a sandbox, in a machine of its own, and the checks of the flake, for the changes whose rows name them.
-A whole run has both levels, with the checks `switch`, `tethers`, `sealab-tether-two-machines`, `nixos` and `profile`.
+The daily run of `main` has both levels, with the checks `switch`, `tethers`, `sealab-tether-two-machines`, `nixos` and `profile`.
 
 ## How the gate reads it
 
@@ -44,7 +44,16 @@ A changed file takes each row whose paths name it, and the run has what all thes
 - `cargo:DIR` runs the Rust tests of the crate in `DIR`, and `everything` runs those of both crates.
 - `nix:NAME` builds with Nix the check `NAME` of the flake, and runs its test driver when it has one: `switch`, `tethers`, `sealab-tether-two-machines`, `nixos` or `profile`.
   `nix:sealab-tether` and `nix:sealab-bridge` build that package.
-  `everything` has the five checks, and a commit with no `flake.nix` has none.
+  `everything` has the five checks when the change has a file that they build or read, and else none:
+  - a file below `nix/`, `tether/`, `bridge/` or `units/`, a `flake.*`, `go.mod` or `go.sum`;
+  - `images/agent/Containerfile`, `images/sealab/sealab.py` or `images/sealab/sealab-agy-login`, which the recipes read;
+  - a file below `cmd/`, because the build of a program runs its tests;
+  - a file of another package that a program of `cmd/` or its tests hold, but not the tests of that package.
+
+  A Markdown file of the Go code does not count.
+  A run that `full` asks for, and a run of a commit on `main`, has the five checks in each case.
+  A commit with no `flake.nix` has none.
+  A fault that only a skipped check finds reaches `main`, and the daily run files it as the item `main-fails`.
 - `users` is each package that uses the package of the changed file, in its code or in its tests, and that package itself.
   The gate asks `go list` at the commit, and also at the merge base when the change removes a file.
   For a `_test.go` file it is the package of the file alone, because no package can import a test file.

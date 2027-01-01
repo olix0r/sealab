@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -202,6 +203,81 @@ func TestAWholeRunHasTheFiveNixChecks(t *testing.T) {
 		if r := spawn["realm"]; r == "nix" || r == "check" {
 			if spawn["image"] != "nix" || !slices.Equal(spawn["devices"].([]any), []any{"kvm"}) || spawn["network"] != nil {
 				t.Errorf("the task: %v", spawn)
+			}
+		}
+	}
+}
+
+// A change that runs everything has the Nix checks only when they build or read
+// a file of it. A call with full has them in each case.
+func TestAWholeRunHasTheNixChecksOnlyForWhatTheyRead(t *testing.T) {
+	h, _ := nixHarness(t, nil)
+	files := tableModule()
+	files["flake.nix"] = "{}\n"
+	files["images/x/Containerfile"], files["images/agent/Containerfile"], files["ci/gate/gate.go"] = "FROM x\n", "FROM x\n", lib("gate")
+	files["d/d.go"], files["cmd/p/p_test.go"] = lib("d")+"\n// y\n", oneTest("main", "TestOfP", "d")
+	files["cmd/p/main.go"] = "package main\n\nimport _ \"example.test/m/b\"\n\nfunc main() {}\n"
+	h.commit("main", files)
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		gone  []string
+		nix   bool
+	}{
+		{name: "the gate alone", files: map[string]string{"ci/gate/gate.go": lib("gate") + "\n// x\n"}},
+		{name: "an image alone", files: map[string]string{"images/x/Containerfile": "FROM y\n"}},
+		{name: "code that no program holds", files: map[string]string{"images/x/Containerfile": "FROM y\n", "c/c.go": lib("c") + "\n// x\n"}},
+		{name: "a test of code that a program holds", files: map[string]string{"images/x/Containerfile": "FROM y\n", "a/x_test.go": oneTest("a", "TestA")}},
+		{name: "a test of a program", files: map[string]string{"images/x/Containerfile": "FROM y\n", "cmd/p/x_test.go": oneTest("main", "TestP")}, nix: true},
+		{name: "a package that only the tests of a program hold", files: map[string]string{"images/x/Containerfile": "FROM y\n", "d/d.go": lib("d")}, nix: true},
+		{name: "a recipe", files: map[string]string{"images/x/Containerfile": "FROM y\n", "nix/x.nix": "{}\n"}, nix: true},
+		{name: "an image that a recipe reads", files: map[string]string{"images/agent/Containerfile": "FROM y\n"}, nix: true},
+		{name: "code that a program holds through another package", files: map[string]string{"images/x/Containerfile": "FROM y\n", "a/a.go": lib("a") + "\n// x\n"}, nix: true},
+		{name: "a file that such code can embed", files: map[string]string{"b/sub/page.html": "x\n"}, nix: true},
+		{name: "a file of such code that is gone", files: map[string]string{"images/x/Containerfile": "FROM y\n"}, gone: []string{"a/extra.go"}, nix: true},
+	} {
+		res := h.check(t, h.change(t, c.files, c.gone...), false)
+		want, left := 0, 5
+		if c.nix {
+			want, left = 5, 0
+		}
+		skipped := 0
+		for _, word := range res.Covers.LeftOut {
+			if strings.HasPrefix(word, "nix:") {
+				skipped++
+			}
+		}
+		if !res.Covers.Whole || len(res.Covers.Nix) != want || skipped != left || (res.Covers.NoNix == "") != c.nix {
+			t.Errorf("%s: %+v", c.name, res.Covers)
+		}
+	}
+	id := h.change(t, map[string]string{"images/x/Containerfile": "FROM z\n"})
+	h.check(t, id, false)
+	res, err := h.g.check(t.Context(), checkInput{Commit: id, Full: true})
+	if err != nil || !slices.Equal(res.Covers.Nix, allFive) || res.Covers.NoNix != "" {
+		t.Errorf("full: %+v, %v", res.Covers, err)
+	}
+}
+
+// Each file that a recipe of the repository names beside the Go code is in
+// nixPaths, or a new one would have no Nix check.
+func TestTheNixPathsNameWhatTheRecipesRead(t *testing.T) {
+	recipes, _ := filepath.Glob("../../nix/*.nix")
+	if len(recipes) == 0 {
+		t.Fatal("no recipe")
+	}
+	// The directories of the Go code, its files at the root, and CHANGES.md.
+	code := []string{"cmd", "internal", "service", "changes.go", "units.go", "CHANGES.md"}
+	name := regexp.MustCompile(`\.\./([A-Za-z][\w./-]*)`)
+	for _, recipe := range recipes {
+		text, err := os.ReadFile(recipe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range name.FindAllStringSubmatch(string(text), -1) {
+			file := m[1]
+			if !slices.Contains(code, file) && !slices.ContainsFunc(nixPaths, func(p string) bool { return matches(p, file) || p == file+"/" }) {
+				t.Errorf("%s names %s, which is not in nixPaths", recipe, file)
 			}
 		}
 	}

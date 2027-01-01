@@ -130,7 +130,7 @@ func (g *gate) services() []service.Service {
 			"A commit on main, a change that the table does not cover, and full get the whole suite, and covers of a result says what ran. " +
 			"Once a day the gate itself runs the whole suite on a main that moved, with -race, which no other run has. " +
 			"A gate with a realm for a virtual machine runs there the Go tests that the suite skipped. " +
-			"A gate with the realms for Nix builds and runs the checks of the flake that the change needs, and a whole run all five. " +
+			"A gate with the realms for Nix builds and runs the checks of the flake that the change needs. A run of main, and one that full asks for, has all five. " +
 			"One run is under way at a time, first come, first served.",
 		Endpoints: []service.Endpoint{
 			{
