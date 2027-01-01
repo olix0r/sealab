@@ -41,10 +41,10 @@ You read their results, and you write your own findings.
    A bound that the change adds or touches, with no test that the cost of a write at the bound does not grow with the size of the store (`worker.md`), makes a REPAIR.
    Where the change moves what the code takes and what it refuses, try the cases against the code before and after: the value absent, right, wrong, and malformed.
    Say what is now taken that was refused, and the reverse.
-4. Run `gofmt -l .`, `go vet ./...` and `go test ./...`.
+4. Run only the tests that your lens needs: the tests of the changed packages, and a test of your own that tries to break the change.
+   Do not run the whole suite: the gate runs it once, on the commit that lands.
    When the change's text names an image word in which its checks run, run those checks in a task of that image, in place of these of Go.
-   With a lens, run all of these only when your brief has the line `CHECKS: all`, and else only the tests that your lens needs.
-   The reviewers and their subagents share the processors, the memory and the processes of the realm: Go runs as many packages at once as the realm has processors, so run no second `go test ./...` beside another one.
+   The reviewers and their subagents share the processors, the memory and the processes of the realm: Go runs as many packages at once as the realm has processors, so run no two test runs at once.
    Run one heavy package at a time: while the tests of a package that starts processes run, start no other test run of your own or of a subagent.
 5. Do the documents say what is so after the change?
    Read each changed entry whole, and not its changed lines alone: `README.md`, the files of `docs/reference`, `docs/realm-contract.md`, and the help texts.

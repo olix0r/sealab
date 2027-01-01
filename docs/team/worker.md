@@ -45,7 +45,8 @@ The change is the text after this file.
   Run one heavy package at a time: while the tests of a package that starts processes run, start no other test run.
 - Commit when a part stands with its tests, and go on in a new commit.
   A task that dies loses what it did not commit.
-- Before you end, run `gofmt -l .`, `go vet ./...` and `go test ./...`.
+- Before you end, run `gofmt -l` on the files you changed, and `go vet` and `go test` of the packages you changed, each under `timeout`.
+  Do not run the whole suite: the gate runs it once, on the commit that lands.
   Some tests skip in a realm, because they need systemd and podman.
   Say which packages your change touches that such tests cover.
   When the change's text names an image word in which its checks run, run them in a task of that image: they take the place of the checks of Go in these rules.

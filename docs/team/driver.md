@@ -85,7 +85,6 @@ Where this file gives a name, a path or a number, this file holds.
    Each reviewer is a task of the image `agent`, and it runs `claude`.
    The one argument of `claude` is the reviewer's brief: the file `docs/team/reviewer.md`, whole, then the line `BASE: ` with the id of BASE, then the line `COMMIT: ` with the id of COMMIT, then the change's text, whole, and then the worker's report, whole, after the line "The worker's report:".
    With lenses, each brief has a line `LENS: ` after the line `COMMIT: `, with the lens's name and what it holds.
-   The brief of one reviewer of the round, and of no other, has also the line `CHECKS: all` after the line `LENS: `.
    Its label is `reviewer`, and with lenses `reviewer-LENS`.
    The reviewers run in one realm below yours, named `review`, which is as the worker's realm but for this:
    - it reaches the model's service, `/sys/service`, and `/telemetry/write` when the worker's realm does, and no other service, so it runs no task of its own;
@@ -123,7 +122,6 @@ Where this file gives a name, a path or a number, this file holds.
    Each reviewer of this round keeps its workspace and the realm's variables, as the repair keeps the worker's.
    Before you start it, run `jj new` with the new commit's id in that workspace, so that the workspace stands on the new commit.
    Its brief is the reviewer's brief with the same BASE and the new commit, then the repair's report, whole, after the line "The repair's report:", and then the findings of the review before it, to check each; with lenses, those of its lens.
-   The line `CHECKS: all` goes to one reviewer of this round.
    One round of repair, and no more, and the repair is reviewed.
 
 5. **The branch BRANCH is at the remote,** at the last commit of the change that has a message.
