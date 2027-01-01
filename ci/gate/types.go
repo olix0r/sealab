@@ -2,8 +2,8 @@ package main
 
 // Failure is a test that failed, or a fault of a run outside a test.
 type Failure struct {
-	Package  string `json:"package" jsonschema:"The import path of the package, or sealab-tether or sealab-bridge for the Rust tests of its crate. Empty for gofmt, go vet, go.mod and a program that did not build."`
-	Test     string `json:"test" jsonschema:"The test at the top level, or the Rust test. Empty for a fault of the package or of the crate as a whole, and gofmt, vet, go.mod, sealab-tether or sealab-bridge for those."`
+	Package  string `json:"package" jsonschema:"The import path of the package, sealab-tether or sealab-bridge for the Rust tests of its crate, or nix:NAME for a Nix check or build. Empty for gofmt, go vet, go.mod and a program that did not build."`
+	Test     string `json:"test" jsonschema:"The test at the top level, or the Rust test. Empty for a fault of the package or of the crate as a whole, and gofmt, vet, go.mod, sealab-tether or sealab-bridge for those, and empty for a Nix check or build."`
 	Text     string `json:"text" jsonschema:"What it said, cut to about 4 KiB: the end of it, or the start of the report, for a panic, a fatal error, a timeout or a race outside a test, or of the error of cargo. For a Rust test with no result at the limit, it says so."`
 	NewFlaky bool   `json:"new_flaky,omitempty" jsonschema:"true for a test that main lacks, which failed and then passed."`
 }
@@ -53,6 +53,12 @@ type report struct {
 	// Covered counts, in the report of the machine, the tests that skipped in
 	// the suite and that the machine ran.
 	Covered int `json:"covered,omitempty"`
+	// Network says, in the report of the Nix build, what download did not
+	// answer.
+	Network string `json:"network,omitempty"`
+	// Late names, in that report, a build whose last try the limit of all
+	// builds cut, or that had no time to start.
+	Late string `json:"late,omitempty"`
 	// NoBatch says that the machine had no test to run, and did not boot.
 	NoBatch bool `json:"no_batch,omitempty"`
 	// Ran are the tests at the top level that have a result.

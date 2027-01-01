@@ -150,6 +150,8 @@ type standin struct {
 	endOf  map[string]string
 	// refused is the command of which each Spawn is refused.
 	refused string
+	// after, when not nil, runs at the end of each task, with its args.
+	after func(args []string)
 }
 
 type standinTask struct {
@@ -213,6 +215,9 @@ func (s *standin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				state = "exited"
 				if run(in.Args[1:]) != 0 {
 					state = "failed"
+				}
+				if s.after != nil {
+					s.after(in.Args[1:])
 				}
 			}
 			s.mu.Lock()

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -51,6 +52,15 @@ type config struct {
 	// VM the volume that it writes, and MachineFiles the volume that holds the
 	// machine, at its path in that realm.
 	Machine, MachineImage, VM, MachineFiles string
+	// Nix is the realm of the build with Nix, Check that of the test drivers,
+	// and NixImage the word of the image of both. Job is the volume of what the
+	// gate gives them, Closure that of the drivers and of the report of the
+	// build, NixOut that of their
+	// outputs, and Disk that of the machine of the build. Tools is the store
+	// that holds qemu, in the realm of the build.
+	Nix, Check, NixImage, Job, Closure, NixOut, Disk, Tools string
+	// CheckClosure is the path of the volume of Closure in the realm of Check.
+	CheckClosure string
 }
 
 // entry is a commit in the queue. The first one runs.
@@ -128,9 +138,9 @@ type gate struct {
 	cfg    config
 	logger *slog.Logger
 	git    *mirror
-	// tasks runs the suites, fetches the fetches of the crates, and machines
-	// the machines.
-	tasks, fetches, machines *taskClient
+	// tasks runs the suites, fetches the fetches of the crates, machines the
+	// machines, nixes the builds with Nix, and checks the test drivers.
+	tasks, fetches, machines, nixes, checks *taskClient
 
 	// wake holds one value when the queue may have a new entry.
 	wake chan struct{}
@@ -147,6 +157,10 @@ func newGate(cfg config, logger *slog.Logger) (*gate, error) {
 	g := &gate{cfg: cfg, logger: logger, wake: make(chan struct{}, 1), calls: map[key]*call{},
 		tasks: newTaskClient(cfg, cfg.Realm), fetches: newTaskClient(cfg, cfg.Fetch), machines: newTaskClient(cfg, cfg.Machine)}
 	g.machines.image, g.machines.devices = cfg.MachineImage, []string{"kvm"}
+	g.nixes, g.checks = newTaskClient(cfg, cfg.Nix), newTaskClient(cfg, cfg.Check)
+	for _, c := range []*taskClient{g.nixes, g.checks} {
+		c.image, c.devices = cfg.NixImage, []string{"kvm"}
+	}
 	if err := os.MkdirAll(filepath.Join(cfg.State, "logs"), 0o700); err != nil {
 		return nil, err
 	}
@@ -345,6 +359,15 @@ func (g *gate) work(ctx context.Context) {
 		if err := drop(ctx, e.label()); err != nil {
 			g.logger.Warn("the task stays", slog.String("task", e.label()), slog.Any("error", err))
 		}
+		g.nixTasks(e, func(c *taskClient, label string) {
+			drop := c.remove
+			if err != nil {
+				drop = c.end
+			}
+			if err := drop(ctx, label); err != nil {
+				g.logger.Warn("the task stays", slog.String("task", label), slog.Any("error", err))
+			}
+		})
 		if err == nil {
 			g.fileItem(ctx)
 			if res.Covers.Whole && (e.Daily || e.Commit == e.Main) {
@@ -439,7 +462,7 @@ func (g *gate) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
 	// With the memory for both, the machine runs beside the suite, and else
 	// after it.
 	if e.Machine {
-		both, err := g.together(ctx)
+		both, err := g.fits(ctx, g.cfg.Realm, g.cfg.Machine)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -448,6 +471,38 @@ func (g *gate) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
 				return nil, nil, err
 			}
 		}
+	}
+	// The Nix part runs beside what the memory holds: the suite and the
+	// machine, the machine alone, and else neither.
+	nctx, cancel := context.WithCancel(ctx)
+	var nix chan nixDone
+	defer func() {
+		cancel()
+		if nix != nil {
+			<-nix
+		}
+	}()
+	// startNix starts the Nix part when the run has one, it is not under way,
+	// and the memory holds it beside the tasks of beside.
+	startNix := func(beside ...string) error {
+		if nix != nil || e.Choice == nil || len(e.Choice.Nix) == 0 {
+			return nil
+		}
+		if len(beside) > 0 {
+			if ok, err := g.fits(ctx, append(beside, g.cfg.Nix)...); err != nil || !ok {
+				return err
+			}
+		}
+		nix = make(chan nixDone, 1)
+		go func(e entry) { nix <- g.runNix(nctx, e) }(*e)
+		return nil
+	}
+	machine := []string{}
+	if e.Machine {
+		machine = []string{g.cfg.Machine}
+	}
+	if err := startNix(append([]string{g.cfg.Realm}, machine...)...); err != nil {
+		return nil, nil, err
 	}
 	taskState, err := g.tasks.wait(ctx, e.label())
 	if err != nil {
@@ -478,13 +533,39 @@ func (g *gate) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
 		return nil, nil, errors.New(rep.Broken)
 	}
 	if e.Machine {
+		if err := startNix(machine...); err != nil {
+			return nil, nil, err
+		}
+	}
+	var log []byte
+	if e.Machine {
 		said, err := g.joinMachine(ctx, e, dir, rep)
-		g.saveLog(e.Commit, slices.Concat(out, []byte("== machine\n"), said))
+		log = slices.Concat(out, []byte("== machine\n"), said)
+		g.saveLog(e.Commit, log)
 		if err != nil {
 			return nil, nil, err
 		}
 	} else {
-		g.saveLog(e.Commit, append(out, "== machine\n"+noMachine+"\n"...))
+		log = append(out, "== machine\n"+noMachine+"\n"...)
+		g.saveLog(e.Commit, log)
+	}
+	if err := startNix(); err != nil {
+		return nil, nil, err
+	}
+	if nix != nil {
+		d := <-nix
+		nix = nil
+		g.saveLog(e.Commit, append(log, d.log...))
+		if d.err != nil {
+			return nil, nil, d.err
+		}
+		rep.Ran = append(rep.Ran, d.rep.Ran...)
+		rep.Failures = append(rep.Failures, d.rep.Failures...)
+		// A build with no time leaves the run open, unless the commit fails
+		// whatever that build would say.
+		if d.rep.Late != "" && !slices.ContainsFunc(rep.Failures, func(f failure) bool { return !f.PassedAlone }) {
+			return nil, nil, fmt.Errorf("the Nix build: it had no time for the build of %s", d.rep.Late)
+		}
 	}
 	res, err := g.judge(ctx, *e, rep)
 	return res, rep, err
@@ -629,6 +710,21 @@ func (g *gate) prepare(ctx context.Context, e *entry, dir string) error {
 	if err != nil {
 		return err
 	}
+	c.setNix(src)
+	if len(c.Nix) > 0 {
+		has, err := g.hasNix(ctx)
+		if err != nil {
+			return err
+		}
+		if !has {
+			for _, word := range c.Nix {
+				c.Host = append(c.Host, "`"+word+"`: the gate has no realm for it")
+			}
+			c.LeftOut = append(c.LeftOut, c.Nix...)
+			slices.Sort(c.LeftOut)
+			c.Nix = nil
+		}
+	}
 	e.Choice = &c
 	if err := g.setHead(*e); err != nil {
 		return err
@@ -663,16 +759,79 @@ func (g *gate) update(ctx context.Context, commit string) error {
 	}
 }
 
-// removeAll removes dir, also with the directories that a test left with no
-// right to write.
+// removeAll removes dir, whatever a test left in it: directories with no right
+// to read or to write, and paths above the limit of the kernel. It follows no
+// link. It moves each directory up into dir before it goes below it, so each
+// path that it uses is short, and it holds no directory open.
 func removeAll(dir string) error {
-	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err == nil && d.IsDir() {
-			os.Chmod(path, 0o700)
-		}
+	// A test can take the rights of the volume that holds dir.
+	openUp(filepath.Dir(dir))
+	info, err := os.Lstat(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return nil
-	})
-	return os.RemoveAll(dir)
+	case err != nil:
+		return err
+	case !info.IsDir():
+		return os.Remove(dir)
+	}
+	openUp(dir)
+	for moved := 0; ; {
+		all, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		if len(all) == 0 {
+			return os.Remove(dir)
+		}
+		for _, d := range all {
+			path := filepath.Join(dir, d.Name())
+			if d.IsDir() {
+				openUp(path)
+				below, err := os.ReadDir(path)
+				if err != nil {
+					return err
+				}
+				for _, b := range below {
+					from := filepath.Join(path, b.Name())
+					if !b.IsDir() {
+						if err := os.Remove(from); err != nil {
+							return err
+						}
+						continue
+					}
+					// A move to another directory needs the right to write
+					// the one that moves.
+					openUp(from)
+					// The test chose the names in dir, so the next number can
+					// be one of them.
+					to, free := "", error(nil)
+					for free == nil {
+						to = filepath.Join(dir, strconv.Itoa(moved))
+						moved++
+						_, free = os.Lstat(to)
+					}
+					if !errors.Is(free, fs.ErrNotExist) {
+						return free
+					}
+					if err := os.Rename(from, to); err != nil {
+						return err
+					}
+				}
+			}
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// openUp gives the owner each right on the directory at path. When it cannot,
+// the step that needs the right says why.
+func openUp(path string) {
+	if info, err := os.Lstat(path); err == nil && info.IsDir() {
+		os.Chmod(path, info.Mode()|0o700)
+	}
 }
 
 func copyProgram(to string) error {

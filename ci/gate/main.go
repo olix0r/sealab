@@ -10,6 +10,12 @@
 // "gate machine DIR OUT MACHINE DEADLINE" is the program of the third: it runs
 // those tests in the machine that the directory MACHINE holds, until DEADLINE,
 // and writes the output and a report in OUT.
+// "gate build JOB CLOSURE OUT DISK TOOLS DEADLINE" is the program of the Nix
+// build: it builds the checks of the directory JOB in a machine with Nix,
+// which the disk of DISK and the qemu of TOOLS boot, and puts the closure of
+// their test drivers in CLOSURE. It writes its output in OUT and its report in
+// CLOSURE. "gate check CLOSURE OUT NAME DEADLINE" runs the test driver of one
+// check, and writes its output and a report in OUT.
 package main
 
 import (
@@ -46,6 +52,19 @@ func run(args []string) int {
 		if deadline, err = time.Parse(time.RFC3339, args[4]); err == nil {
 			err = writeJSON(args[2], reportFile, runMachine(ctx, args[1], args[2], args[3], deadline))
 		}
+	case len(args) == 7 && args[0] == "build":
+		var deadline time.Time
+		if deadline, err = time.Parse(time.RFC3339, args[6]); err == nil {
+			rep := runBuild(ctx, args[1], args[2], args[3], args[4], args[5], deadline)
+			// No driver can write the volume of the closure.
+			err = writeJSON(args[2], reportFile, rep)
+		}
+	case len(args) == 5 && args[0] == "check":
+		var deadline time.Time
+		if deadline, err = time.Parse(time.RFC3339, args[4]); err == nil {
+			rep := runCheck(ctx, args[1], args[2], args[3], deadline)
+			err = writeJSON(args[2], reportFile, rep)
+		}
 	case len(args) == 2 && args[0] == "fetch":
 		err = writeJSON(args[1], fetchFile, fetch(ctx, args[1]))
 	default:
@@ -81,6 +100,15 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	fs.StringVar(&cfg.MachineImage, "machine-image", "gate-machine", "the word of the image of the machine's task")
 	fs.StringVar(&cfg.VM, "vm", "/vol/vm", "the volume that the machine writes, at this path in the gate's realm and in that of the machine")
 	fs.StringVar(&cfg.MachineFiles, "machine-files", "/vol/machine", "the volume that holds the machine, at this path in the realm of the machine")
+	fs.StringVar(&cfg.Nix, "nix", "nix", "the realm of the Nix build, directly below the gate's; a gate with none, or with no --check realm, leaves the Nix checks for the host")
+	fs.StringVar(&cfg.Check, "check", "check", "the realm of the test drivers of the Nix checks, directly below the gate's")
+	fs.StringVar(&cfg.NixImage, "nix-image", "gate-nix", "the word of the image of the tasks of the Nix checks")
+	fs.StringVar(&cfg.Job, "job", "/vol/job", "the volume of what the gate gives the Nix checks, at this path in the gate's realm and in the two of the checks")
+	fs.StringVar(&cfg.Closure, "closure", "/vol/closure", "the volume of the closures of the test drivers, at this path in the gate's realm and in that of the Nix build")
+	fs.StringVar(&cfg.CheckClosure, "check-closure", "/vol/nix", "the path of the volume of --closure in the realm of the test drivers")
+	fs.StringVar(&cfg.NixOut, "nix-out", "/vol/nixout", "the volume of the outputs of the Nix checks, at this path in the gate's realm and in the two of the checks")
+	fs.StringVar(&cfg.Disk, "disk", "/vol/disk", "the volume of the disk of the machine of the Nix build, at this path in its realm")
+	fs.StringVar(&cfg.Tools, "tools", "/vol/nix", "the volume that holds qemu, at this path in the realm of the Nix build")
 	fs.StringVar(&cfg.Remote, "remote", "sealab::git", "the git remote of the commits")
 	fs.DurationVar(&cfg.Daily, "daily", 24*time.Hour, "how often the gate runs the whole suite on a main that moved; 0 for never")
 	if err := fs.Parse(args); err != nil {
@@ -91,6 +119,8 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		return errors.New("it needs --name and --state, and no argument")
 	case !service.ValidServedName(cfg.Name):
 		return fmt.Errorf("--name is %q, which is not a service name: %s", cfg.Name, service.ServedNameForm)
+	case !filepath.IsAbs(cfg.Job) || !filepath.IsAbs(cfg.Closure) || !filepath.IsAbs(cfg.CheckClosure) || !filepath.IsAbs(cfg.NixOut) || !filepath.IsAbs(cfg.Disk) || !filepath.IsAbs(cfg.Tools):
+		return errors.New("it needs an absolute --job, --closure, --check-closure, --nix-out, --disk and --tools")
 	case !filepath.IsAbs(cfg.State) || !filepath.IsAbs(cfg.Work) || !filepath.IsAbs(cfg.Crates) || !filepath.IsAbs(cfg.VM) || !filepath.IsAbs(cfg.MachineFiles):
 		return errors.New("it needs an absolute --state, --work, --crates, --vm and --machine-files")
 	}

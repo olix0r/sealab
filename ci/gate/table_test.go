@@ -101,7 +101,8 @@ func (p testFiles) testsThat(is func(string) bool) []string {
 	return tests
 }
 
-// The table of the repository names paths, packages and tests that are there.
+// The table of the repository names paths, packages, tests, and Nix checks and
+// builds that are there.
 // And a test that reads a file of another package, builds a program of another
 // package, or starts sealab-tether or sealab-bridge, is in a row of that file or
 // of that program.
@@ -164,7 +165,16 @@ func TestTheTableOfTheRepository(t *testing.T) {
 			}
 		}
 		for _, run := range r.runs {
-			if run.dir == everything || run.dir == users || run.dir == cargoWord {
+			if n, ok := nixNamed(run.pattern); ok && run.dir == nixWord {
+				def, file := n.name+" =", "nix/packages.nix"
+				if n.check {
+					def, file = "checks.x86_64-linux."+def, "flake.nix"
+				}
+				if data, err := os.ReadFile(filepath.Join(root, file)); err != nil || !strings.Contains(string(data), def) {
+					t.Errorf("row %s: %s does not define %s", r.name, file, n.name)
+				}
+			}
+			if run.dir == everything || run.dir == users || run.dir == cargoWord || run.dir == nixWord {
 				continue
 			}
 			p, ok := packages[run.dir]

@@ -25,7 +25,7 @@ const table = `# Tests
 | Documents | ` + "`docs/` `*.md`" + ` | ` + "`./d`" + ` | |
 | Go code | ` + "`*.go`" + ` | ` + "`users`" + ` | |
 | Runner | ` + "`b/`" + ` | ` + "`users`" + ` | the tests of b that need a network |
-| Tether | ` + "`tether/`" + ` | ` + "`./a:^TestA`" + ` | its Rust tests |
+| Tether | ` + "`tether/`" + ` | ` + "`./a:^TestA` `nix:sealab-tether` `nix:tethers`" + ` | its Rust tests |
 | All else | each path that no row names, ` + "`go.mod`" + ` | ` + "`everything`" + ` | |
 `
 

@@ -466,19 +466,34 @@ func (g *gate) hasMachine(ctx context.Context) (bool, error) {
 	return err == nil, err
 }
 
-// together says whether the memory that binds the gate holds the suite and the
-// machine at once. A realm with no limit of its own gives no figure.
-func (g *gate) together(ctx context.Context) (bool, error) {
-	var max [3]uint64
-	for i, realm := range []string{"", g.cfg.Realm, g.cfg.Machine} {
+// fits says whether the memory that binds the gate holds a task of each of the
+// realms at once. The Nix part runs one task at a time, so the realm of its
+// build stands for the larger of its two. A realm with no limit of its own
+// gives no figure.
+func (g *gate) fits(ctx context.Context, realms ...string) (bool, error) {
+	limit := func(realm string) (uint64, error) {
 		r, err := g.tasks.show(ctx, realm)
-		if err != nil {
+		return r.MemoryMax, err
+	}
+	own, err := limit("")
+	if err != nil || own == 0 {
+		return err == nil, err
+	}
+	sum := uint64(headroom)
+	for _, realm := range realms {
+		held, err := limit(realm)
+		if err == nil && realm == g.cfg.Nix {
+			var drivers uint64
+			if drivers, err = limit(g.cfg.Check); drivers > 0 && held > 0 {
+				held = max(held, drivers)
+			}
+		}
+		if err != nil || held == 0 {
 			return false, err
 		}
-		max[i] = r.MemoryMax
+		sum += held
 	}
-	own, suite, machine := max[0], max[1], max[2]
-	return own == 0 || suite > 0 && machine > 0 && suite+machine+headroom <= own, nil
+	return sum <= own, nil
 }
 
 func (e entry) machineLabel() string { return e.label() + "-machine" }
@@ -494,14 +509,8 @@ func (g *gate) startMachine(ctx context.Context, e *entry, dir string) error {
 		return err
 	}
 	// Nothing of an earlier run must stand for what this one does not write.
-	old, err := os.ReadDir(g.cfg.VM)
-	if err != nil {
+	if err := emptyDir(g.cfg.VM); err != nil {
 		return err
-	}
-	for _, d := range old {
-		if err := removeAll(filepath.Join(g.cfg.VM, d.Name())); err != nil {
-			return err
-		}
 	}
 	out := g.machineOut(e)
 	if err := os.MkdirAll(out, 0o700); err != nil {

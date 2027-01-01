@@ -47,9 +47,10 @@ type Covers struct {
 	Whole   bool                `json:"whole" jsonschema:"true when the run had the whole suite."`
 	Why     string              `json:"why,omitempty" jsonschema:"Why the change needs the whole suite. Empty when it needs a part."`
 	Rows    []string            `json:"rows" jsonschema:"The rows of the table of docs/reference/testing.md that the changed files are in."`
-	LeftOut []string            `json:"left_out" jsonschema:"The import paths of the packages whose tests did not run, and sealab-tether or sealab-bridge for the Rust tests of its crate."`
+	LeftOut []string            `json:"left_out" jsonschema:"The import paths of the packages whose tests did not run, sealab-tether or sealab-bridge for the Rust tests of its crate, and nix:NAME for each Nix check that did not run, and in a run of a part for each Nix build that did not run."`
 	Only    map[string][]string `json:"only,omitempty" jsonschema:"The packages of which only the tests that match one of these patterns ran."`
 	Host    []string            `json:"host" jsonschema:"The checks of the rows that are left for the host."`
+	Nix     []string            `json:"nix,omitempty" jsonschema:"The Nix checks and builds of the run, each as nix:NAME."`
 }
 
 func wholeCovers() Covers {
@@ -96,7 +97,7 @@ func readChoice(dir string) (choice, error) {
 
 // runs is one word of "What runs": a package, by its directory, and a pattern
 // of the names of its tests, or "" for all. Of the word cargo:DIR, dir is
-// cargoWord and pattern is DIR.
+// cargoWord and pattern is DIR, and of nix:NAME, nixWord and NAME.
 type runs struct{ dir, pattern string }
 
 type row struct {
@@ -147,10 +148,14 @@ func parseTable(text string) ([]row, error) {
 					if !slices.ContainsFunc(programs, func(p program) bool { return p.dir == run.pattern }) {
 						return nil, fmt.Errorf("row %s: %q is no crate", r.name, word)
 					}
+				case run.dir == nixWord:
+					if _, ok := nixNamed(run.pattern); !ok {
+						return nil, fmt.Errorf("row %s: %q is no Nix check or build", r.name, word)
+					}
 				case !below && run.dir != ".":
 					return nil, fmt.Errorf("row %s: %q is no package", r.name, word)
 				}
-				if run.dir != cargoWord {
+				if run.dir != cargoWord && run.dir != nixWord {
 					run.dir = dir
 				}
 				if _, err := regexp.Compile(run.pattern); err != nil {
@@ -357,6 +362,10 @@ func (g *gate) choose(ctx context.Context, commit, main, src, tmp string, full b
 					used = append(used, file)
 				case cargoWord:
 					crates[run.pattern] = true
+				case nixWord:
+					if word := nixWord + ":" + run.pattern; !slices.Contains(c.Nix, word) {
+						c.Nix = append(c.Nix, word)
+					}
 				default:
 					named[run] = r.name
 				}

@@ -60,6 +60,10 @@
         // lib.optionalAttrs (system == "x86_64-linux") (
           let
             machine = import ./nix/gate-machine.nix { pkgs = nixpkgs.legacyPackages.x86_64-linux; };
+            checks = import ./nix/gate-nix.nix {
+              inherit nixpkgs;
+              pkgs = nixpkgs.legacyPackages.x86_64-linux;
+            };
           in
           {
             sealab = named;
@@ -68,6 +72,11 @@
             gate-machine = machine.driver;
             gate-machine-volume = machine.volume;
             gate-machine-image = machine.image;
+            # The disk, the volume and the image of the Nix checks of
+            # `ci/gate` (`nix/gate-nix.nix`).
+            gate-nix-disk = checks.disk;
+            gate-nix-volume = checks.volume;
+            gate-nix-image = checks.image;
           }
         )
       );

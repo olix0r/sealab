@@ -5,7 +5,7 @@ People read it, and the gate reads it from the commit that it tests (see `docs/r
 
 | Component | Paths | What runs | By hand, on the host |
 |---|---|---|---|
-| Documents | `docs/` `*.md` | `.` `./internal/cli` `./release/pack` `./ci/gate:^TestTheImageOfTheMachineHasOneName$` `./ci/gate:^TestTheTableOfTheRepository$` | |
+| Documents | `docs/` `*.md` | `.` `./internal/cli` `./release/pack` `./ci/gate:^TestTheImageOf` `./ci/gate:^TestTheTableOfTheRepository$` | |
 | The list of changes | `CHANGES.md` | `./ci/merge:^TestTheEntriesOfABranchGoAboveThoseOfMain$` | |
 | Site | `site/` | `./site` | |
 | Go code | `*.go` | `users` `./ci/gate:^TestTheTableOfTheRepository$` | |
@@ -14,13 +14,20 @@ People read it, and the gate reads it from the commit that it tests (see `docs/r
 | Go that the top package reads | `internal/cli/install.go` | `.` | |
 | The program that other tests build | `cmd/sealab/` | `./internal/cli` `./release` | |
 | The version of a build | `internal/version/` | `./release` | |
-| Tether | `tether/` | `./internal/linker:^TestAnAskedRun` `./internal/runner` `./internal/host/install:^TestTheReferenceOfTheTether` `./service:^TestTheReferenceOfTheTether` `cargo:tether` | `cargo test --locked --manifest-path tether/Cargo.toml` for the tests of a debug build, `podman unshare cargo test --release --locked --manifest-path tether/Cargo.toml --test cli -- --ignored`, `cargo test --release --locked --manifest-path tether/Cargo.toml a_flow_ends_when_its_far_end -- --ignored` on a host with an IPv4 route, the scripts in `tether/tests/host`, `nix build .#sealab-tether` |
-| Bridge | `bridge/` | `./internal/linker:^TestACallCrossesABridge` `cargo:bridge` | `bridge/try.sh`, `nix build .#sealab-bridge` |
+| Tether | `tether/` | `./internal/linker:^TestAnAskedRun` `./internal/runner` `./internal/host/install:^TestTheReferenceOfTheTether` `./service:^TestTheReferenceOfTheTether` `cargo:tether` `nix:sealab-tether` `nix:tethers` `nix:sealab-tether-two-machines` | `cargo test --locked --manifest-path tether/Cargo.toml` for the tests of a debug build, `podman unshare cargo test --release --locked --manifest-path tether/Cargo.toml --test cli -- --ignored`, `cargo test --release --locked --manifest-path tether/Cargo.toml a_flow_ends_when_its_far_end -- --ignored` on a host with an IPv4 route, the scripts in `tether/tests/host` |
+| Bridge | `bridge/` | `./internal/linker:^TestACallCrossesABridge` `cargo:bridge` `nix:sealab-bridge` | `bridge/try.sh` |
 | Versions of the Rust programs | `tether/Cargo.*` `bridge/Cargo.*` | `.` `cargo:tether` `cargo:bridge` | |
 | Units | `units/` | `.` `./internal/cli` `./internal/host/install` | |
-| Nix | `nix/` `flake.*` | `.` `./internal/cli` `./images/agent` `./ci/gate:^TestTheImageOfTheMachineHasOneName$` `./ci/gate:^TestTheTableOfTheRepository$` | the Nix checks (`docs/reference/building.md`, "A build with Nix") |
-| Modules | `go.mod` `go.sum` | `everything` | `nix build .#sealab` and `.#dev-image`, for the hashes of the modules |
+| Nix | `nix/` `flake.*` | `.` `./internal/cli` `./images/agent` `./ci/gate:^TestTheImageOf` `./ci/gate:^TestTheTableOfTheRepository$` `nix:switch` `nix:tethers` `nix:sealab-tether-two-machines` `nix:nixos` `nix:profile` | `nix build` of the checks `attrs-refused`, `fragments`, `runsc`, `work-env` and `dev-image`, and the test driver of `sealab-tether-host` (`docs/reference/building.md`, "A build with Nix") |
+| Modules | `go.mod` `go.sum` | `everything` | `nix build .#dev-image`, for the hash of its modules |
 | All else | `images/` `ci/gate/` `docs/reference/testing.md`, and each path that no row names | `everything` | |
+
+## Two levels
+
+The gate tests at two levels.
+The container level is the suite in containers and the machine that runs what the suite skips, for each change.
+The machine level is the build with Nix in a sandbox, in a machine of its own, and the checks of the flake, for the changes whose rows name them.
+A whole run has both levels, with the checks `switch`, `tethers`, `sealab-tether-two-machines`, `nixos` and `profile`.
 
 ## How the gate reads it
 
@@ -30,11 +37,14 @@ A changed file takes each row whose paths name it, and the run has what all thes
 - A path that ends in `/` names each file below that directory.
   A path with no `/` names a file by its last part, anywhere, such as `*.md`.
   Each other path names one file.
-- A word of "What runs" is `everything`, `users`, a package by its directory, such as `./internal/cli`, or `cargo:tether` or `cargo:bridge`.
+- A word of "What runs" is `everything`, `users`, a package by its directory, such as `./internal/cli`, `cargo:tether` or `cargo:bridge`, or `nix:NAME`.
   A package can have a pattern of test names after a colon, and then the run has those tests alone.
   A pattern is a regular expression, and it has no `|`, which ends a cell.
   A pattern that names no test runs the whole package.
 - `cargo:DIR` runs the Rust tests of the crate in `DIR`, and `everything` runs those of both crates.
+- `nix:NAME` builds with Nix the check `NAME` of the flake, and runs its test driver when it has one: `switch`, `tethers`, `sealab-tether-two-machines`, `nixos` or `profile`.
+  `nix:sealab-tether` and `nix:sealab-bridge` build that package.
+  `everything` has the five checks, and a commit with no `flake.nix` has none.
 - `users` is each package that uses the package of the changed file, in its code or in its tests, and that package itself.
   The gate asks `go list` at the commit, and also at the merge base when the change removes a file.
   For a `_test.go` file it is the package of the file alone, because no package can import a test file.
@@ -53,7 +63,7 @@ The whole suite runs in each case of doubt:
 - `go list` cannot tell, or no package holds a changed Go file;
 - the rows and the change leave no package to run.
 
-A result says in `covers` whether the run was whole, the rows that chose, the packages and the crates that it left out, and the checks of the last column.
+A result says in `covers` whether the run was whole, the rows that chose, the Nix checks and builds that it had, the packages, the crates and the Nix checks and builds that it left out, and the checks of the last column.
 
 ## Add a row
 

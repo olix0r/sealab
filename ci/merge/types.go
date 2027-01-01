@@ -18,7 +18,7 @@ type Answer struct {
 	Waited   int       `json:"waited" jsonschema:"The time in the line, in seconds."`
 	Seconds  int       `json:"seconds" jsonschema:"The time of the try, in seconds."`
 	Failures []Failure `json:"failures,omitempty" jsonschema:"For failed, the failures of the gate."`
-	Files    []string  `json:"files,omitempty" jsonschema:"For conflict, the files that git cannot join; absent when git names none. For needs_host, the files that the gate does not cover."`
+	Files    []string  `json:"files,omitempty" jsonschema:"For conflict, the files that git cannot join; absent when git names none. For needs_host, the files that the queue leaves to a check on a host."`
 	Flaky    []string  `json:"flaky,omitempty" jsonschema:"The tests with which the gate passed although they failed once, each as its package and its name."`
 }
 

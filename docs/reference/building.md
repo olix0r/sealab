@@ -297,7 +297,7 @@ It serves one name with four endpoints. Run `sealab service describe` on the nam
 |---|---|
 | `Check` | Returns the result for the commit `commit`, a full or short ID. It joins the run for that commit, or starts one, and keeps the call open until the result is ready. `again=true` reruns a commit that already has a result. `full=true` asks for the whole suite |
 | `List` | Returns the current run, the waiting commits in order, and the latest results |
-| `Log` | Returns the output of the last run of a commit: the builds, then the checks and the tests, then each skipped test and its reason, then what the machine said and each test that ran in neither place, with its reason. The middle is removed if the output exceeds 4 MiB |
+| `Log` | Returns the output of the last run of a commit: the builds, then the checks and the tests, then each skipped test and its reason, then what the machine said and each test that ran in neither place, with its reason, then what the Nix build and each test driver said. The middle is removed if the output exceeds 4 MiB |
 | `Flakes` | Returns each flaky test: how often it flaked, the number of runs, when it last flaked, on which commits, and its output |
 
 ```
@@ -335,6 +335,7 @@ A run of a part does the same with its packages.
 
 A run has up to three tasks, each in a realm directly under the gate's realm: a fetch in `fetch`, the suite in `suite`, and the machine in `machine`.
 The fetch and the suite have the `dev` image.
+A run that needs a Nix check has more tasks, in `nix` and `check` (see "The Nix checks").
 A run that neither builds nor tests `sealab-tether` or `sealab-bridge` needs no fetch, as for a commit with neither `tether/Cargo.toml` nor `bridge/Cargo.toml`.
 
 The fetch runs `cargo fetch --locked` for those two manifests, and keeps the crates in the `crates` volume.
@@ -501,13 +502,13 @@ done
 ### Setup
 
 The `sealab/ci` realm owns the volumes, `sealab/ci/gate` contains the daemon, `sealab/ci/gate/fetch` contains the fetches, `sealab/ci/gate/suite` contains the runs, and `sealab/ci/gate/machine` contains the machines.
-Only `sealab/ci/gate/machine` gives a task the device `kvm`: the realms above hold the word to lend it.
+Only the tasks of `sealab/ci/gate/machine`, `sealab/ci/gate/nix` and `sealab/ci/gate/check` have the device `kvm`: the realms above hold the word to lend it.
 A gate with no `machine` realm runs no machine, and its results say so.
 `sealab/ci` has `/git` only so it can give it to `sealab/ci/gate`. `sealab/ci/gate/suite` does not have it, so a test cannot push.
 The tethers `/deps/go` and `/deps/crates` go down to `sealab/ci/gate/fetch`, and `sealab/ci/gate/suite` does not have them.
 The suite reads the `crates` volume and cannot write it.
 A test can write to the runs' volume, so a result proves nothing about a commit that sets out to deceive the gate.
-The gate needs `/sys/realm` as well as `/sys/task` to run a task in `fetch`, `suite`, and `machine` and to read their limits, and `/sys/service` to find an item list.
+The gate needs `/sys/realm` as well as `/sys/task` to run a task in `fetch`, `suite`, `machine`, `nix`, and `check` and to read their limits, and `/sys/service` to find an item list.
 The `work` volume has the same path, `/vol/work`, in each realm of the gate that has it, and so have the `crates` volume, `/vol/crates`, the `machine` volume, `/vol/machine`, and the `vm` volume, `/vol/vm`.
 
 The realm `sealab` has the word `dev`, the name `/git` and the tethers `/deps/go` and `/deps/crates` (see "The work environment").
@@ -556,6 +557,7 @@ The program requires `--name`, the name it serves, and `--state`, its state dire
 `--realm` is the runs' realm (`suite` by default), `--fetch` is the fetches' realm (`fetch` by default), `--crates` is the volume of the crates (`/vol/crates` by default), `--image` is the word for their image (`dev` by default), and `--remote` is the git remote that has the commits (`sealab::git` by default).
 `--daily` is how often the gate runs the whole suite on a `main` that moved (`24h` by default), and 0 means never.
 `--machine` is the machines' realm (`machine` by default), `--machine-image` the word for their image (`gate-machine` by default), `--vm` the volume that they write (`/vol/vm` by default), and `--machine-files` the volume that holds the machine (`/vol/machine` by default).
+For the Nix checks, `--nix` is the realm of the build (`nix` by default), `--check` that of the test drivers (`check` by default), `--nix-image` the word for their image (`nix` by default), `--job`, `--closure`, `--nix-out` and `--disk` the volumes (`/vol/job`, `/vol/closure`, `/vol/nixout` and `/vol/disk` by default), of which the gate's realm has the first three at these paths, `--check-closure` the path of the volume of `--closure` in the realm of the test drivers (`/vol/nix` by default), and `--tools` the store that holds qemu in the realm of the build (`/vol/nix` by default).
 
 The state directory contains the queue, the results, and the flakes.
 When the gate restarts, it reloads its queue and rejoins the tasks that were running, that of the machine too.
@@ -591,6 +593,120 @@ sealab task run --realm sealab/ci/gate dev -- sh -c \
 sealab daemon start --realm sealab/ci/gate gate
 ```
 
+### The Nix checks
+
+The Nix part of a run builds with Nix, in a sandbox, what the checks of the flake need, and runs their test drivers.
+`docs/reference/testing.md` says which change needs which check, and a whole run has `switch`, `tethers`, `sealab-tether-two-machines`, `nixos` and `profile`.
+A run that needs none starts nothing of this part.
+
+The part has one task of the realm `nix`, and one task of the realm `check` for each test driver.
+The task of `nix` runs `gate build`, which boots a machine with Nix and KVM from a disk of the volume `disk`, and gives it the source of the commit.
+The machine builds each check, and each package that a row names, and writes the closure of each test driver to the volume `closure`.
+The task writes its report there too.
+The build is the whole of `switch` and of a package.
+Each test driver then runs in a task of `check`, with KVM, and with no tether, so with no network and no service.
+The realms are two because a task of a realm that holds a tether has its network, unless it names another.
+
+A build or a check that fails fails the commit: `failures` has the package `nix:NAME`, no test, and the end of the output.
+It runs once more, alone, but for a build that met its limit, and the rule for flakes is that of the suite: `main` has a check or a package when its `flake.nix` or `nix/packages.nix` defines it.
+The counts `passed`, `failed` and `not_run` do not count the Nix checks and builds.
+A test driver with no end 25 minutes after its start fails its check.
+Each try of a build has a limit of 40 minutes, and a build that meets it has failed.
+A build that ignores SIGTERM at a limit gets SIGKILL 30 seconds later.
+All builds of one boot of the machine have 75 minutes together, and each new boot after a download that did not answer has 75 minutes again.
+A build whose last try this limit cuts, or that has no time to start, does not fail.
+`Check` then returns an error and keeps no result, unless another check or test failed and did not pass when it ran alone.
+A check with no build does not run.
+`Check` returns an error, and keeps no result, when the machine does not boot within 5 minutes, when its job does not come to its end, when the task of the build has no end within 90 minutes, and when a download does not answer in 3 builds.
+A download does not answer when the log of a build has a line of Nix or of Go with an error of the network or an HTTP status 429 or 5xx, or has such a line of curl and the line `cannot download NAME from any mirror` of `fetchurl`.
+
+The build runs beside the suite and the machine when the memory limit that binds the gate holds the limits of `suite`, `nix` and, when the gate has one, `machine`, and 2 GiB more.
+Else it runs after the suite, beside the machine when that fits, and else after the machine.
+The limit of `check` counts in place of that of `nix` when it is larger.
+The test drivers run one at a time.
+
+The machine keeps its store between runs, on the disk `kept.qcow2`, over the disk `clean.qcow2` of the operator.
+At the start of a build, the machine removes the out-links of the build before it.
+At the end of a build, a store of more than 32 GiB loses garbage down to that size, and the disk returns its free blocks.
+The collection can thus remove what an earlier commit built and the last build did not, and a later build makes or downloads it again.
+Below 32 GiB nothing goes, and a warm build loses nothing.
+The next build starts from the clean disk when the file of the kept disk takes more than 48 GiB of the host, when the store was still over 32 GiB or had less than a tenth of its inodes free after the last build, or when the last machine that wrote it had no end.
+
+#### What a build of a commit can reach
+
+The gate alone writes the volume `job`, which holds the program of the part and the source of the commit, and the realms `nix` and `check` mount it read-only.
+The script that drives the machine is in the program of the gate, and each boot gets it again, so the commit does not choose it.
+A test of the suite writes the volume `work`, and no task of the Nix part mounts that.
+
+The machine evaluates the flake of the commit as root, in pure mode, and fetches the inputs that `flake.lock` pins through the tether of `nix`.
+A build of the commit runs in the sandbox of the machine, with no network.
+A derivation with a fixed output has a network, and reaches what the tether of `nix` leads to.
+On the disk, a build can leave store paths that it built.
+A store path is named by its derivation or by the hash of its content, so a build cannot change the path that another commit's build makes, and the daemon accepts no setting of the commit's flake.
+A build that breaks out of the sandbox, by a flaw of Nix or of the kernel of the machine, controls the whole disk, and through it each later run.
+After such a doubt, remove `kept.qcow2` from the volume `disk` while no run is under way.
+A test driver of the commit can write the volume `nixout`, which has no bound, and it can forge what the run of its own commit says.
+The next run that has a Nix check empties that volume and the volume `closure`.
+The gate reads the report of the build from the volume `closure`, which `check` mounts read-only, so a driver cannot write it.
+
+#### Set up the Nix checks
+
+The part needs `/dev/kvm` on the host, and Nix for the recipes, in a checkout.
+Make the disk, the volume `tools` and the image after a change of `nix/gate-nix.nix` or of `flake.lock`.
+A gate with no realm `nix` or no realm `check` runs no Nix check, and `host` of a result names each one that the run needed.
+
+A build downloads through the tethers `/deps/go` and `/deps/crates`, which the realm of the gate holds, and through `/deps/nix`, which leads to the other hosts.
+On the host, make it, build the image, and give the words to the root and to `sealab`:
+
+```
+nix build .#gate-nix-image && ./result | podman load
+sealab realm bind --image gate-nix=localhost/sealab-gate-nix:dev --device kvm=/dev/kvm
+sealab realm bind --tether /deps/nix='out tls to cache.nixos.org:443; out tls to tarballs.nixos.org:443; out tls to github.com:443; out tls to api.github.com:443; out tls to codeload.github.com:443; out tls to objects.githubusercontent.com:443; out tls to release-assets.githubusercontent.com:443; out tls to downloads.claude.ai:443; out tls to storage.googleapis.com:443; out tls to crates.io:443'
+sealab realm bind sealab --image gate-nix --device kvm --tether /deps/nix
+```
+
+Wait until `List` shows no run, and run these commands:
+
+```
+sealab daemon stop --realm sealab/ci/gate gate
+sealab realm bind sealab/ci --image gate-nix --device kvm --tether /deps/nix
+sealab volume new job --realm sealab/ci
+sealab volume new closure --realm sealab/ci
+sealab volume new nixout --realm sealab/ci
+sealab volume new disk --realm sealab/ci
+sealab volume new tools --realm sealab/ci
+sealab realm bind sealab/ci/gate --image gate-nix --device kvm --tether /deps/nix \
+  --volume job:job --volume closure:closure --volume nixout:nixout --volume disk:disk --volume tools:tools
+```
+
+Fill the volume `tools`, and put the clean disk in the volume `disk`.
+Each command empties its volume first:
+
+```
+nix run .#gate-nix-volume | sealab task run -i --realm sealab/ci/gate dev -- \
+  sh -c 'cd /vol/tools && chmod -R u+w . && find . -mindepth 1 -delete && tar -x'
+nix build .#gate-nix-disk
+sealab task run -i --realm sealab/ci/gate dev -- \
+  sh -c 'cd /vol/disk && find . -mindepth 1 -delete && cat > clean.qcow2' < result/nixos.qcow2
+```
+
+Then make the two realms, build the gate, and start it:
+
+```
+sealab realm new sealab/ci/gate/nix --image gate-nix --device kvm --tether /deps/go --tether /deps/crates --tether /deps/nix \
+  --volume job:job:ro --volume tools:nix:ro --volume closure:closure --volume nixout:nixout --volume disk:disk \
+  --cpus 6 --memory 16G --processes 1024
+sealab realm new sealab/ci/gate/check --image gate-nix --device kvm \
+  --volume job:job:ro --volume closure:nix:ro --volume nixout:nixout --cpus 4 --memory 12G --processes 1024
+sealab task run --realm sealab/ci/gate dev -- sh -c \
+  'git clone -q sealab::git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
+sealab daemon start --realm sealab/ci/gate gate
+```
+
+A download that the tether refuses counts as one that does not answer, and the error of `Check` has the line of Nix, of curl or of Go.
+While the task of the build is there, `sealab task output --realm sealab/ci/gate/nix --tether TASK` names the host: add it to the tether.
+The gate removes the task at the end of each try.
+
 ## The merge queue
 
 `ci/merge` is a service that brings a finished branch to `main`. It is a tool for developing sealab itself.
@@ -617,7 +733,7 @@ An answer of `Merge` has the branch, its full commit, `result`, `main`, the seco
 | `merged` | The gate passed, and `main` is the ID of the commit that landed. When the gate passed with flaky tests, `flaky` names them. For a commit that `main` already held, no gate runs, and `main` is the tip of `main` | moved, or the same when it already held the commit |
 | `failed` | The gate failed. `failures` has what the gate said | the same |
 | `conflict` | git cannot join the branch. `files` names the files, and is absent when git names none | the same |
-| `needs_host` | The branch changes a file that the gate does not cover: one below `tether/`, `bridge/`, `nix/`, or `internal/runner/`, or one named `flake.*`. `files` names them. Check them on a host, and call again with `host_checked=true` | the same |
+| `needs_host` | The branch changes a file that the queue leaves to a check on a host: one below `tether/`, `bridge/`, `nix/`, or `internal/runner/`, or one named `flake.*`. `files` names them. Check them on a host, and call again with `host_checked=true` | the same |
 | `dropped` | A call of `Drop` took the branch out | the same |
 
 ### What a try does
@@ -804,6 +920,7 @@ It is the flake's `runsc` check, available only on `x86_64-linux`, and does not 
 It requires KVM and runs in about a minute as the flake's `tethers` check: build `.#checks.x86_64-linux.tethers.driver` and run it as shown above.
 
 `nix/gate-machine.nix` is the machine of the gate, its volume and the image of its task, as the packages `gate-machine`, `gate-machine-volume`, and `gate-machine-image` (see "The machine").
+`nix/gate-nix.nix` is the disk, the volume and the image of the Nix checks of the gate, as the packages `gate-nix-disk`, `gate-nix-volume`, and `gate-nix-image` (see "The Nix checks").
 
 `nix/profile-test.nix` boots one machine without a sealab module and checks that a user can install sealab with a profile even though `/usr/bin` does not contain any of the programs.
 It requires KVM as the flake's `profile` check: build `.#checks.x86_64-linux.profile.driver` and run it as shown above.

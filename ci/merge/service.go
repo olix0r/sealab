@@ -16,7 +16,7 @@ type mergeInput struct {
 	Commit      string `json:"commit" jsonschema:"The full id of the finished commit: 40 of 0-9 and a-f."`
 	Message     string `json:"message,omitempty" jsonschema:"The message of the merge commit. Needed when the commit does not hold the tip of main."`
 	Author      string `json:"author,omitempty" jsonschema:"The author of the merge commit: a name, a space and an address in angle brackets. Else that of the commit."`
-	HostChecked bool   `json:"host_checked,omitempty" jsonschema:"The caller has checked on a host the files that the gate does not cover."`
+	HostChecked bool   `json:"host_checked,omitempty" jsonschema:"The caller has checked on a host the files that the queue leaves to a check there."`
 }
 
 type commitInput struct {

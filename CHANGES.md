@@ -10,6 +10,26 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: the gate runs the Nix checks
+
+### New
+
+A run of `ci/gate` runs the Nix checks that its change needs, and a whole run runs all five: `nix:switch`, `nix:tethers`, `nix:sealab-tether-two-machines`, `nix:nixos` and `nix:profile`.
+A change below `tether/` also builds `nix:sealab-tether`, and one below `bridge/` builds `nix:sealab-bridge`.
+A task of the realm `nix`, below the realm of the gate, boots a machine with Nix and builds them.
+Each test driver then runs as a task of the realm `check`, with the image word `gate-nix`, with KVM, and with no network and no service.
+A build or a check that fails runs once more, alone, and then fails the commit or counts as a flake, as a test does.
+A build with no end after 40 minutes fails the commit with no second try.
+A build whose last try the 75 minutes of all builds cut does not fail the commit, and the run then gives no result, unless another check or test failed and did not pass when it ran alone.
+A machine that does not boot gives no result, and so does a download that does not answer in 3 builds.
+`host` of a result no longer names these checks.
+It still names `attrs-refused`, `fragments`, `runsc`, `work-env`, `dev-image` and `sealab-tether-host` for a change of the Nix files, and `dev-image` for one of `go.mod` or `go.sum`.
+A test of a commit can no longer leave a tree that the gate cannot remove and that breaks each later run.
+
+### Do
+
+With no run under way, make the tether `/deps/nix`, the disk, the volume `tools`, the image `gate-nix`, and the realms `nix` and `check`, then build the gate again and start it again, as `docs/reference/building.md`, "The gate", says.
+
 ## 2027-01-01: the tethers of dependencies are `/deps/go` and `/deps/crates`
 
 ### New

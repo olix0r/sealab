@@ -452,7 +452,7 @@ func (q *queue) landed(e *entry, main string) *Answer {
 	return &Answer{Result: merged, Main: main, Flaky: e.Flaky}
 }
 
-// uncovered says whether the gate does not cover the file.
+// uncovered says whether the queue leaves the file to a check on a host.
 func uncovered(file string) bool {
 	flake, _ := path.Match("flake.*", path.Base(file))
 	return flake || slices.ContainsFunc([]string{"tether/", "bridge/", "nix/", "internal/runner/"},

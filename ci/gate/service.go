@@ -28,7 +28,7 @@ type commitInput struct {
 type none struct{}
 
 type logOutput struct {
-	Log string `json:"log" jsonschema:"The output of the builds of sealab-tether and sealab-bridge, of gofmt, go vet and the tests, then each test that skipped with its reason; then what the machine said, and each test that it did not run with its reason."`
+	Log string `json:"log" jsonschema:"The output of the builds of sealab-tether and sealab-bridge, of gofmt, go vet and the tests, then each test that skipped with its reason; then what the machine said, and each test that it did not run with its reason; then what the Nix build and each test driver said."`
 }
 
 type running struct {
@@ -52,7 +52,7 @@ type listOutput struct {
 }
 
 type flakeInfo struct {
-	Package  string    `json:"package" jsonschema:"The import path of the package, or sealab-tether or sealab-bridge for a Rust test of its crate."`
+	Package  string    `json:"package" jsonschema:"The import path of the package, sealab-tether or sealab-bridge for a Rust test of its crate, or nix:NAME for a Nix check or build."`
 	Test     string    `json:"test" jsonschema:"The test."`
 	Flaked   int       `json:"flaked" jsonschema:"The runs in which it failed and then passed."`
 	Runs     int       `json:"runs" jsonschema:"The runs that had a result of the test, from the first flake on."`
@@ -130,6 +130,7 @@ func (g *gate) services() []service.Service {
 			"A commit on main, a change that the table does not cover, and full get the whole suite, and covers of a result says what ran. " +
 			"Once a day the gate itself runs the whole suite on a main that moved. " +
 			"A gate with a realm for a virtual machine runs there, without -race, the Go tests that the suite skipped. " +
+			"A gate with the realms for Nix builds and runs the checks of the flake that the change needs, and a whole run all five. " +
 			"One run is under way at a time, first come, first served.",
 		Endpoints: []service.Endpoint{
 			{
@@ -137,7 +138,7 @@ func (g *gate) services() []service.Service {
 				Description: "Gives the result of a commit that is on a branch or a tag of the remote. It joins the run of the commit, or starts one, and holds the call until the result is there. " +
 					"A commit with a result gets it at once, unless again is true, or full is true and the result is of a part. A failed commit is an answer. The end of the call ends no run. " +
 					"While crates.io does not answer, the commit stays in the queue. A dependency from another registry fails the commit. " +
-					"A Go test that failed runs once more, alone, unless a panic or a timeout ended the test binary of its package; a test of the machine runs once more in the same machine. A Rust test that failed runs once more, alone. A cargo test has a limit of 10 minutes; a test that libtest named as running for over 60 seconds and that has no result then fails, its second try has a limit of 3 minutes, and the other tests with no result run once more. A machine that could not run a test that the suite skipped breaks the run. When each failed test passes then, main has each, and nothing else failed, the commit passes and flaky names them. " +
+					"A Go test that failed runs once more, alone, unless a panic or a timeout ended the test binary of its package; a test of the machine runs once more in the same machine. A Rust test that failed runs once more, alone. A Nix check or build that failed runs once more, alone, but a build that met its limit of 40 minutes does not. A machine of the Nix build that does not boot or whose job does not come to its end, and a download that does not answer in 3 builds, each break the run. So does a build that had no time in the 75 minutes of all builds, unless another check or test failed and did not pass when it ran alone. A cargo test has a limit of 10 minutes; a test that libtest named as running for over 60 seconds and that has no result then fails, its second try has a limit of 3 minutes, and the other tests with no result run once more. A machine that could not run a test that the suite skipped breaks the run. When each failed test passes then, main has each, and nothing else failed, the commit passes and flaky names them. " +
 					"invalid_argument: commit is not an id, or it names more than one commit. not_found: the remote has no such commit. unavailable: the gate could not tell, as when the run broke, and keeps no result.",
 				Examples: []service.Example{{Input: `{"commit":"3f9c2a1b"}`, Output: result}},
 				Call:     service.Typed(g.check),

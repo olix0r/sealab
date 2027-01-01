@@ -9,6 +9,14 @@ import (
 	"time"
 )
 
+// A test binary of -race sleeps 1 s at its exit, and each run of the suite in
+// a test has several. With the sleep the tests here come close to the limit of
+// go test.
+func TestMain(m *testing.M) {
+	os.Setenv("GORACE", "atexit_sleep_ms=0")
+	os.Exit(m.Run())
+}
+
 func TestTheGateNeedsItsFlags(t *testing.T) {
 	dir := t.TempDir()
 	for _, c := range []struct {
@@ -57,6 +65,24 @@ func TestTheImageOfTheMachineHasOneName(t *testing.T) {
 	for file, want := range map[string]string{
 		"../../nix/gate-machine.nix":       `name = "localhost/sealab-gate-machine";`,
 		"../../docs/reference/building.md": "--image gate-machine=localhost/sealab-gate-machine:dev ",
+	} {
+		if text, err := os.ReadFile(file); err != nil || !strings.Contains(string(text), want) {
+			t.Errorf("%s has no %q: %v", file, want, err)
+		}
+	}
+}
+
+// So does the image of the tasks of the Nix checks, which nix/gate-nix.nix
+// makes.
+func TestTheImageOfTheNixChecksHasOneName(t *testing.T) {
+	var help strings.Builder
+	serve(t.Context(), []string{"-h"}, &help)
+	if !strings.Contains(help.String(), `(default "gate-nix")`) {
+		t.Errorf("the flags:\n%s", help.String())
+	}
+	for file, want := range map[string]string{
+		"../../nix/gate-nix.nix":           `name = "localhost/sealab-gate-nix";`,
+		"../../docs/reference/building.md": "--image gate-nix=localhost/sealab-gate-nix:dev ",
 	} {
 		if text, err := os.ReadFile(file); err != nil || !strings.Contains(string(text), want) {
 			t.Errorf("%s has no %q: %v", file, want, err)
