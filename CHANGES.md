@@ -10,6 +10,14 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: one command of `sealab` asks `/sys/service` once
+
+### New
+
+In a realm that does not hold `/sys/service`, one command of `sealab`, and one start of its proxy, asks for `/sys/service` at most once.
+A trace of a task in such a realm shows fewer asks that are refused with `not_found`.
+A view that stays on the screen, such as `sealab top`, does not keep the answer, so it sees a later bind.
+
 ## 2027-01-01: a server keeps a connection that the Linker delivers
 
 ### New

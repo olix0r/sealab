@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/rex"
@@ -429,15 +430,17 @@ func showView(c *client, v rex.View, p place) error {
 func printRows(c *client, socket string, v rex.View, last int) error {
 	var out any
 	var err error
+	// The rows are one picture, so their reads are the command's own.
+	ctx := connectclient.KeepAbsent(c.ctx)
 	switch v.Kind {
 	case rex.Span:
-		out, err = top.ReadSpan(c.ctx, socket, v.ID, v.Span)
+		out, err = top.ReadSpan(ctx, socket, v.ID, v.Span)
 	case rex.Usage, rex.UsageTask:
-		out, err = top.ReadUsage(c.ctx, socket, v)
+		out, err = top.ReadUsage(ctx, socket, v)
 	case rex.Service:
-		out, err = top.ReadService(c.ctx, socket, v, last)
+		out, err = top.ReadService(ctx, socket, v, last)
 	default:
-		out, err = top.ReadRows(c.ctx, socket, v, last)
+		out, err = top.ReadRows(ctx, socket, v, last)
 	}
 	if err != nil {
 		var e *top.Error
