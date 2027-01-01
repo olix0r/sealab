@@ -1,0 +1,253 @@
+package secrets
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+var testKey = bytes.Repeat([]byte{7}, 32)
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	s := New(filepath.Join(t.TempDir(), "secrets"))
+	if err := s.Init(testKey, []byte("sealed")); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func set(t *testing.T, s *Store, name, value string) {
+	t.Helper()
+	if err := s.Set(name, []byte(value)); err != nil {
+		t.Fatalf("set %s: %v", name, err)
+	}
+}
+
+// files returns the content of each file below the store.
+func files(t *testing.T, s *Store) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	filepath.WalkDir(s.dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			data, _ := os.ReadFile(p)
+			rel, _ := filepath.Rel(s.dir, p)
+			out[rel] = string(data)
+		}
+		return nil
+	})
+	return out
+}
+
+func TestAValueIsEncryptedAndReadsBack(t *testing.T) {
+	s := open(t)
+	set(t, s, "sealab/git/main", "made-up-value-77")
+	got, err := s.Read("sealab/git/main")
+	if err != nil || len(got) != 1 || got[0].Path != "" || string(got[0].Value) != "made-up-value-77" {
+		t.Fatalf("read %v %v", got, err)
+	}
+	for name, data := range files(t, s) {
+		if strings.Contains(data, "made-up-value") || bytes.Contains([]byte(data), testKey) {
+			t.Fatalf("%s holds the value or the key in clear text", name)
+		}
+	}
+}
+
+func TestADirectoryReadsAsItsFiles(t *testing.T) {
+	s := open(t)
+	set(t, s, "sealab/git/main", "a")
+	set(t, s, "sealab/git/dev", "b")
+	set(t, s, "sealab/git/more/deep", "c")
+	got, err := s.Read("sealab/git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, f := range got {
+		paths = append(paths, f.Path+"="+string(f.Value))
+	}
+	if want := []string{"dev=b", "main=a", "more/deep=c"}; !slices.Equal(paths, want) {
+		t.Fatalf("read %v, want %v", paths, want)
+	}
+	names, err := s.List()
+	if want := []string{"sealab/git/dev", "sealab/git/main", "sealab/git/more/deep"}; err != nil || !slices.Equal(names, want) {
+		t.Fatalf("list %v %v", names, err)
+	}
+}
+
+func TestANameIsASecretOrADirectory(t *testing.T) {
+	s := open(t)
+	set(t, s, "a/b", "1")
+	if err := s.Set("a", []byte("2")); !errors.Is(err, ErrConflict) {
+		t.Fatalf("set of a directory: %v", err)
+	}
+	if err := s.Set("a/b/c", []byte("2")); !errors.Is(err, ErrConflict) {
+		t.Fatalf("set below a secret: %v", err)
+	}
+	if err := s.Remove("a"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("remove of a directory: %v", err)
+	}
+	if err := s.Remove("a/b"); err != nil {
+		t.Fatal(err)
+	}
+	// The directory goes with its last secret.
+	set(t, s, "a", "2")
+	if err := s.Remove("a/x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("remove of what is not there: %v", err)
+	}
+}
+
+func TestAFileThatIsMovedToAnotherNameDoesNotOpen(t *testing.T) {
+	s := open(t)
+	set(t, s, "a", "one")
+	set(t, s, "b", "two")
+	if err := os.Rename(filepath.Join(s.dir, "values", "a"), filepath.Join(s.dir, "values", "b")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Read("b"); !errors.Is(err, ErrDamaged) {
+		t.Fatalf("read %v %v, want damaged", got, err)
+	}
+	if _, err := s.Read("a"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("read of a: %v", err)
+	}
+}
+
+func TestNamesThatAreNoNames(t *testing.T) {
+	s := open(t)
+	for _, name := range []string{"", "/a", "a/", "a//b", ".", "..", "a/..", ".a", "a/.b", "a b", "a\x00", strings.Repeat("a", 65), strings.Repeat("a/", 8) + "a"} {
+		if err := s.Set(name, []byte("v")); !errors.Is(err, ErrName) {
+			t.Errorf("set %q: %v", name, err)
+		}
+		if _, err := s.Read(name); !errors.Is(err, ErrName) {
+			t.Errorf("read %q: %v", name, err)
+		}
+	}
+	set(t, s, "A-1_b.c/"+strings.Repeat("a", 64), "v")
+}
+
+func TestTheLimits(t *testing.T) {
+	s := open(t)
+	if err := s.Set("big", make([]byte, MaxValue+1)); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("a value above the limit: %v", err)
+	}
+	if err := s.Set("empty", nil); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("an empty value: %v", err)
+	}
+	set(t, s, "big", strings.Repeat("x", MaxValue))
+	for i := range MaxFiles {
+		set(t, s, fmt.Sprintf("many/f%02d", i), "v")
+	}
+	if got, err := s.Read("many"); err != nil || len(got) != MaxFiles {
+		t.Fatalf("%d files: %v", len(got), err)
+	}
+	set(t, s, "many/one-more", "v")
+	if _, err := s.Read("many"); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("a directory above the limit of files: %v", err)
+	}
+	for i := range MaxBytes/MaxValue + 1 {
+		set(t, s, "wide/"+string(rune('a'+i)), strings.Repeat("x", MaxValue))
+	}
+	if _, err := s.Read("wide"); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("a directory above the limit of bytes: %v", err)
+	}
+}
+
+func TestAKeyThatDoesNotOpenAndAStoreThatIsDamaged(t *testing.T) {
+	s := open(t)
+	set(t, s, "a", "v")
+	other := New(s.dir)
+	if _, err := other.Read("a"); !errors.Is(err, ErrLocked) {
+		t.Fatalf("read with no key: %v", err)
+	}
+	if names, err := other.List(); err != nil || !slices.Equal(names, []string{"a"}) {
+		t.Fatalf("list with no key: %v %v", names, err)
+	}
+	if err := other.Set("b", []byte("v")); !errors.Is(err, ErrLocked) {
+		t.Fatalf("set with no key: %v", err)
+	}
+	if err := other.Unlock(bytes.Repeat([]byte{8}, 32)); !errors.Is(err, ErrKey) {
+		t.Fatalf("unlock with another key: %v", err)
+	}
+	if err := other.Unlock([]byte("short")); !errors.Is(err, ErrKey) {
+		t.Fatalf("unlock with a short key: %v", err)
+	}
+	if other.Open() {
+		t.Fatal("the store is open")
+	}
+	if err := other.Init(testKey, []byte("x")); !errors.Is(err, ErrExists) {
+		t.Fatalf("init of a store that is there: %v", err)
+	}
+	if err := other.Unlock(testKey); err != nil || !other.Open() {
+		t.Fatalf("unlock: %v", err)
+	}
+	if err := New(filepath.Join(t.TempDir(), "none")).Unlock(testKey); !errors.Is(err, ErrNoStore) {
+		t.Fatalf("unlock of no store: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(s.dir, "values", "a"), []byte("junk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Read("a"); !errors.Is(err, ErrDamaged) {
+		t.Fatalf("read of a damaged file: %v", err)
+	}
+}
+
+func TestTheRecoveryKeyOpensTheStore(t *testing.T) {
+	s := open(t)
+	if s.HasRecovery() {
+		t.Fatal("a new store has a recovery key")
+	}
+	if _, err := s.RecoveryBlob(); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("blob: %v", err)
+	}
+	first, err := s.NewRecovery()
+	if err != nil || !s.HasRecovery() {
+		t.Fatal(err)
+	}
+	second, err := s.NewRecovery()
+	if err != nil || first == second {
+		t.Fatalf("%v: two keys are one", err)
+	}
+	blob, err := s.RecoveryBlob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Unwrap(blob, first); !errors.Is(err, ErrKey) {
+		t.Fatalf("the replaced key: %v", err)
+	}
+	if _, err := Unwrap(blob, "nonsense"); !errors.Is(err, ErrKey) {
+		t.Fatalf("nonsense: %v", err)
+	}
+	got, err := Unwrap(blob, " "+strings.ToLower(second)+"\n")
+	if err != nil || !bytes.Equal(got, testKey) {
+		t.Fatalf("unwrap: %v", err)
+	}
+	if err := s.Reseal(bytes.Repeat([]byte{8}, 32), []byte("new")); !errors.Is(err, ErrKey) {
+		t.Fatalf("reseal with a key that does not open: %v", err)
+	}
+	other := New(s.dir)
+	if err := other.Reseal(got, []byte("new-sealed")); err != nil || !other.Open() {
+		t.Fatalf("reseal: %v", err)
+	}
+	if data, err := os.ReadFile(SealedPath(s.dir)); err != nil || string(data) != "new-sealed" {
+		t.Fatalf("sealed: %q %v", data, err)
+	}
+}
+
+func TestParseRef(t *testing.T) {
+	for in, want := range map[string]string{"git": "git=git", "git=sealab/git": "git=sealab/git"} {
+		if r, err := ParseRef(in); err != nil || r.String() != want {
+			t.Errorf("%q: %v %v", in, r, err)
+		}
+	}
+	for _, in := range []string{"", "a/b", "=a", "a=", "a/b=c", "..=a", ".a=a", "a=../b", "a=b=c"} {
+		if r, err := ParseRef(in); err == nil {
+			t.Errorf("%q: %v", in, r)
+		}
+	}
+}
