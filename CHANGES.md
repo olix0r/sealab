@@ -25,6 +25,8 @@ A realm with a daemon or a task that has a secret is locked, and so is each real
 A task can look at a locked realm, read output, stop and remove, and nothing else there.
 No task can lend a volume that a locked realm has.
 A call that the lock refuses gets the new code `permission_denied`.
+Above a locked realm, a task gets it too for a change that reaches that realm, such as a bind below a name that the realm holds.
+`sealab host uninstall` removes the decrypted key of the store from the runtime directory.
 `sealab secret recovery` makes a recovery key and shows it once, at a terminal.
 `sealab secret recover` opens the store with that key after the TPM is cleared, or on another host that has a copy of the store.
 `docs/reference/volumes.md`, "A secret that the host stores", has the steps and the limits.

@@ -54,6 +54,10 @@ func (l *Linker) openSecrets() {
 
 // closedStore says that the store is not open, and what the operator can do.
 func (l *Linker) closedStore() string {
+	// No key opens a store with no check, so the recovery key does not help.
+	if l.secrets.CheckMissing() {
+		return secrets.ErrNoCheck.Error() + ": restore the file from a backup, or start a new store as docs/reference/volumes.md, \"A secret that the host stores\", says"
+	}
 	if l.secrets.HasRecovery() {
 		return "the store of secrets is not open: the journal of sealab-linker says why, and sealab secret recover opens it with the recovery key"
 	}
@@ -67,7 +71,7 @@ func (l *Linker) secretError(name string, err error) error {
 	switch {
 	case errors.Is(err, secrets.ErrNoStore):
 		return service.Errorf(service.Unavailable, "the host has no store of secrets: sealab secret set makes it")
-	case errors.Is(err, secrets.ErrLocked):
+	case errors.Is(err, secrets.ErrLocked), errors.Is(err, secrets.ErrNoCheck):
 		return service.Errorf(service.Unavailable, "%s", l.closedStore())
 	case errors.Is(err, secrets.ErrNotFound):
 		return service.Errorf(service.NotFound, "the store holds no secret %s", name)
@@ -238,6 +242,7 @@ type (
 	}
 	secretList struct {
 		Store    bool     `json:"store"`
+		Open     bool     `json:"open"`
 		Secrets  []string `json:"secrets"`
 		Recovery bool     `json:"recovery"`
 	}
@@ -281,7 +286,7 @@ func (l *Linker) secretAnswer(endpoint string, in secretCall) (any, error) {
 		if err != nil {
 			return nil, l.secretError("", err)
 		}
-		return secretList{made, names, s.HasRecovery()}, nil
+		return secretList{made, s.Open(), names, s.HasRecovery()}, nil
 	case "Init":
 		err = s.Init(in.Key, in.Sealed)
 	case "Reseal":

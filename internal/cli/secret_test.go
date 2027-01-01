@@ -4,8 +4,19 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"os/signal"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"tangled.org/olix0r.net/sealab/internal/secrets"
 )
 
 const madeUp = "MADE-UP-SECRET-cli-5d2e"
@@ -68,13 +79,149 @@ func TestSecretSetReadsStandardInputAndListGivesNames(t *testing.T) {
 	if code, _, errb := setFrom(t, h, "", "sealab/git/main"); code == 0 || !strings.Contains(errb, "empty") {
 		t.Fatalf("set of an empty value: exit %d, %q", code, errb)
 	}
-	if code, _, errb := setFrom(t, h, madeUp, "sealab/git/main", madeUp); code != 2 || strings.Contains(errb, "set\n") {
-		t.Fatalf("set with a value as an argument: exit %d, %q", code, errb)
-	}
 	out = h.must(t, "secret", "remove", "sealab/git/main")
 	if out != "secret sealab/git/main removed\n" {
 		t.Fatalf("remove: %q", out)
 	}
+}
+
+// A value that a caller gives as an argument by mistake is in no message: not
+// as an argument too many, not as a flag, and not as a name.
+func TestSecretSetShowsNoArgument(t *testing.T) {
+	standInCreds(t)
+	h := newTestHost(t)
+	pem := "-----BEGIN " + madeUp + "-----"
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"sealab/git/main", madeUp}, "there is an extra argument"},
+		{[]string{"sealab/git/main", pem}, "a flag that it does not have"},
+		{[]string{madeUp + " pass"}, "no name of a secret"},
+	} {
+		code, out, errb := setFrom(t, h, "", c.args...)
+		if code != 2 || !strings.Contains(errb, c.want) || strings.Contains(out+errb, madeUp) {
+			t.Errorf("set %d arguments: exit %d, %q, %q", len(c.args), code, out, errb)
+		}
+	}
+}
+
+// For a store that is not open and has no recovery key, list does not say to
+// make one, which cannot work.
+func TestSecretListOfAClosedStoreSaysHowToStartAnother(t *testing.T) {
+	standInCreds(t)
+	h := newTestHost(t)
+	// The store comes after the start of the Linker, which so has no key.
+	store := secrets.New(filepath.Join(filepath.Dir(h.root), "state", "secrets"))
+	if err := store.Init(make([]byte, secrets.KeySize), []byte("sealed")); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errb := h.sealab("secret", "list")
+	want := "sealab: the store of secrets is not open, and it has no recovery key: docs/reference/volumes.md, \"A secret that the host stores\", says how to start a new store\n"
+	if code != 0 || out != "" || errb != want {
+		t.Fatalf("list: exit %d, %q, %q", code, out, errb)
+	}
+}
+
+// A store that lost its file check takes no new key over its values: set fails
+// and changes no file.
+func TestSecretSetOnAStoreWithNoCheckChangesNoFile(t *testing.T) {
+	standInCreds(t)
+	h := newTestHost(t)
+	if code, _, errb := setFrom(t, h, madeUp, "a"); code != 0 {
+		t.Fatal(errb)
+	}
+	store := filepath.Join(filepath.Dir(h.root), "state", "secrets")
+	if err := os.Remove(filepath.Join(store, "check")); err != nil {
+		t.Fatal(err)
+	}
+	files := func() string {
+		out := ""
+		filepath.WalkDir(store, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				data, _ := os.ReadFile(path)
+				out += path + " " + string(data) + "\n"
+			}
+			return err
+		})
+		return out
+	}
+	before := files()
+	code, out, errb := setFrom(t, h, madeUp+"-other", "a")
+	if code == 0 || out != "" || !strings.Contains(errb, "its file check is missing") {
+		t.Fatalf("set: exit %d, %q, %q", code, out, errb)
+	}
+	if after := files(); after != before {
+		t.Fatalf("set changed the store:\n%s\nfrom:\n%s", after, before)
+	}
+}
+
+// At a terminal, set and recover read one line with the echo off. An interrupt
+// ends the read with canceled and 130, and the terminal is as it was.
+func TestASecretPromptEndsAtAnInterrupt(t *testing.T) {
+	standInCreds(t)
+	terminal(t)
+	h := newTestHost(t)
+	keep := make(chan os.Signal, 1)
+	signal.Notify(keep, syscall.SIGINT)
+	defer signal.Stop(keep)
+	echoes := func(pts *os.File) bool {
+		state, err := unix.IoctlGetTermios(int(pts.Fd()), unix.TCGETS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.Lflag&unix.ECHO != 0
+	}
+	// at runs the command with a terminal as its standard input, and waits for
+	// the prompt.
+	at := func(prompt string, args ...string) (ptmx, pts *os.File, done chan int, errb *syncBuffer) {
+		ptmx, pts = ptyPair(t)
+		done, errb = make(chan int, 1), &syncBuffer{}
+		go func() { done <- Run(args, pts, io.Discard, errb, at(h.root)) }()
+		for end := time.Now().Add(5 * time.Second); !strings.Contains(errb.String(), prompt+": ") || echoes(pts); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%q: no prompt with the echo off: %q", args, errb.String())
+			}
+		}
+		return ptmx, pts, done, errb
+	}
+	ended := func(done chan int, errb *syncBuffer, want int) {
+		t.Helper()
+		select {
+		case code := <-done:
+			if code != want {
+				t.Fatalf("exit %d, %q", code, errb.String())
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("the command did not end: %q", errb.String())
+		}
+	}
+	interrupted := func(prompt string, args ...string) {
+		t.Helper()
+		_, pts, done, errb := at(prompt, args...)
+		if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+			t.Fatal(err)
+		}
+		ended(done, errb, 130)
+		if want := prompt + ": \nsealab: canceled: the read of the " + prompt + " was interrupted\n"; errb.String() != want {
+			t.Errorf("stderr %q, want %q", errb.String(), want)
+		}
+		if !echoes(pts) {
+			t.Error("the echo stays off")
+		}
+	}
+	interrupted("value", "secret", "set", "a")
+	// A line that the terminal gets is the value.
+	ptmx, pts, done, errb := at("value", "secret", "set", "a")
+	if _, err := io.WriteString(ptmx, madeUp+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	ended(done, errb, 0)
+	if !echoes(pts) || strings.Contains(errb.String(), madeUp) {
+		t.Errorf("echo %v, stderr %q", echoes(pts), errb.String())
+	}
+	h.must(t, "secret", "recovery")
+	interrupted("recovery key", "secret", "recover")
 }
 
 func TestSecretSetSaysWhenTheHostCannotSeal(t *testing.T) {

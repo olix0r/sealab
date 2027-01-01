@@ -13,7 +13,7 @@ Each environment is a *realm*.
 A program that runs in a realm is a *task*.
 Each task runs in a container that has no network access, or uses a network that you give the realm.
 A realm can also have [*tethers*](docs/reference/install.md#tethers), which give its tasks a network that reaches only what you specify, such as TLS to `example.com` on port 443.
-A task reaches its realm's services through one Unix socket, and sealab does not put credentials in the container.
+A task reaches its realm's services through one Unix socket, and sealab puts no credential in the container, unless the host gives the task a secret with `--secret`.
 
 ```console
 $ sealab realm new reef --bind /s/messages=/anthropic --bind /sys/service --image agent --memory 2G --cpus 2

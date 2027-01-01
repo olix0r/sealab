@@ -478,7 +478,7 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 			},
 			{
 				Name:        "Show",
-				Description: "Shows one task: its realm, its image, its network, its devices, its state, its exit status and why it ended, when it started, and when it ended; the args, env, workdir, serve and local as the start gave them, and the tethers that the task started with, which List and Wait do not give. A task that holds /sys/task can read itself by its id with Show, and its own List omits it. Errors: not_found when the caller can see no task of that id or label.",
+				Description: "Shows one task: its realm, its image, its network, its devices, its state, its exit status and why it ended, when it started, and when it ended; the args, env, workdir, serve and local as the start gave them, the names of the secrets that the start gave, and the tethers that the task started with, which List and Wait do not give. A task that holds /sys/task can read itself by its id with Show, and its own List omits it. Errors: not_found when the caller can see no task of that id or label.",
 				Examples: []service.Example{{
 					Input:  `{"realm":"daftpunk","task":"build"}`,
 					Output: `{"id":"p07dq4ze","label":"build","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","state":"failed","exit_code":2,"reason":"self","started_at":"2026-12-12T09:14:05Z","ended_at":"2026-12-12T09:15:40Z","output_kept":412,"output_dropped":0}`,
@@ -489,7 +489,7 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 			},
 			{
 				Name:        "Wait",
-				Description: "Waits until a task has ended, for at most timeout_seconds, and answers as Show does, except that the answer has no args, env, workdir, serve, local or tethers. A state of starting or running in the answer says that the time passed first: call again. After an answer that gives an end, each call holds the end: a Bind that is taken only when no task runs is then taken. A client's own timeout must be longer than timeout_seconds. Errors: invalid_argument for a timeout_seconds out of its range; not_found when the caller can see no task of that id or label.",
+				Description: "Waits until a task has ended, for at most timeout_seconds, and answers as Show does, except that the answer has no args, env, workdir, serve, local, tethers or secrets. A state of starting or running in the answer says that the time passed first: call again. After an answer that gives an end, each call holds the end: a Bind that is taken only when no task runs is then taken. A client's own timeout must be longer than timeout_seconds. Errors: invalid_argument for a timeout_seconds out of its range; not_found when the caller can see no task of that id or label.",
 				Examples: []service.Example{{
 					Input:  `{"task":"p07dq4ze","timeout_seconds":60}`,
 					Output: `{"id":"p07dq4ze","label":"build","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","state":"exited","exit_code":0,"reason":"self","started_at":"2026-12-12T09:14:05Z","ended_at":"2026-12-12T09:15:40Z","output_kept":412,"output_dropped":0}`,

@@ -2,7 +2,7 @@
 
 This page tells operators what sealab keeps on a host, where sealab stores it, and what bounds apply.
 `docs/reference/install.md` explains how to install sealab.
-The host also keeps the following, which this page does not describe: the telemetry store in `$XDG_STATE_HOME/sealab/services`, realm volumes and the images in podman, keys in `$XDG_CONFIG_HOME/sealab/secrets`, unit files, and programs.
+The host also keeps the following, which this page does not describe: the telemetry store in `$XDG_STATE_HOME/sealab/services`, the store of secrets in `$XDG_STATE_HOME/sealab/state/secrets` (`docs/reference/volumes.md`, "A secret that the host stores"), realm volumes and the images in podman, keys in `$XDG_CONFIG_HOME/sealab/secrets`, unit files, and programs.
 
 ## The seccomp profile of tasks
 

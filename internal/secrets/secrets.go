@@ -9,7 +9,8 @@
 // The key of the store is nowhere in the store in clear text. The file key
 // holds it as systemd-creds of the host encrypted it, and the file recovery
 // encrypted by the recovery key. The file check says whether a key is the
-// store's, and a directory with no check is no store.
+// store's. A directory with another part of a store and no check is a damaged
+// store, which no key opens.
 //
 // The package makes no call of systemd-creds: it takes and gives the sealed
 // bytes.
@@ -67,6 +68,7 @@ var (
 	ErrConflict = errors.New("a name is a secret or a directory, and never both")
 	ErrDamaged  = errors.New("the store of secrets is damaged")
 	ErrTooLarge = errors.New("over a limit of the secrets")
+	ErrNoCheck  = errors.New("the store of secrets is damaged: its file check is missing")
 )
 
 const (
@@ -143,13 +145,31 @@ type Store struct {
 // New returns the store at dir. It reads and writes nothing.
 func New(dir string) *Store { return &Store{dir: dir} }
 
-// Initialized reports whether the directory holds a store.
+// Initialized reports whether the directory holds a store, or a part of one:
+// the check, the sealed key, the recovery file or a value.
 func (s *Store) Initialized() (bool, error) {
-	_, err := os.Lstat(filepath.Join(s.dir, checkFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+	for _, name := range []string{checkFile, sealedFile, recoveryFile} {
+		_, err := os.Lstat(filepath.Join(s.dir, name))
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err == nil, err
+		}
 	}
-	return err == nil, err
+	found := errors.New("a value")
+	switch err := walk(filepath.Join(s.dir, valuesDir), "", func(_, _ string) error { return found }); {
+	case errors.Is(err, found):
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	default:
+		return false, err
+	}
+}
+
+// CheckMissing reports whether the store has a part and not its check.
+func (s *Store) CheckMissing() bool {
+	_, err := os.Lstat(filepath.Join(s.dir, checkFile))
+	made, _ := s.Initialized()
+	return made && errors.Is(err, fs.ErrNotExist)
 }
 
 // Open reports whether the store has its key.
@@ -169,6 +189,9 @@ func (s *Store) Unlock(key []byte) error {
 func (s *Store) unlockLocked(key []byte) error {
 	data, err := readBounded(filepath.Join(s.dir, checkFile), overhead)
 	if errors.Is(err, fs.ErrNotExist) {
+		if s.CheckMissing() {
+			return ErrNoCheck
+		}
 		return ErrNoStore
 	}
 	if err != nil {
@@ -182,7 +205,7 @@ func (s *Store) unlockLocked(key []byte) error {
 }
 
 // Init makes the store with key, and keeps sealed, the key as the host
-// encrypted it. It refuses a directory that holds a store.
+// encrypted it. It refuses a directory that holds a store, or a part of one.
 func (s *Store) Init(key, sealed []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -199,12 +222,14 @@ func (s *Store) Init(key, sealed []byte) error {
 	if err != nil {
 		return err
 	}
-	// The check makes the store, so it comes last: an Init that ends half way
-	// leaves no store, and the next one writes both files again.
+	// The check comes last. An Init that fails takes the sealed key away
+	// again. One that is killed between the two leaves a part of a store,
+	// which the next Init refuses.
 	if err := writeFile(SealedPath(s.dir), sealed); err != nil {
 		return err
 	}
 	if err := writeFile(filepath.Join(s.dir, checkFile), check); err != nil {
+		os.Remove(SealedPath(s.dir))
 		return err
 	}
 	s.key = slices.Clone(key)
@@ -253,6 +278,11 @@ func (s *Store) Set(name string, value []byte) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A store that is open has its key in memory, and no next start of the
+	// Linker opens it without its check.
+	if s.CheckMissing() {
+		return ErrNoCheck
+	}
 	if s.key == nil {
 		return ErrLocked
 	}

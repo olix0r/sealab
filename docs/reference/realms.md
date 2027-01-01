@@ -479,6 +479,7 @@ An inward bind stays while its path leads to a realm or to a name served by its 
 The realm keeps its id, its name, its place, the volumes it owns, the realms below it, and its task records.
 `realm unbind` removes specific items without stating anything else (see "One thing taken away").
 A realm below follows what a name now leads to, because its record stores the source's name and a restart resolves it again.
+A task gets `permission_denied` for each change that the lock of a realm with a secret refuses, also when no task runs (`docs/realm-contract.md`, "A secret on a task").
 A call that only adds binds, images, networks, devices, or tethers that the realm does not have is accepted at any time.
 A call that changes nothing is not an error, except for an inward bind that the realm already has: without `--exact`, that returns `already_exists`.
 Adding a bind above or below an existing bind in the realm is an exception, because it changes where a path leads.

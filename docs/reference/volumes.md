@@ -342,6 +342,19 @@ The daemon reads the key at `/secrets/key`.
   On another host with a copy of the store, or after the TPM is cleared, run `sealab secret recover` and give it the key.
   Without a recovery key, a store that the host cannot unlock stays closed.
   To start a new one, stop the Linker, move the directory of the store away, start the Linker, and set each secret again.
+- **A store with no file `check` is damaged**, and no key opens it.
+  `sealab secret set` then changes nothing.
+  Restore the file from a backup, or start a new store.
+- **Close the gap before the real value.**
+  The lock does not undo what a task made before the secret came: a daemon, a task, a realm below, a variable, an image word, or a volume that another realm has.
+  So give a daemon its secret in this order:
+  1. Set a stand-in value, which is not the real one, and make the daemon with `--secret`. This locks the realm.
+  2. Look at the realm (`sealab realm show NAME`), its daemons (`sealab daemon list`), its tasks (`sealab task list`), and who else has its volumes.
+     `sealab volume show VOLUME --realm OWNER` gives the realms directly below the owner alone, and for a volume that the host offers it takes no `--realm`.
+     A realm can lend a volume on, so look also at each realm below those with `sealab realm show`.
+  3. Set the real value with `sealab secret set`, and restart the daemon with `sealab daemon stop` and `sealab daemon start`.
+
+  A volume that another realm holds read-write still needs the operator's eye: what that realm writes there reaches the daemon.
 - **The store is in the state directory**, `${XDG_STATE_HOME:-$HOME/.local/state}/sealab/state/secrets`.
 
 The store has these limits:

@@ -86,14 +86,18 @@ func (c *client) onSecretHost(a *args) error {
 	return nil
 }
 
-// secretName reads the one NAME of a verb that takes one.
+// secretName reads the one NAME of a verb that takes one. A caller can give a
+// value as an argument by mistake, so no refusal shows an argument.
 func secretName(c *client, a *args) (string, error) {
+	if len(a.pos) > 1 {
+		return "", usagef("\"sealab %s\" takes one NAME, and there is an extra argument", c.cmd.name())
+	}
 	if err := c.cmd.oneArg(a, "NAME"); err != nil {
 		return "", err
 	}
 	name := a.pos[0]
 	if !secrets.ValidName(name) {
-		return "", usagef("%q is no name of a secret: %s", name, secrets.NameRule)
+		return "", usagef("the argument of \"sealab %s\" is no name of a secret: %s", c.cmd.name(), secrets.NameRule)
 	}
 	return name, c.onSecretHost(a)
 }
@@ -112,8 +116,14 @@ func (c *client) storeStatus() (storeStatus, error) {
 	return out, err
 }
 
-// noRecovery says on standard error that the store has no recovery key.
-func (c *client) noRecovery() {
+// noRecovery says on standard error that the store has no recovery key, and
+// what the operator can do. open says that the store is open: a closed store
+// takes no new recovery key.
+func (c *client) noRecovery(open bool) {
+	if !open {
+		fmt.Fprintln(c.stderr, "sealab: the store of secrets is not open, and it has no recovery key: docs/reference/volumes.md, \"A secret that the host stores\", says how to start a new store")
+		return
+	}
 	fmt.Fprintln(c.stderr, "sealab: the store has no recovery key: \"sealab secret recovery\" makes one")
 }
 
@@ -124,8 +134,11 @@ func readSecret(c *client, what string) ([]byte, error) {
 	var err error
 	if f, ok := c.stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		fmt.Fprint(c.stderr, what+": ")
-		value, err = term.ReadPassword(int(f.Fd()))
+		value, err = readHidden(c.ctx, int(f.Fd()))
 		fmt.Fprintln(c.stderr)
+		if c.ctx.Err() != nil {
+			return nil, &cliError{code: "canceled", exit: 130, msg: fmt.Sprintf("the read of the %s was interrupted", what)}
+		}
 	} else {
 		value, err = io.ReadAll(io.LimitReader(c.stdin, secrets.MaxValue+1))
 	}
@@ -176,8 +189,9 @@ func secretSet(c *client, a *args) error {
 	if err != nil {
 		return err
 	}
+	// A store that took the value is open.
 	if !out.Recovery {
-		c.noRecovery()
+		c.noRecovery(true)
 	}
 	return c.print(answer, func(w io.Writer) error {
 		_, err := fmt.Fprintf(w, "secret %s set\n", name)
@@ -196,13 +210,14 @@ func secretList(c *client, a *args) error {
 		Store    bool     `json:"store"`
 		Secrets  []string `json:"secrets"`
 		Recovery bool     `json:"recovery"`
+		Open     bool     `json:"open"`
 	}
 	answer, err := c.call(secretService, "List", struct{}{}, &out)
 	if err != nil {
 		return err
 	}
 	if out.Store && !out.Recovery {
-		c.noRecovery()
+		c.noRecovery(out.Open)
 	}
 	return c.print(answer, func(w io.Writer) error {
 		var b strings.Builder

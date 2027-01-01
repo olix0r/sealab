@@ -138,6 +138,11 @@ func (c *command) parse(argv []string) (*args, error) {
 
 // unknownFlag is the refusal of a flag that the command does not have.
 func (c *command) unknownFlag(arg, name string) error {
+	// An argument of "secret set" can be a value that a caller gives by
+	// mistake, such as a PEM key, which starts with "-".
+	if c.noun == "secret" && c.verb == "set" {
+		return usagef("\"sealab %s\" got a flag that it does not have", c.name())
+	}
 	if h, ok := c.hints[name]; ok {
 		return usagef("%q is not a flag of \"sealab %s\"; %s", arg, c.name(), h)
 	}

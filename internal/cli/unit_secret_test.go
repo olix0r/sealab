@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The Linker's unit decrypts the key of the store before its start, where the
@@ -59,6 +60,13 @@ func TestTheLinkersUnitDecryptsTheKeyOfTheStoreBeforeItsStart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The step bounds systemd-creds, so that one that hangs does not use the
+	// time that systemd gives the start of the unit.
+	bound := slices.IndexFunc(step, func(w string) bool { return strings.Contains(w, "timeout 20 systemd-creds ") })
+	if bound < 0 {
+		t.Fatalf("the step does not run systemd-creds under timeout 20: %q", step)
+	}
+	step[bound] = strings.Replace(step[bound], "timeout 20 ", "timeout 1 ", 1)
 	run := func() error {
 		cmd := exec.Command(step[0], step[1:]...)
 		cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH")}
@@ -84,6 +92,15 @@ func TestTheLinkersUnitDecryptsTheKeyOfTheStoreBeforeItsStart(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(ran); string(got) != "decrypt --user --name=sealab-store "+sealed+" "+f.secretKey+"\n" {
 		t.Errorf("systemd-creds ran with %q", got)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "systemd-creds"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if start := time.Now(); run() == nil || time.Since(start) > 10*time.Second {
+		t.Errorf("a systemd-creds that hangs: the step ends after %v", time.Since(start))
+	}
+	if err := os.WriteFile(filepath.Join(bin, "systemd-creds"), []byte(creds), 0o755); err != nil {
+		t.Fatal(err)
 	}
 	os.WriteFile(sealed, []byte("bad"), 0o600)
 	if err := run(); err == nil {

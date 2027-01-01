@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -307,5 +308,46 @@ func TestParseRef(t *testing.T) {
 		if r, err := ParseRef(in); err == nil {
 			t.Errorf("%q: %v", in, r)
 		}
+	}
+}
+
+// Any part of a store makes a store: Init writes no new key over a store that
+// lost its file check, which no key opens after that.
+func TestAPartOfAStoreIsAStore(t *testing.T) {
+	for _, part := range []string{"key", "recovery", filepath.Join("values", "sealab", "git")} {
+		t.Run(part, func(t *testing.T) {
+			s := New(filepath.Join(t.TempDir(), "secrets"))
+			path := filepath.Join(s.dir, part)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("made-up"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			before := files(t, s)
+			if made, err := s.Initialized(); err != nil || !made {
+				t.Fatalf("initialized: %v %v", made, err)
+			}
+			if err := s.Init(testKey, []byte("new")); !errors.Is(err, ErrExists) {
+				t.Errorf("init: %v", err)
+			}
+			for what, err := range map[string]error{"set": s.Set("b", []byte("v")), "unlock": s.Unlock(testKey)} {
+				if !errors.Is(err, ErrNoCheck) {
+					t.Errorf("%s: %v", what, err)
+				}
+			}
+			if after := files(t, s); !maps.Equal(before, after) {
+				t.Errorf("the files are %q, and were %q", after, before)
+			}
+		})
+	}
+	// What a write that ended half way leaves is no part of a store.
+	s := New(filepath.Join(t.TempDir(), "secrets"))
+	if err := os.MkdirAll(filepath.Join(s.dir, "values", "a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(s.dir, "values", "a", ".new-1"), []byte("x"), 0o600)
+	if made, err := s.Initialized(); err != nil || made {
+		t.Errorf("an empty store: %v %v", made, err)
 	}
 }

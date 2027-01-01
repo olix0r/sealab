@@ -1158,7 +1158,8 @@ The guide to work in a realm: sealab skill
 
 The command stops and removes sealab-runner.container, sealab-linker.container
 and sealab-telemetry.container, and sealab-svc-sealab.telemetry.write.container
-of an earlier version, and no other unit. It then prints what it leaves, and
+of an earlier version, and no other unit. It also removes the key of the store
+of secrets that the Linker's unit decrypted. It then prints what it leaves, and
 where: the records, the store of secrets, the volumes, the images, the keys and
 the programs. It
 refuses while a task of a realm runs, and names the realm: wait for the task, or

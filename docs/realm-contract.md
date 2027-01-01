@@ -55,7 +55,7 @@ The format of a body, the format of an answer and a service's errors are that se
 ## The socket
 
 - Each task that runs has one unix socket, and no other task can see it. A realm has no socket, because no process is in it; a task that ended has none either.
-- Each realm and each task has its own directory on the host. A task's directory holds its socket, the directory `serve` when the task serves a name, and the socket `task.sock`, with mode 0600, when an ask of `/sys/task/Run` started the task, and nothing else. A realm's directory and a daemon's hold nothing, and each reserves its id.
+- Each realm and each task has its own directory on the host. A task's directory holds its socket, the directory `serve` when the task serves a name, the directory `secrets` when its start gave a secret ("A secret on a task"), and the socket `task.sock`, with mode 0600, when an ask of `/sys/task/Run` started the task, and nothing else. A realm's directory and a daemon's hold nothing, and each reserves its id.
 - A task's container mounts its directory, read-only, at `/run/sealab`. The socket is then at `/run/sealab/sealab.sock`.
   A task that its caller starts with `serve` also has the directory `serve` of its own directory, read-write, at `/run/sealab/serve`, and no other task has it.
   The directory `serve` must be a directory, and no link, in the task's own directory; the Runner refuses a start otherwise.
@@ -868,6 +868,7 @@ It takes the member `unbind` too, alone or with `realm`, and "A removal from a r
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
 A change does not end a connection that the Linker handed to a server: the client keeps that server ("What the Linker does").
 
+- The lock of a realm with a secret comes before these rules: a call of a task that it refuses gets `permission_denied` ("A secret on a task").
 - A call whose result differs from the realm only in added binds, added words of images, networks and devices and added tethers is taken at any time, and reaches a running task as before, but for a bind that the next point names.
   A path is added when each path that the realm held keeps its text.
   A longer bind of a tether that takes a path from a shorter one adds no path, unless the text is the same.
@@ -2022,7 +2023,7 @@ A service may hold a call open until something changes or a time passes, and the
 
 These endpoints wait:
 
-- `/sys/task/Wait` takes a task and `timeout_seconds`, at most 60, and answers as `Show` does, without `args`, `env`, `workdir`, `serve`, `local` and `tethers`: at once when the task has ended, and else when the time passes. A state of `starting` or `running` in the answer says that the time passed first.
+- `/sys/task/Wait` takes a task and `timeout_seconds`, at most 60, and answers as `Show` does, without `args`, `env`, `workdir`, `serve`, `local`, `tethers` and `secrets`: at once when the task has ended, and else when the time passes. A state of `starting` or `running` in the answer says that the time passed first.
 - The Runner's `Wait`, which the Linker alone calls, takes a cursor, which the client copies from the last answer, and answers with the events after it and the next cursor. A cursor is opaque to the client. The answer counts the events that the Runner dropped since the cursor, when its log was too short; a client that sees a number above zero reads the full state again.
 
 ## A stream

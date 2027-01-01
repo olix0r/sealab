@@ -134,7 +134,7 @@ bin/sealab task remove "$id"
 `task wait` waits until the task has ended, and without `--output` prints one line on standard output: `task ID STATE, exit N`, or `task ID STATE` for a task with no exit status.
 `task wait` calls `/sys/task/Wait`, which the Linker keeps open for at most 60 seconds at a time, and repeats the call until the task ends.
 The `--for` flag limits the wait: `task wait` repeats the call only until the time has passed, and it accepts an end returned by the last call.
-With `--json`, `task wait` prints the last `Wait` response, showing the task in the format of `/sys/task/Show` without `args`, `env`, `workdir`, `serve`, `local`, and `tethers`.
+With `--json`, `task wait` prints the last `Wait` response, showing the task in the format of `/sys/task/Show` without `args`, `env`, `workdir`, `serve`, `local`, `tethers`, and `secrets`.
 `task wait --output` waits just like `task wait` and, once the task has ended, prints the same output as `task output` with nothing else on standard output, so `x=$(sealab task wait --output TASK)` captures only the result.
 It exits with the task's status.
 For a task that did not end as `exited`, the end line appears last on standard error.
