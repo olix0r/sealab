@@ -166,6 +166,20 @@ func TestSecretOfATaskAndADaemonShows(t *testing.T) {
 	}
 }
 
+// A command that the lock refuses names the code of the refusal.
+func TestACommandThatTheLockRefusesNamesItsCode(t *testing.T) {
+	h := secretHost(t)
+	id := h.task(t, "top")
+	code, out, errb := h.in(id, "task", "run", "--detach", "--realm", "git", "runs")
+	if code != 1 || !strings.HasPrefix(errb, "sealab: permission_denied: the realm is locked") || strings.Contains(errb, "internal") {
+		t.Errorf("exit %d, %q, %q", code, out, errb)
+	}
+	code, out, errb = h.in(id, "task", "run", "--detach", "--json", "--realm", "git", "runs")
+	if code != 1 || !strings.Contains(out, `"code":"permission_denied"`) {
+		t.Errorf("--json: exit %d, %q, %q", code, out, errb)
+	}
+}
+
 // A text of realm apply holds the names of a daemon's secrets, and an apply
 // that finds the same ones changes nothing.
 func TestApplyKeepsTheSecretsOfADaemon(t *testing.T) {

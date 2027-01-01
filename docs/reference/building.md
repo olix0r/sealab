@@ -15,6 +15,7 @@ The packages for external modules to import are `service` and `service/servicete
 - `internal/runner`: the Runner, which starts tasks as systemd units.
 - `internal/paths`: the rule that resolves a path in a realm tree.
 - `internal/cron`: cron expressions for daemons.
+- `internal/secrets`: the store of the secrets of the host.
 - `internal/host`: host details used by sealab programs: unit and program names and locations, and how to dial a task socket.
   Its `install` subpackage contains the steps for `sealab host install`.
 - `internal/find`: names the system services for a client, and says whether a path serves one.

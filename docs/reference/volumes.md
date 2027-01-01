@@ -340,6 +340,8 @@ The daemon reads the key at `/secrets/key`.
 - **Make a recovery key, and keep it away from the host.**
   `sealab secret recovery` shows it once, and only at a terminal.
   On another host with a copy of the store, or after the TPM is cleared, run `sealab secret recover` and give it the key.
+  Without a recovery key, a store that the host cannot unlock stays closed.
+  To start a new one, stop the Linker, move the directory of the store away, start the Linker, and set each secret again.
 - **The store is in the state directory**, `${XDG_STATE_HOME:-$HOME/.local/state}/sealab/state/secrets`.
 
 The store has these limits:

@@ -48,22 +48,31 @@ func (l *Linker) openSecrets() {
 		err = l.secrets.Unlock(key)
 	}
 	if err != nil {
-		l.log.Warn("the store of secrets is not open; no start gets a secret: sealab secret recover opens it with the recovery key", slog.Any("error", err))
+		l.log.Warn("no start gets a secret: "+l.closedStore(), slog.Any("error", err))
 	}
+}
+
+// closedStore says that the store is not open, and what the operator can do.
+func (l *Linker) closedStore() string {
+	if l.secrets.HasRecovery() {
+		return "the store of secrets is not open: the journal of sealab-linker says why, and sealab secret recover opens it with the recovery key"
+	}
+	return "the store of secrets is not open, and it has no recovery key: the journal of sealab-linker says why, and docs/reference/volumes.md, \"A secret that the host stores\", says how to start a new store"
 }
 
 // secretError is the answer for err of the store about name. No error of the
 // store holds a value or a key.
 func (l *Linker) secretError(name string, err error) error {
+	var damaged *secrets.DamagedError
 	switch {
 	case errors.Is(err, secrets.ErrNoStore):
 		return service.Errorf(service.Unavailable, "the host has no store of secrets: sealab secret set makes it")
 	case errors.Is(err, secrets.ErrLocked):
-		return service.Errorf(service.Unavailable, "the store of secrets is not open: the journal of sealab-linker says why, and sealab secret recover opens it with the recovery key")
+		return service.Errorf(service.Unavailable, "%s", l.closedStore())
 	case errors.Is(err, secrets.ErrNotFound):
 		return service.Errorf(service.NotFound, "the store holds no secret %s", name)
-	case errors.Is(err, secrets.ErrDamaged):
-		return service.Errorf(service.Internal, "the secret %s is damaged: sealab secret set writes it again", name)
+	case errors.As(err, &damaged):
+		return service.Errorf(service.Internal, "the secret %s is damaged: sealab secret set writes it again", damaged.Name)
 	case errors.Is(err, secrets.ErrExists):
 		return service.Errorf(service.AlreadyExists, "%v", err)
 	case errors.Is(err, secrets.ErrConflict):
@@ -307,6 +316,9 @@ func (l *Linker) secretAnswer(endpoint string, in secretCall) (any, error) {
 		}
 		if errors.Is(err, secrets.ErrNotFound) {
 			return nil, service.Errorf(service.NotFound, "the store has no recovery key")
+		}
+		if errors.Is(err, secrets.ErrDamaged) {
+			return nil, service.Errorf(service.Internal, "the recovery key of the store is damaged: while the store is open, sealab secret recovery makes another")
 		}
 	default:
 		return nil, service.Errorf(service.NotFound, "the store has no call %.80q", endpoint)

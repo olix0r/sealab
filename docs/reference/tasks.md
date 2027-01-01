@@ -159,7 +159,7 @@ When a standard error follow is cut and retried without `from`, the command prin
 Any other error returned by the Linker or the Runner ends the follow.
 An interrupt ends the follow without stopping the task.
 The exit status of `task output --follow` is the command's own status; use `task wait` to get the task's status.
-`task show` calls `/sys/task/Show` and displays the task's label, end reason, and image, the command, working directory, variables, and served names that its start gave, its state, its exit status, and how many bytes of standard output the Runner keeps and how many it dropped.
+`task show` calls `/sys/task/Show` and displays the task's label, end reason, and image, the command, working directory, variables, served names, and the names of the secrets that its start gave, its state, its exit status, and how many bytes of standard output the Runner keeps and how many it dropped.
 For a task with tethers, `task show` prints the tethers the task started with under `TETHER`.
 It prints a `realm` line for a task in a realm other than the caller's.
 For a running task, `task show` prints a `usage` line with the task's current resident memory and processor time used when the host provides them; `--json` includes both as `memory_bytes` and `cpu_usec` (`docs/realm-contract.md`), whereas `task list` prints neither.

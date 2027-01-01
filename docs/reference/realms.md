@@ -611,10 +611,10 @@ Each line gives the kind, place, and name, followed by `missing` (present only i
 `-` stands for a value that one side omits.
 A line for a variable names its key and omits its value.
 The kinds `volume`, `inward`, `realm`, and `daemon` represent whole objects.
-The remaining kinds represent members of a realm or daemon: `bind`, `image`, `network`, `device`, `tether`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `live_max`, `sandbox`, `args`, `devices`, `serve`, `local`, and `cron`.
+The remaining kinds represent members of a realm or daemon: `bind`, `image`, `network`, `device`, `tether`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `live_max`, `sandbox`, `args`, `devices`, `serve`, `local`, `secrets`, and `cron`.
 A realm or daemon present on only one side appears as a single line.
 Lines appear in a fixed order: volumes, inward names, and realms, with each realm listing its members and then its daemons, each group sorted by name.
-A mount without an explicit mode defaults to `rw`, a schedule is compared with a single space between its fields, and the order of `devices` and `serve` does not matter.
+A mount without an explicit mode defaults to `rw`, a schedule is compared with a single space between its fields, and the order of `devices`, `serve` and `secrets` does not matter.
 A stopped daemon is not reported as a difference.
 Any realm, daemon, volume, or inward name that the text omits is reported as a difference.
 
@@ -697,10 +697,13 @@ A stopped daemon is never removed, recreated, or started.
 The names that a daemon serves, the inward names leading to them, and the realms that have them all stay intact, and any call in between answers `unavailable`.
 A daemon with `cron` keeps its schedule, and replacing it does not start a task; any scheduled time that passes between removing and recreating it does not start a task.
 
-Apply removes nothing for a refused `Bind` in either of these cases, and reports what is blocking it:
+Apply removes nothing for a refused `Bind` in any of these cases, and reports what is blocking it:
 
 - A task is running in the realm that no stated daemon of the realm started, a task of an unstated daemon is starting or running there, or a realm below has any running or starting task or daemon.
 - `Show` returns no word for the image of a daemon that apply would remove.
+- A daemon that apply would remove has a secret, because only the host can make it again.
+
+Apply does not replace a daemon that has a secret, and it cannot make one, because apply runs in a task.
 
 Apply cannot distinguish a `Bind` blocked by running work from one that is invalid for another reason (such as `processes_max` below 64), because the Linker refuses both with `invalid_argument`.
 In a realm where a stated daemon's task is starting or running and no other work is running, such a `Bind` takes those daemons down, is refused again, and then restores each daemon.

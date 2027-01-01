@@ -251,20 +251,30 @@ func TestAStoreThatDoesNotOpenStopsNoOtherWork(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	const (
+		recovers   = "sealab secret recover opens it"
+		noRecovery = "it has no recovery key"
+	)
 	for name, c := range map[string]struct {
-		key    []byte
-		break_ func(l *Linker)
-		says   string
+		key      []byte
+		recovery bool
+		break_   func(l *Linker)
+		says     string
 	}{
-		"no key file":   {nil, func(*Linker) {}, "sealab secret recover"},
-		"another key":   {bytes.Repeat([]byte{8}, 32), func(*Linker) {}, "sealab secret recover"},
-		"a short key":   {[]byte("x"), func(*Linker) {}, "sealab secret recover"},
-		"damaged check": {storeKey, func(l *Linker) { junk(store(l, "check")) }, "sealab secret recover"},
-		"damaged value": {storeKey, func(l *Linker) { junk(store(l, "values", "sealab", "git", "main")) }, "damaged"},
-		"gone":          {storeKey, func(l *Linker) { os.Remove(store(l, "values", "sealab", "git", "main")) }, "no secret sealab/git/main"},
+		"no key file":                {nil, true, func(*Linker) {}, recovers},
+		"no key file, no recovery":   {nil, false, func(*Linker) {}, noRecovery},
+		"another key":                {bytes.Repeat([]byte{8}, 32), false, func(*Linker) {}, noRecovery},
+		"a short key":                {[]byte("x"), true, func(*Linker) {}, recovers},
+		"damaged check":              {storeKey, true, func(l *Linker) { junk(store(l, "check")) }, recovers},
+		"damaged check, no recovery": {storeKey, false, func(l *Linker) { junk(store(l, "check")) }, noRecovery},
+		"damaged value":              {storeKey, false, func(l *Linker) { junk(store(l, "values", "sealab", "git", "main")) }, "the secret sealab/git/main is damaged: sealab secret set writes it again"},
+		"gone":                       {storeKey, false, func(l *Linker) { os.Remove(store(l, "values", "sealab", "git", "main")) }, "no secret sealab/git/main"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := secretTest(t)
+			if c.recovery {
+				callOK(t, d.root, secretSvc+"/Recovery", `{}`)
+			}
 			d.make("git", `,"secrets":["git=sealab/git/main"]`)
 			ids := d.starts(1)
 			d.end(ids[0], runner.StateExited, ptr(0))
@@ -292,6 +302,31 @@ func TestAStoreThatDoesNotOpenStopsNoOtherWork(t *testing.T) {
 				t.Fatalf("no line says %q: %s", c.says, d.log.String())
 			}
 		})
+	}
+}
+
+// A message about damage names what is damaged, and what writes it again.
+func TestAMessageAboutDamageNamesWhatIsDamaged(t *testing.T) {
+	d := secretTest(t)
+	callOK(t, d.root, secretSvc+"/Recovery", `{}`)
+	junk := func(size int, parts ...string) {
+		p := filepath.Join(append([]string{d.l.state, "secrets"}, parts...)...)
+		if err := os.WriteFile(p, bytes.Repeat([]byte("j"), size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	junk(4, "values", "sealab", "git", "main")
+	msg := refusedWith(t, d.root, taskSvc+"/Spawn", `{"realm":"a","image":"img","secrets":["g=sealab"]}`, "internal")
+	if want := "the secret sealab/git/main is damaged: sealab secret set writes it again"; msg != want {
+		t.Errorf("the message is %q, want %q", msg, want)
+	}
+	// Shorter and longer than the file is.
+	for _, size := range []int{4, 100} {
+		junk(size, "recovery")
+		msg = refusedWith(t, d.root, secretSvc+"/RecoveryBlob", `{}`, "internal")
+		if want := "the recovery key of the store is damaged: while the store is open, sealab secret recovery makes another"; msg != want {
+			t.Errorf("%d bytes: the message is %q, want %q", size, msg, want)
+		}
 	}
 }
 

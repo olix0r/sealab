@@ -320,21 +320,39 @@ func (s *Store) prune(dir string) {
 // holds a temporary file of a write that ended half way, and reports whether it
 // did.
 func removeIfEmpty(dir string) bool {
-	entries, err := os.ReadDir(dir)
+	// The first try reads nothing, and the reads after it stop at the first
+	// secret: a directory can hold many, and a write must not read them all.
+	if syscall.Rmdir(dir) == nil {
+		return true
+	}
+	d, err := os.Open(dir)
 	if err != nil {
 		return false
 	}
-	for _, e := range entries {
-		p := filepath.Join(dir, e.Name())
-		if !strings.HasPrefix(e.Name(), ".") && !(e.IsDir() && removeIfEmpty(p)) {
-			return false
+	defer d.Close()
+	for {
+		entries, err := d.ReadDir(16)
+		for _, e := range entries {
+			p := filepath.Join(dir, e.Name())
+			if !strings.HasPrefix(e.Name(), ".") && !(e.IsDir() && removeIfEmpty(p)) {
+				return false
+			}
+			if !e.IsDir() {
+				os.Remove(p)
+			}
 		}
-		if !e.IsDir() {
-			os.Remove(p)
+		if err != nil {
+			return errors.Is(err, io.EOF) && syscall.Rmdir(dir) == nil
 		}
 	}
-	return os.Remove(dir) == nil
 }
+
+// A DamagedError is ErrDamaged for the one secret Name.
+type DamagedError struct{ Name string }
+
+func (e *DamagedError) Error() string { return ErrDamaged.Error() + ": " + e.Name }
+
+func (e *DamagedError) Unwrap() error { return ErrDamaged }
 
 // walk calls f for each secret at or below the directory dir, sorted by path,
 // with its path below dir.
@@ -410,11 +428,11 @@ func (s *Store) Read(source string) ([]File, error) {
 		}
 		data, err := readBounded(path, MaxValue+overhead)
 		if err != nil {
-			return ErrDamaged
+			return &DamagedError{name}
 		}
 		value, err := decrypt(s.key, data, valueData+name)
 		if err != nil {
-			return ErrDamaged
+			return &DamagedError{name}
 		}
 		if total += len(value); total > MaxBytes {
 			return fmt.Errorf("%w: a start takes at most %d bytes", ErrTooLarge, MaxBytes)
@@ -483,6 +501,9 @@ func (s *Store) RecoveryBlob() ([]byte, error) {
 	data, err := readBounded(filepath.Join(s.dir, recoveryFile), KeySize+overhead)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNotFound
+	}
+	if err == nil && len(data) != KeySize+overhead {
+		err = ErrDamaged
 	}
 	return data, err
 }

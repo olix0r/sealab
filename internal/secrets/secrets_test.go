@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 var testKey = bytes.Repeat([]byte{7}, 32)
@@ -156,6 +157,63 @@ func TestTheLimits(t *testing.T) {
 	if _, err := s.Read("wide"); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("a directory above the limit of bytes: %v", err)
 	}
+}
+
+// The cost of a write of a value of MaxValue bytes, and of its removal, does not
+// grow with the number of secrets beside it.
+func TestTheCostOfAWriteDoesNotGrowWithTheStore(t *testing.T) {
+	value := make([]byte, MaxValue)
+	// costs returns the median cost of each in a directory of n secrets.
+	costs := func(n int) (setCost, removeCost time.Duration) {
+		s := open(t)
+		set(t, s, "many/kept", "v")
+		// No write reads the other secrets, so plain files stand in for
+		// them, without the syncs of Set.
+		for i := range n {
+			if err := os.WriteFile(filepath.Join(s.dir, "values", "many", fmt.Sprint("f", i)), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var sets, removes []time.Duration
+		for range 21 {
+			start := time.Now()
+			if err := s.Set("many/new", value); err != nil {
+				t.Fatal(err)
+			}
+			sets = append(sets, time.Since(start))
+			start = time.Now()
+			if err := s.Remove("many/new"); err != nil {
+				t.Fatal(err)
+			}
+			removes = append(removes, time.Since(start))
+		}
+		slices.Sort(sets)
+		slices.Sort(removes)
+		return sets[len(sets)/2], removes[len(removes)/2]
+	}
+	smallSet, smallRemove := costs(100)
+	largeSet, largeRemove := costs(20000)
+	for what, c := range map[string][2]time.Duration{"set": {smallSet, largeSet}, "remove": {smallRemove, largeRemove}} {
+		if c[1] > 5*c[0]+2*time.Millisecond {
+			t.Errorf("%s costs %v beside 100 secrets and %v beside 20000", what, c[0], c[1])
+		}
+	}
+}
+
+// A directory that holds only what writes that ended half way left, more than
+// one read of it gives, takes the value of a secret.
+func TestADirectoryOfWritesThatEndedHalfWayTakesASecret(t *testing.T) {
+	s := open(t)
+	dir := filepath.Join(s.dir, "values", "a")
+	if err := os.MkdirAll(filepath.Join(dir, "b"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 100 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprint(".new-", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(t, s, "a", "v")
 }
 
 func TestAKeyThatDoesNotOpenAndAStoreThatIsDamaged(t *testing.T) {
