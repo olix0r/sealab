@@ -936,8 +936,8 @@ Options:
 	secretSetHelp = `Store a secret, which the host keeps encrypted on disk.
 
 The command reads the value from standard input, and stores each byte as it
-comes. At a terminal, it reads one line and shows nothing. It takes no value as
-an argument. A value has at most 65536 bytes.
+comes. At a terminal, it reads one line of at most 4094 bytes and shows nothing.
+It takes no value as an argument. A value has at most 65536 bytes.
 
 NAME is a path, such as sealab/git/main. A name is a secret or a directory of
 secrets, and never both. A new value replaces the old one, and the next start of

@@ -39,6 +39,10 @@ var systemdCreds = func(ctx context.Context, in []byte, args ...string) ([]byte,
 	return out.Bytes(), nil
 }
 
+// maxTyped is the most bytes of a line at a terminal that are sure to be whole:
+// the terminal drops each byte of a line after the 4095th, and shows no error.
+const maxTyped = 4094
+
 // atTerminal reports whether the command's standard output is a terminal, where
 // alone a recovery key is shown.
 var atTerminal = isTTY
@@ -132,7 +136,9 @@ func (c *client) noRecovery(open bool) {
 func readSecret(c *client, what string) ([]byte, error) {
 	var value []byte
 	var err error
+	typed := false
 	if f, ok := c.stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		typed = true
 		fmt.Fprint(c.stderr, what+": ")
 		value, err = readHidden(c.ctx, int(f.Fd()))
 		fmt.Fprintln(c.stderr)
@@ -147,6 +153,8 @@ func readSecret(c *client, what string) ([]byte, error) {
 		return nil, failf("internal", "standard input cannot be read: %v", err)
 	case len(value) == 0:
 		return nil, usagef("the %s on standard input is empty", what)
+	case typed && len(value) > maxTyped:
+		return nil, usagef("the %s at a terminal has at most %d bytes: give a longer one on standard input from a file", what, maxTyped)
 	case len(value) > secrets.MaxValue:
 		return nil, usagef("the %s on standard input has more than %d bytes", what, secrets.MaxValue)
 	}

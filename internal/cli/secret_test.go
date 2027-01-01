@@ -135,24 +135,49 @@ func TestSecretSetOnAStoreWithNoCheckChangesNoFile(t *testing.T) {
 	if err := os.Remove(filepath.Join(store, "check")); err != nil {
 		t.Fatal(err)
 	}
-	files := func() string {
-		out := ""
-		filepath.WalkDir(store, func(path string, d fs.DirEntry, err error) error {
-			if err == nil && !d.IsDir() {
-				data, _ := os.ReadFile(path)
-				out += path + " " + string(data) + "\n"
-			}
-			return err
-		})
-		return out
-	}
-	before := files()
+	before := storeFiles(store)
 	code, out, errb := setFrom(t, h, madeUp+"-other", "a")
 	if code == 0 || out != "" || !strings.Contains(errb, "its file check is missing") {
 		t.Fatalf("set: exit %d, %q, %q", code, out, errb)
 	}
-	if after := files(); after != before {
+	if after := storeFiles(store); after != before {
 		t.Fatalf("set changed the store:\n%s\nfrom:\n%s", after, before)
+	}
+}
+
+func echoes(t *testing.T, pts *os.File) bool {
+	t.Helper()
+	state, err := unix.IoctlGetTermios(int(pts.Fd()), unix.TCGETS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state.Lflag&unix.ECHO != 0
+}
+
+// atPrompt runs the command with a terminal as its standard input, and waits
+// for the prompt.
+func atPrompt(t *testing.T, h *testHost, prompt string, args ...string) (ptmx, pts *os.File, done chan int, errb *syncBuffer) {
+	t.Helper()
+	ptmx, pts = ptyPair(t)
+	done, errb = make(chan int, 1), &syncBuffer{}
+	go func() { done <- Run(args, pts, io.Discard, errb, at(h.root)) }()
+	for end := time.Now().Add(5 * time.Second); !strings.Contains(errb.String(), prompt+": ") || echoes(t, pts); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%q: no prompt with the echo off: %q", args, errb.String())
+		}
+	}
+	return ptmx, pts, done, errb
+}
+
+func commandEnded(t *testing.T, done chan int, errb *syncBuffer, want int) {
+	t.Helper()
+	select {
+	case code := <-done:
+		if code != want {
+			t.Fatalf("exit %d, %q", code, errb.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("the command did not end: %q", errb.String())
 	}
 }
 
@@ -165,40 +190,13 @@ func TestASecretPromptEndsAtAnInterrupt(t *testing.T) {
 	keep := make(chan os.Signal, 1)
 	signal.Notify(keep, syscall.SIGINT)
 	defer signal.Stop(keep)
-	echoes := func(pts *os.File) bool {
-		state, err := unix.IoctlGetTermios(int(pts.Fd()), unix.TCGETS)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return state.Lflag&unix.ECHO != 0
-	}
-	// at runs the command with a terminal as its standard input, and waits for
-	// the prompt.
-	at := func(prompt string, args ...string) (ptmx, pts *os.File, done chan int, errb *syncBuffer) {
-		ptmx, pts = ptyPair(t)
-		done, errb = make(chan int, 1), &syncBuffer{}
-		go func() { done <- Run(args, pts, io.Discard, errb, at(h.root)) }()
-		for end := time.Now().Add(5 * time.Second); !strings.Contains(errb.String(), prompt+": ") || echoes(pts); time.Sleep(10 * time.Millisecond) {
-			if time.Now().After(end) {
-				t.Fatalf("%q: no prompt with the echo off: %q", args, errb.String())
-			}
-		}
-		return ptmx, pts, done, errb
-	}
 	ended := func(done chan int, errb *syncBuffer, want int) {
 		t.Helper()
-		select {
-		case code := <-done:
-			if code != want {
-				t.Fatalf("exit %d, %q", code, errb.String())
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("the command did not end: %q", errb.String())
-		}
+		commandEnded(t, done, errb, want)
 	}
 	interrupted := func(prompt string, args ...string) {
 		t.Helper()
-		_, pts, done, errb := at(prompt, args...)
+		_, pts, done, errb := atPrompt(t, h, prompt, args...)
 		if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
 			t.Fatal(err)
 		}
@@ -206,22 +204,85 @@ func TestASecretPromptEndsAtAnInterrupt(t *testing.T) {
 		if want := prompt + ": \nsealab: canceled: the read of the " + prompt + " was interrupted\n"; errb.String() != want {
 			t.Errorf("stderr %q, want %q", errb.String(), want)
 		}
-		if !echoes(pts) {
+		if !echoes(t, pts) {
 			t.Error("the echo stays off")
 		}
 	}
 	interrupted("value", "secret", "set", "a")
 	// A line that the terminal gets is the value.
-	ptmx, pts, done, errb := at("value", "secret", "set", "a")
+	ptmx, pts, done, errb := atPrompt(t, h, "value", "secret", "set", "a")
 	if _, err := io.WriteString(ptmx, madeUp+"\n"); err != nil {
 		t.Fatal(err)
 	}
 	ended(done, errb, 0)
-	if !echoes(pts) || strings.Contains(errb.String(), madeUp) {
-		t.Errorf("echo %v, stderr %q", echoes(pts), errb.String())
+	if !echoes(t, pts) || strings.Contains(errb.String(), madeUp) {
+		t.Errorf("echo %v, stderr %q", echoes(t, pts), errb.String())
 	}
 	h.must(t, "secret", "recovery")
 	interrupted("recovery key", "secret", "recover")
+}
+
+// The terminal drops each byte of a line after the 4095th, and gives the
+// newline. A line of 4095 bytes can so be one that it cut: set and recover
+// refuse it, and set changes no file.
+func TestASecretPromptRefusesALineThatTheTerminalCanCut(t *testing.T) {
+	standInCreds(t)
+	terminal(t)
+	h := newTestHost(t)
+	typed := func(n int, want int, prompt string, args ...string) string {
+		t.Helper()
+		ptmx, _, done, errb := atPrompt(t, h, prompt, args...)
+		if _, err := io.WriteString(ptmx, strings.Repeat("x", n)+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		commandEnded(t, done, errb, want)
+		return errb.String()
+	}
+	dir := filepath.Join(filepath.Dir(h.root), "state", "secrets")
+	typed(4094, 0, "value", "secret", "set", "a")
+	sealed, err := os.ReadFile(secrets.SealedPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := secrets.New(dir)
+	if err := store.Unlock(bytes.TrimPrefix(sealed, []byte("sealed:"))); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.Read("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(stored[0].Value); got != strings.Repeat("x", 4094) {
+		t.Fatalf("stored %d bytes of 4094", len(got))
+	}
+	h.must(t, "secret", "recovery")
+	before := storeFiles(dir)
+	refused := func(n int, prompt string, args ...string) {
+		t.Helper()
+		want := prompt + ": \nsealab: invalid_argument: the " + prompt + " at a terminal has at most 4094 bytes: give a longer one on standard input from a file\n"
+		if got := typed(n, 2, prompt, args...); !strings.HasPrefix(got, want) {
+			t.Errorf("%d bytes: stderr %q, want the start %q", n, got, want)
+		}
+	}
+	refused(4095, "value", "secret", "set", "a")
+	refused(5000, "value", "secret", "set", "a")
+	refused(5000, "recovery key", "secret", "recover")
+	if after := storeFiles(dir); after != before {
+		t.Errorf("a refused line changed the store:\n%s\nfrom:\n%s", after, before)
+	}
+}
+
+// storeFiles returns each file of the store in dir, with its content.
+func storeFiles(dir string) string {
+	out := ""
+	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			data, _ := os.ReadFile(path)
+			out += path + " " + string(data) + "\n"
+		}
+		return err
+	})
+	return out
 }
 
 func TestSecretSetSaysWhenTheHostCannotSeal(t *testing.T) {

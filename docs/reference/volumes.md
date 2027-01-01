@@ -333,6 +333,7 @@ The daemon reads the key at `/secrets/key`.
 
 - **No command gives a value.**
   `sealab secret set` reads it from standard input, and `sealab secret list` gives names alone.
+  At a terminal, `sealab secret set` reads one line of at most 4094 bytes: give a longer value on standard input from a file.
 - **The key of the store is sealed by the TPM and the host.**
   The first `sealab secret set` makes it with `systemd-creds --user`.
   A step before each start of the Linker decrypts it into the runtime directory, and takes about a second.
