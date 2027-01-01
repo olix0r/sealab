@@ -40,7 +40,7 @@ The agent talks only to its model.
 Without `2>/dev/null`, your terminal also shows each step the agent takes.
 `--bind /s/messages=/svc/anthropic` lends the `/svc/anthropic` service to the realm.
 A daemon in another realm serves that service and keeps the API key, so the agent never sees the key.
-By convention, a realm has a model at `/s/NAME`, where NAME is `messages` for Claude Code, `responses` for Codex, and `antigravity` for the Antigravity CLI ([agents.md](docs/reference/agents.md#the-proxy)).
+By convention, a realm has a model at `/s/NAME`, where NAME is `messages` for Claude Code, `responses` for Codex, and `agy` for the Antigravity CLI ([agents.md](docs/reference/agents.md#the-proxy)).
 The *root* is the host's own realm, and the *operator* is the person who runs sealab on the host.
 The operator gave the root a short name for the agent image, the *word* `agent`, and `reef` gets the image by that word.
 [An agent with a model](docs/reference/install.md#an-agent-with-a-model) shows how to create the service and word used in this example.

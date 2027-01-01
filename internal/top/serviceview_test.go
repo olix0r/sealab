@@ -585,3 +585,18 @@ func TestEnterOnAPathOfARealmOpensTheViewWithItsCalls(t *testing.T) {
 	wait(t, sim, "tttt0002", "Profile", "404")
 	wantBar(t, sim, 140, "q Quit  Esc Back  ⏎ Open  o Task  d Daemon", "3 calls")
 }
+
+// The view of a name of the intake of telemetry says that the Linker makes no
+// span of its calls: the job, the path below /sys, and the Linker's own name.
+func TestTheViewOfTheIntakeSaysWhyItShowsNoCalls(t *testing.T) {
+	for _, name := range []string{"s/telemetry", "sys/telemetry/write", "telemetry/write"} {
+		t.Run(name, func(t *testing.T) {
+			h := serviceHost()
+			h.realmShow = func(id string) (int, string) {
+				return 200, `{"id":"` + id + `","name":"team","services":[{"name":"` + name + `","protocol":"o/v1","to":"` + name + `"}]}`
+			}
+			sim := serviceScreen(t, h, rex.View{Kind: rex.Service, ID: name, Realm: "rrrr0001"})
+			wait(t, sim, "no calls", "the Linker makes no span of a call of "+name)
+		})
+	}
+}

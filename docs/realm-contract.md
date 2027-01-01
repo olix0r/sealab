@@ -1464,8 +1464,8 @@ No set holds that path, and no bind leads to it, so no realm can be given them.
 
 A convention says where sealab's tools look for a service by default, and where a person looks.
 Nothing enforces it.
-The Linker gives a name no right and no meaning for its prefix, and refuses no name for its spelling.
-A maker binds any service at any path.
+The Linker gives a name no right and no meaning for its prefix.
+A maker binds any service at any path, but for the paths that the root holds for the system ("The system's paths").
 A variable that names another path, such as `SEALAB_PROXY_ANTHROPIC_SERVICE`, still names it.
 Discovery by protocol stays as it is.
 

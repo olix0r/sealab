@@ -535,7 +535,7 @@ sealab realm bind sealab --bind /ci/gate=./ci/gate/gate
 ```
 
 - If `sealab` has the git service at a different path, give it to `sealab/ci` with an option such as `--bind /s/git=/git/sealab`.
-- To file the item, give `sealab/ci` and `sealab/ci/gate` an item list, for example with `--bind /s/items=/items/atrt`.
+- To file the item, give `sealab/ci` an item list, for example with `--bind /s/items=/items/atrt`, and then give it to `sealab/ci/gate` with `--bind /s/items`.
 - To give a realm below `sealab` access to the gate, run `sealab realm bind sealab/REALM --bind /ci`, which includes every name under `/ci`.
 
 A gate with no `fetch` realm needs the realm, the `crates` volume and the tethers.

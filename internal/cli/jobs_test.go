@@ -29,12 +29,16 @@ func TestTheCommandsThatBindTheNewNames(t *testing.T) {
 	if code, _, errb := runAt(dl.root, "realm", "bind", "--bind", "/s/telemetry=./sys/telemetry/write"); code != 1 || !strings.Contains(errb, "already_exists") {
 		t.Errorf("a second bind of the root: exit %d: %s", code, errb)
 	}
+	// The root's job can be taken under its own name.
+	run("realm", "new", "taker", "--bind", "/s/telemetry")
 	run("realm", "bind", "team", "--bind", "/s/telemetry=/telemetry/write")
 	run("realm", "bind", "old", "--bind", "/s/telemetry=/telemetry/write")
 	run("realm", "bind", "all", "--bind", "/s/telemetry=/sys/telemetry/write")
 	run("realm", "bind", "team", "--bind", "/sys/telemetry/read=/telemetry/read")
 	run("realm", "bind", "team/sub", "--bind", "/s/telemetry=/telemetry/write")
+	run("realm", "bind", "old", "--bind", "/sys/telemetry/read=/telemetry/read")
 	for realm, want := range map[string][]string{
+		"old":      {"/s/telemetry", "/sys/telemetry/read"},
 		"team":     {"/s/telemetry", "/sys/telemetry/read", "/telemetry/read", "/telemetry/write"},
 		"team/sub": {"/s/telemetry", "/telemetry/write"},
 	} {
@@ -52,6 +56,24 @@ func TestTheCommandsThatBindTheNewNames(t *testing.T) {
 	if got := dl.list(t).names(); !slices.Contains(got, "/s/telemetry") {
 		t.Errorf("the root lists %v", got)
 	}
+}
+
+// The commands of docs/reference/building.md, "Setup" of the gate: the realm
+// ci takes the item list under /s/items, and gives it to ci/gate by that name.
+func TestTheRealmsOfTheGateTakeTheItemList(t *testing.T) {
+	dl := newDirLinker(t)
+	run := func(args ...string) {
+		t.Helper()
+		if code, out, errb := runAt(dl.root, args...); code != 0 {
+			t.Fatalf("%v: exit %d: %s%s", args, code, out, errb)
+		}
+	}
+	run("realm", "bind", "--bind", "/items/atrt=./sys/version")
+	run("realm", "new", "ci", "--bind", "/s/items=/items/atrt")
+	if code, _, errb := runAt(dl.root, "realm", "new", "ci/gate", "--bind", "/s/items=/items/atrt"); code != 1 || !strings.Contains(errb, "not_found") {
+		t.Errorf("ci/gate with the source of ci: exit %d: %s", code, errb)
+	}
+	run("realm", "new", "ci/gate", "--bind", "/s/items")
 }
 
 // boundIn returns the names of the services of a realm, from show --json.

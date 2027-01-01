@@ -22,8 +22,8 @@ The gate and the queue take `sealab::s/git` with no `--remote`, and the gate fil
 
 Bind before you install, and before a gate or a queue builds this version: a realm that holds `OLD=SOURCE` gets `NEW=SOURCE` beside it with `sealab realm bind REALM --bind NEW=SOURCE`, a realm before the realms below it.
 Keep each old bind, also in a text of `sealab realm apply`, which removes a bind that the text omits.
-Where `OLD` is a set, `NEW` takes one server in it, such as `/s/git=/git/sealab`; a realm with the set `/sys` or `/telemetry` binds `/s/telemetry` from its `.../write`.
-The root needs `/s/telemetry`, which leads to `/sys/telemetry/write`; a second run of its line is refused with `already_exists`:
+Where `OLD` is a set, `NEW` takes one server in it, such as `/s/git=/git/sealab`; a realm with the set `/sys` binds `/s/telemetry=/sys/telemetry/write`, and one with the set `/telemetry` binds `/s/telemetry=/telemetry/write` and `/sys/telemetry/read=/telemetry/read`.
+At the root, `/s/telemetry` leads to `/sys/telemetry/write`, so that a realm can take it with `--bind /s/telemetry`; a second run of this line is refused with `already_exists`:
 
 ```
 sealab realm bind --bind /s/telemetry=./sys/telemetry/write

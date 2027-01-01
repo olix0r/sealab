@@ -448,7 +448,7 @@ For a Linker-reported call, the status reflects what the Linker observed.
 Any field omitted by a server's span displays as `-`.
 At path `/`, the view matches server-reported calls by the service's name in the root, just as it matches Linker-reported calls.
 For system paths, the attribute stores the path without a leading `/`, such as `sys/task`.
-Because the Linker does not emit spans for calls to `/sys/realm`, `/sys/service`, `/sys/version`, `/sys/volume`, or `/sys/telemetry/write` (see `telemetry.md`, "The Linker's spans"), the view for those names does not show calls and notes this in the upper part.
+Because the Linker does not emit spans for calls to `/sys/realm`, `/sys/service`, `/sys/version`, `/sys/volume`, or `/sys/telemetry/write`, which `/s/telemetry` leads to (see `telemetry.md`, "The Linker's spans"), the view for those names does not show calls and notes this in the upper part.
 The telemetry service also does not emit spans for calls it serves, so the view for `/sys/telemetry/read` does not show calls.
 For a Linker-reported call, the endpoint, status, and byte counts come from `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up`, and `sealab.bytes_down`, displaying `-` for any missing attribute.
 The view keeps the newest 200 calls and shows `newest 200 of N calls` in the status line when more exist.

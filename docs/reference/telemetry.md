@@ -498,7 +498,7 @@ For the causes of `invalid_argument`, run `sealab service describe /sys/telemetr
   The top span of a session names the Linker's `Spawn` or `Run` span as its parent, and the response includes that span (with speaker `system`) when the caller can read the starting caller's path (see "The Linker's spans").
 - **`Calls`** returns the newest calls reported by connection servers for a service that a path and the paths below it have.
   Its input requires `service` (the name under which the callers have the service) and accepts an optional `path`.
-  Omit the leading `/` in `service`: use `s/messages` for a realm that has it at `/s/messages`.
+  Omit the leading `/` in `service`: use `svc/anthropic` for the root's `/svc/anthropic`, and `s/messages` for a realm that has it at `/s/messages`.
   When a caller at the root requests path `/`, `service` is matched against the root's service name (as in `sealab.host_service`), returning every caller's calls regardless of the name each caller uses; for any other caller or path, it matches the name under which the callers have the service.
   Its response contains `calls` (oldest first, at most 1000) and `rows_after` (as in `Trace`).
   Each call has `path` (the path that made the connection), `service`, `endpoint`, `trace_id`, `span_id`, `start`, `duration_ns`, `error` (omitted when false), and `status`, `bytes_up`, and `bytes_down` (each omitted when absent from the server's span).
@@ -507,7 +507,7 @@ For the causes of `invalid_argument`, run `sealab service describe /sys/telemetr
   Because the Linker's connection span ends at the ask response while the connection continues, the response includes every call starting at or after the connection span's start time ("The store").
   A call arriving after its connection record was evicted is not included.
   ```
-  sealab service call /sys/telemetry/read/Calls '{"service":"s/messages"}'
+  sealab service call /sys/telemetry/read/Calls '{"service":"svc/anthropic"}'
   ```
 - **`Follow`** streams exports after a cursor as they arrive until the caller ends the call, or, with `once`, until it has returned what the service had when the call began.
   Its request body is a JSON object with optional fields `path`, `signals` (a list of `traces`, `metrics`, and `logs`), `cursor`, `last`, and `once`.

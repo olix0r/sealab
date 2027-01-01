@@ -2,7 +2,7 @@
 
 The git service is bound to one remote, such as the remote for sealab's own repository.
 It runs as a daemon in its own realm below `svc` (see "Setup").
-A task has no key and has no network by default, so a realm reaches the remote through the service under the name `git`.
+A task has no key and has no network by default, so a realm reaches the remote through the service, by convention at `/s/git`.
 The program is `sealab-svc-git`, the entry point of the image `localhost/sealab-svc-git:dev`.
 The service keeps a bare copy of the remote in its directory on disk and runs real git for each call.
 Its description states the protocol `sealab.olix0r.net/git/v1` (the constant `gitservice.Protocol` in `internal/gitservice`), and the service has three endpoints:
