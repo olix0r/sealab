@@ -182,6 +182,7 @@ func newGate(cfg config, logger *slog.Logger) (*gate, error) {
 		// A result of a gate that ran only the whole suite.
 		if g.st.Results[i].Covers == nil {
 			covers := wholeCovers()
+			covers.Why, covers.Host = "an earlier gate ran the commit", []string{hostUnknown}
 			g.st.Results[i].Covers = &covers
 		}
 	}

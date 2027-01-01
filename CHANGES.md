@@ -20,13 +20,14 @@ When it names something and the call did not give `host_checked=true`, the answe
 The new member `host_checks` of that answer holds the entries of the gate, word for word.
 The member `files` is now for `conflict` alone.
 A result with no `covers`, as from an older gate, also gives `needs_host`, and the answer says why in `why`.
+When the gate cannot tell what stays for the host, as with a table that does not parse, `covers.host` now has an entry that says so, and no longer is empty.
 A change below `tether/`, `bridge/`, `nix/` or `internal/runner/`, or of a file `flake.*`, now lands with no check on a host when the gate names nothing for it.
 A second call with `host_checked=true` gets no second run of the gate while `main` stays, and `message` and `author` are the same.
 When `main` has moved, the gate runs the new joined commit.
 
 ### Do
 
-Build the merge queue again and start it again, as `docs/reference/building.md`, "The merge queue", says.
+Build the gate and the merge queue again and start each again, as `docs/reference/building.md`, "The gate" and "The merge queue", says.
 
 ## 2027-01-01: the gate runs the Nix checks
 

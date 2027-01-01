@@ -770,6 +770,7 @@ The queue pushes the joined commit to the working branch, `queue/try`, and calls
 Each realm of a team may push `dev/*`.
 The working branch is outside `dev/*`, so that no such realm can move it from under the gate and stall the queue.
 The queue reads `covers.host` of a result that passed.
+When the gate cannot tell what stays for the host, as with a table that does not parse, that list has one entry that says so, and the queue asks for the host.
 When it names something, or the result has none, and no call gave `host_checked=true`, the try ends with `needs_host`.
 Else the queue fetches again, and pushes that commit to `main` with no force and no lease.
 `main` only goes forward: git refuses a push that is no fast-forward. When `main` moved in the meantime, the try starts again from the new `main`, and the branch keeps its place.
