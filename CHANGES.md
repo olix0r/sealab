@@ -18,7 +18,7 @@ When the host binds an image word of the root, the Runner resolves the full imag
 Each task of the word runs the image of that id, and a start asks podman nothing about the config of the image.
 A bind of a word whose image the host does not hold, whose image has no layer or whose config is larger than 256 KiB is refused, and the word keeps its old image.
 The Runner gives each bound image a name of its own, `localhost/sealab-bound:ID`, so that `podman image prune` and `podman untag` of your tags leave the image in place.
-The Runner removes that name when no word leads to the image.
+The Runner removes that name when no word leads to the image; for a full image name that the record of a realm held, it does so at the next start of the Linker after no realm holds that name.
 `podman image prune --all` and `podman rmi --force` can still remove a bound image.
 A start of a task of such a word is then refused, or the task fails, until you bind the word again.
 A bind of the same name waits for no running task, because it changes no realm.

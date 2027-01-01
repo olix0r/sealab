@@ -222,7 +222,7 @@ A maker lends them by a call of `/sys/realm/New` or `/sys/realm/Bind`, which bin
   A record of an older Linker can hold the member `attrs`, and can bind the name `sealab.telemetry.facts` to itself, written bare and not as two paths: a restore ignores both, and writes nothing.
   For a realm whose source is a realm, a restore resolves each bind, image, network, device, tether and volume again against what the source restored, and a realm for which one fails is held.
   For a realm whose source is the root, a restore resolves each word of an image, a network and a device against the words of the root, and each bind of its tethers against the tethers of the root, and does not ask the host whether it holds a service, a network, a device or a volume ("A realm's services", "The words of the root", "A realm's volumes").
-  It reads an image only for a word of the root that has no check yet ("The words of the root").
+  It reads an image only for a word of the root, or for a full image name in the record of a realm directly below the root, that has no check yet ("The words of the root").
 - A realm whose record names a task as its parent is held: no realm is below a task.
   A realm or a task whose record and the Runner differ on its parent, at a restore or at a later check of the Runner's list, is held.
 - A realm or a task that is held is served no more; the Linker stops no task of it and removes nothing of it in the Runner, its directory and its socket go, its record stays, and it logs `held` with the reason.
@@ -437,7 +437,7 @@ The same `Bind` gives the root its tethers, in the member `tethers`, and the rul
   A `Bind` whose image the host does not have, whose image has no layer or whose config is larger than 256 KiB gets `invalid_argument`, and nothing changes.
   A new image under the same name changes no realm, so no task hinders the `Bind` that reads it.
 - The Runner gives each image of a word of the root the name `localhost/sealab-bound:ID` of its own, so that `podman image prune` and `podman untag` of another name leave the image.
-  It takes the name away when no word leads to the image.
+  It takes the name away when no word leads to the image; for a full image name that the record of a realm held from before the root held words, it does so at the next start of the Linker after no realm holds that name.
 - A record from before the root held checks names no image.
   The Linker has the Runner read the image of each such word at its start, and writes the record of the root.
   When the read fails, the next task of the word reads the image and records it.

@@ -67,7 +67,7 @@ The work of `sealab-tether` counts toward the task's realm limits.
 The empty file `<id>.run` indicates that a signal ending the unit's main process is a `sealab-tether` failure, even to a Runner that starts later.
 Before starting a task, the Runner asks the host whether `sealab-tether` is a regular file that the Runner can run, and refuses to start the task if it is not.
 podman silently falls back to `conmon` for a missing path.
-The Runner makes its asks of the host and its queries of podman's service for a start at the same time where one does not need the answer of another, such as the two lists of volumes, the read of the image and the ask for `sealab-tether`.
+The Runner makes its asks of the host and its queries of podman's service for a start at the same time where one does not need the answer of another, such as the two lists of volumes and the ask for `sealab-tether`.
 When two of them fail, the start gets the error of the one that comes first in a fixed order: the volumes and their directories, the certificates, the image, `sealab-tether`, then `runsc`.
 The unit's standard error appends to `<id>.log`.
 As a result, the log also contains podman's errors when a task cannot start (such as for a missing image), output from `sealab-tether`, and sealab's messages about a volume part and about `/dev/kvm`.

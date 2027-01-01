@@ -145,7 +145,7 @@ A name that the root binds has a source of the form `./REALM/.../NAME`, such as 
   The bind is refused when the host does not have the image or the image has no layer, and the word keeps its old image.
   A restart of the Linker or of a daemon uses the image of the last bind.
 - The Runner gives each image of a word of the root the name `localhost/sealab-bound:ID` of its own, so `podman image prune` and `podman untag` of your names leave it.
-  It takes that name away when no word leads to the image.
+  It takes that name away when no word leads to the image; for a full image name that a realm's record held from before the root had words, it does so at the next start of the Linker after no realm holds that name.
   `podman image prune --all` and `podman rmi --force` can still remove it; a task of the word then does not start until the word is bound again.
 - `--exact` with no realm named acts on everything the root has: every name, word, and tether path that the command omits is removed.
   For example, `realm bind --exact --bind /PATH=./REALM/.../NAME2` also removes every word and every tether.

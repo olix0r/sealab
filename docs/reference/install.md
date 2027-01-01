@@ -783,7 +783,7 @@ The module cannot use it because the host does not have a text for its root.
   In that case, the image stays, the unit's journal notes it, and each later run of `sealab-apply` tries again.
 - If an old image still has a name other than the Runner's `localhost/sealab-bound:ID` when `sealab-apply` checks, the unit forgets it even if that name is removed later, and removing it becomes your responsibility.
   An image with the Runner's name alone stays on the unit's list, and a later run removes it once no word leads to it.
-  A declared image whose name changes with each build behaves this way.
+  The unit never removes an old build of a declared image whose name changes with each build: that build keeps its name, and removing it is your responsibility.
 - If the flake sets `inputs.sealab.inputs.nixpkgs.follows`, that nixpkgs must contain the version of Go that `go.mod` names.
 - The module never removes a named image.
 
