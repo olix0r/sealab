@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -369,7 +370,7 @@ func (l *deliveries) deliver(d *net.UnixConn) (c *delivered, err error) {
 	}
 	// One byte more than SWITCHED has, so that a longer message is seen.
 	var b [2]byte
-	if n, err := d.Read(b[:]); err != nil || n != 1 || b[0] != msgSwitched {
+	if n, err := readSwitched(d, b[:]); err != nil || n != 1 || b[0] != msgSwitched {
 		client.Close()
 		if err != nil {
 			return nil, fmt.Errorf("the delivery ended with no SWITCHED: %w", err)
@@ -377,6 +378,19 @@ func (l *deliveries) deliver(d *net.UnixConn) (c *delivered, err error) {
 		return nil, fmt.Errorf("the type %d came in place of SWITCHED", b[0])
 	}
 	return &delivered{Conn: client, record: record, early: early, release: release}, nil
+}
+
+// readSwitched reads the record that follows ACCEPT. The Linker closes the
+// delivery as soon as it has sent SWITCHED. Linux can then give a read that
+// does not block the end of the delivery before it gives that record: the read
+// finds no record, the send and the close come, and the read then sees the
+// close. A second read finds each record that the peer sent before it closed.
+func readSwitched(d io.Reader, b []byte) (int, error) {
+	n, err := d.Read(b)
+	if err == io.EOF {
+		n, err = d.Read(b)
+	}
+	return n, err
 }
 
 // delivered is a client's connection, with what CONNECT stated of it. A read

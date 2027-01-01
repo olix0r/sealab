@@ -142,6 +142,8 @@ A server handles multiple deliveries concurrently and performs the following ste
    The bytes of `early` come first in the client's stream.
 
 If a delivery ends without `SWITCHED`, it is void, and the server closes the client's connection.
+Each side closes a delivery as soon as it has sent its last message.
+On Linux, a non-blocking read of a `SOCK_SEQPACKET` socket can then return end of file before it returns that message, so read once more after an end of file.
 
 `REVOKE` comes later and is not yet implemented.
 It carries the `caller` and `name` strings with the bounds above on its own delivery, telling the server to close every connection whose `CONNECT` had both values.

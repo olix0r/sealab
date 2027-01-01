@@ -10,6 +10,16 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: a server keeps a connection that the Linker delivers
+
+### New
+
+Sometimes a server closed a good connection at its delivery, and the caller saw it break with no answer.
+The server logged `the delivery ended with no SWITCHED: EOF`.
+Rarely, a caller also got `unavailable: the server does not answer` in place of the server's refusal.
+Both are repaired.
+A server of your own that reads a delivery with a non-blocking read needs the same repair: `docs/reference/connect.md`, "The server's side".
+
 ## 2026-12-31: the root checks an image once, and a task runs it by digest
 
 ### New
