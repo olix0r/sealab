@@ -10,6 +10,19 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: the gate uses the race detector once a day
+
+### New
+
+A run of the gate for a commit has no `-race`, so its answer comes sooner.
+The daily run of `main` has `-race` on the whole suite, and `covers.race` of its result is true.
+A data race can reach `main`: the daily run then files the item `main-fails`, and only a daily run that passes closes it.
+
+### Do
+
+Build the gate again and start it again, as `docs/reference/building.md`, "The gate", says.
+Before a release, look for the item `main-fails`.
+
 ## 2027-01-01: sealab's tools look at new names of services
 
 ### New

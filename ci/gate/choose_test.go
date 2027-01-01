@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"log/slog"
 	"net/http"
 	"os"
@@ -493,6 +494,40 @@ func TestTheGateRunsMainWholeOnceADay(t *testing.T) {
 	}
 	h.commit("main", map[string]string{"a/fail_test.go": oneTest("a", "TestBad")})
 	await(t, "close", func() bool { return !strings.Contains(items(), "main-fails") })
+}
+
+// Only the run of the day has -race. Its item of a main that fails stays when a
+// run of the same main without -race passes.
+func TestOnlyTheRunOfTheDayHasRace(t *testing.T) {
+	h := newTableHarness(t)
+	h.stop()
+	items := itemList(t, h.linker)
+	h.commit("main", map[string]string{
+		"a/race_test.go": "//go:build race\n\npackage a\n\nimport \"testing\"\n\nfunc TestRace(t *testing.T) { t.Error(\"with -race\") }\n",
+	})
+	main := h.git("rev-parse", "main")
+	id := h.change(t, map[string]string{"a/a.go": "package a\n\n// A change.\n"})
+	daily := h.cfg.Daily
+	h.cfg.Daily = 0
+	h.start(t)
+	for _, commit := range []string{id, main} {
+		if res := h.check(t, commit, false); res.Result != passed || res.Covers.Race {
+			t.Errorf("a run that somebody asked for: %+v, %+v", res, res.Covers)
+		}
+	}
+	h.stop()
+	h.cfg.Daily = cmp.Or(daily, time.Hour)
+	h.start(t)
+	await(t, "the run of the day", func() bool { r, _ := h.kept(main); return r.Result == failed && r.Covers.Race })
+	await(t, "item", func() bool { return strings.Contains(items(), "main-fails") })
+	if res := h.check(t, main, true); res.Result != passed || res.Covers.Race {
+		t.Errorf("a run of main again: %+v, %+v", res, res.Covers)
+	}
+	// The gate writes its items before it takes the next run.
+	h.check(t, id, true)
+	if got := items(); !strings.Contains(got, "TestRace") {
+		t.Errorf("a run with no -race closed the item: %s", got)
+	}
 }
 
 // A run that somebody asked for goes before the run of the day.

@@ -12,7 +12,12 @@ import (
 // suiteOf runs the suite on a module of files.
 func suiteOf(t *testing.T, files map[string]string) (report, string) {
 	t.Helper()
-	dir := t.TempDir()
+	return suiteIn(t, t.TempDir(), files)
+}
+
+// suiteIn is suiteOf in the directory dir, which can hold the choice of the run.
+func suiteIn(t *testing.T, dir string, files map[string]string) (report, string) {
+	t.Helper()
 	files["go.mod"] = "module example.test/m\n\ngo 1.27\n"
 	for name, text := range files {
 		path := filepath.Join(dir, srcDir, name)
@@ -205,7 +210,12 @@ func TestAGoCommandThatCannotStartIsABrokenRunAtEachStep(t *testing.T) {
 
 // A race in an example, which passes, is a race outside a test.
 func TestARaceInAPassedTestFailsThePackage(t *testing.T) {
-	rep, _ := suiteOf(t, map[string]string{"a/a_test.go": `package a
+	dir, c := t.TempDir(), choice{Covers: wholeCovers(), Lint: true}
+	c.Race = true
+	if err := writeJSON(dir, choiceFile, c); err != nil {
+		t.Fatal(err)
+	}
+	rep, _ := suiteIn(t, dir, map[string]string{"a/a_test.go": `package a
 
 import (
 	"testing"

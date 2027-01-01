@@ -321,6 +321,28 @@ func (h *harness) check(t *testing.T, commit string, again bool) Result {
 	return res
 }
 
+// daily0 gives the result of a run of the commit as the run of the day, which
+// has -race.
+func (h *harness) daily0(t *testing.T, commit string) Result {
+	t.Helper()
+	h.stop()
+	h.g.mu.Lock()
+	h.g.st.Queue = []entry{{Commit: commit, Full: true, Daily: true}}
+	err := h.g.save()
+	h.g.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.start(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	res, err := h.g.check(ctx, checkInput{Commit: commit, Full: true})
+	if err != nil {
+		t.Fatalf("Check %s: %v", commit, err)
+	}
+	return res
+}
+
 // names are the package and the test of each failure, sorted.
 func names(failures []Failure) []string {
 	var all []string
@@ -462,7 +484,7 @@ func TestNever(t *testing.T) {}
 `,
 		"raw:g/g.go": "package g\nimport \"fmt\"\nfunc F() {   fmt.Printf(\"%d\", \"x\") }\n",
 	})
-	res := h.check(t, id, false)
+	res := h.daily0(t, id)
 	want := []string{" gofmt", " vet", "example.test/m/c TestBad", "example.test/m/d ", "example.test/m/d TestOnce", "example.test/m/e ", "example.test/m/e TestBoom", "example.test/m/g "}
 	if res.Result != failed || !slices.Equal(names(res.Failures), want) || res.NotRun != 2 {
 		t.Errorf("the result: %s %d, the failures %q and flaky %q, want %q", res.Result, res.NotRun, names(res.Failures), names(res.Flaky), want)

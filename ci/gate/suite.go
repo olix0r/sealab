@@ -41,7 +41,8 @@ var shards = []struct {
 // timeout is the time limit of each run of tests.
 const timeout = "25m"
 
-// The test of the trees also runs with no -race and with 60 cases.
+// The test of the trees also runs with no -race and with 60 cases, in each run
+// that has its package whole.
 const (
 	treesPkg  = "internal/top"
 	treesTest = "TestHeldByAgreesWithExplainOnRandomTrees"
@@ -51,8 +52,12 @@ const (
 var listed = regexp.MustCompile(`^(Test|Example|Fuzz)\S*$`)
 
 // goTest is the start of each run of tests.
-func goTest(more ...string) []string {
-	return append([]string{"go", "test", "-race", "-count=1", "-v", "-json", "-timeout", timeout}, more...)
+func (s *suite) goTest(more ...string) []string {
+	args := []string{"go", "test"}
+	if s.choice.Race {
+		args = append(args, "-race")
+	}
+	return slices.Concat(args, []string{"-count=1", "-v", "-json", "-timeout", timeout}, more)
 }
 
 // event is a line of go test -json.
@@ -425,7 +430,7 @@ func (s *suite) plan() ([]*job, error) {
 		})
 		listing = pkgs
 	}
-	d, err = s.command(s.src, nil, goTest(append([]string{"-list", "."}, listing...)...)...)
+	d, err = s.command(s.src, nil, s.goTest(append([]string{"-list", "."}, listing...)...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -455,11 +460,11 @@ func (s *suite) plan() ([]*job, error) {
 		}
 	}
 	var slow []*job
-	rest := &job{name: "rest", dir: s.src, args: goTest(), want: tests}
+	rest := &job{name: "rest", dir: s.src, args: s.goTest(), want: tests}
 	// one is a job of the tests mine of the package name.
 	one := func(job_, name string, mine []string) {
 		slow = append(slow, &job{name: job_, dir: s.src,
-			args: goTest("-run", "^("+strings.Join(mine, "|")+")$", name), pkgs: []string{name}, want: map[string][]string{name: mine}})
+			args: s.goTest("-run", "^("+strings.Join(mine, "|")+")$", name), pkgs: []string{name}, want: map[string][]string{name: mine}})
 	}
 	for _, name := range pkgs {
 		// A package whose patterns name none of its tests runs whole.
@@ -728,7 +733,7 @@ func (s *suite) index(t testName, trees bool) int {
 
 // second runs a failed test once more, alone.
 func (s *suite) second(t testName) error {
-	d, err := s.command(s.src, nil, goTest("-run", "^"+regexp.QuoteMeta(t.Test)+"$", t.Package)...)
+	d, err := s.command(s.src, nil, s.goTest("-run", "^"+regexp.QuoteMeta(t.Test)+"$", t.Package)...)
 	if err != nil || d.code < 0 {
 		return fmt.Errorf("the second try of %s %s has no end: %v", t.Package, t.Test, err)
 	}

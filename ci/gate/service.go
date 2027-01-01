@@ -126,10 +126,10 @@ func (g *gate) services() []service.Service {
 		`"covers":{"whole":false,"rows":["Site"],"left_out":["tangled.org/olix0r.net/sealab/internal/linker"],"host":[]}}`
 	return []service.Service{{
 		Name: g.cfg.Name,
-		Description: "Runs on a commit the tests of sealab that its change needs, by the table of docs/reference/testing.md: the builds and the Rust tests of sealab-tether and sealab-bridge, gofmt, go vet and each Go test with -race, or the part of these that the change needs. " +
+		Description: "Runs on a commit the tests of sealab that its change needs, by the table of docs/reference/testing.md: the builds and the Rust tests of sealab-tether and sealab-bridge, gofmt, go vet and each Go test, or the part of these that the change needs. " +
 			"A commit on main, a change that the table does not cover, and full get the whole suite, and covers of a result says what ran. " +
-			"Once a day the gate itself runs the whole suite on a main that moved. " +
-			"A gate with a realm for a virtual machine runs there, without -race, the Go tests that the suite skipped. " +
+			"Once a day the gate itself runs the whole suite on a main that moved, with -race, which no other run has. " +
+			"A gate with a realm for a virtual machine runs there the Go tests that the suite skipped. " +
 			"A gate with the realms for Nix builds and runs the checks of the flake that the change needs, and a whole run all five. " +
 			"One run is under way at a time, first come, first served.",
 		Endpoints: []service.Endpoint{

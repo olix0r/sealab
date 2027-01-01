@@ -51,6 +51,7 @@ type Covers struct {
 	Only    map[string][]string `json:"only,omitempty" jsonschema:"The packages of which only the tests that match one of these patterns ran."`
 	Host    []string            `json:"host" jsonschema:"The checks of the rows that are left for the host. Empty when nothing is left: when the gate cannot tell, one entry says so."`
 	Nix     []string            `json:"nix,omitempty" jsonschema:"The Nix checks and builds of the run, each as nix:NAME."`
+	Race    bool                `json:"race,omitempty" jsonschema:"true when the Go tests of the suite ran with -race, as in the daily run of main."`
 }
 
 func wholeCovers() Covers {

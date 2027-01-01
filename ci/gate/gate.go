@@ -92,7 +92,7 @@ type key struct {
 
 func (e entry) key() key { return key{e.Commit, e.Full} }
 
-// whole is the last whole run of main.
+// whole is the last whole run of main with -race.
 type whole struct {
 	Commit string    `json:"commit"`
 	At     time.Time `json:"at"`
@@ -119,8 +119,8 @@ type state struct {
 	Flakes  []*flake `json:"flakes"`
 	// Logs are the commits whose output is kept.
 	Logs []string `json:"logs"`
-	// Whole is the last whole run of main, and Since holds what each run of a
-	// part left out since then, the oldest first.
+	// Whole is the last whole run of main with -race, and Since holds what each
+	// run of a part left out since then, the oldest first.
 	Whole whole    `json:"whole,omitzero"`
 	Since []Covers `json:"since,omitempty"`
 	// Tried is when the gate last asked for a run of main itself.
@@ -371,7 +371,9 @@ func (g *gate) work(ctx context.Context) {
 		})
 		if err == nil {
 			g.fileItem(ctx)
-			if res.Covers.Whole && (e.Daily || e.Commit == e.Main) {
+			// A run with no -race can say that main fails, and not that the
+			// fault that a run with -race found is gone.
+			if res.Covers.Whole && (e.Daily || e.Commit == e.Main && (res.Covers.Race || res.Result == failed)) {
 				g.fileMain(ctx, *res, since)
 			}
 		}
@@ -380,9 +382,9 @@ func (g *gate) work(ctx context.Context) {
 
 func (e entry) label() string { return "gate-" + e.ID }
 
-// daily puts main in the queue, to run whole, when the last whole run of main
-// is a day old and main has moved since. It runs when the queue is empty, so a
-// run that somebody asked for goes first. It says whether it put it there.
+// daily puts main in the queue, to run whole and with -race, when the last such
+// run is a day old and main has moved since. It runs when the queue is empty, so
+// a run that somebody asked for goes first. It says whether it put it there.
 func (g *gate) daily(ctx context.Context) bool {
 	g.mu.Lock()
 	last, tried := g.st.Whole, g.st.Tried
@@ -712,6 +714,9 @@ func (g *gate) prepare(ctx context.Context, e *entry, dir string) error {
 		return err
 	}
 	c.setNix(src)
+	// The race detector makes the searches over a model many times dearer, so
+	// only the run that nobody waits for has it.
+	c.Race = e.Daily
 	if len(c.Nix) > 0 {
 		has, err := g.hasNix(ctx)
 		if err != nil {
@@ -902,7 +907,7 @@ func (g *gate) finish(e entry, res *Result, rep *report, err error) (since []Cov
 		kept = *res
 		switch c := res.Covers; {
 		case c == nil:
-		case c.Whole && (e.Daily || e.Commit == e.Main):
+		case c.Whole && c.Race:
 			g.st.Whole, g.st.Since = whole{e.Commit, time.Now().UTC()}, nil
 		case !c.Whole:
 			g.st.Since = append(g.st.Since, *c)

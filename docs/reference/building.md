@@ -322,7 +322,7 @@ The result says in `covers` what ran, and its counts are of those tests alone.
 A kept result of a part answers a call without `full`, and not a call with it.
 A kept whole result answers both.
 
-Once a day, when `main` moved since the last whole run of `main`, the gate runs the whole suite on `main`.
+Once a day, when `main` moved since the last such run, the gate runs the whole suite on `main` with `-race`.
 It starts this run when no other run waits.
 When a whole run of `main` fails, the gate files the item `main-fails` for `sealab`.
 The item names each failed test, and in how many of the runs since the last whole run of `main` the test was left out.
@@ -369,10 +369,12 @@ A test that is `ignored` counts in `not_run`, and `Log` names it with its reason
 The release build of `tether/` leaves out the tests under `cfg(debug_assertions)`, and `docs/reference/testing.md` leaves them for the host.
 The suite has no interface but loopback, so some tests of `tether/` leave out their check of an address of another interface of the host, and count as passed.
 
-Then the suite runs `gofmt -l .`, `go vet ./...`, and `go test -race -count=1 -v -timeout 25m` on every package, all in parallel.
+Then the suite runs `gofmt -l .`, `go vet ./...`, and `go test -count=1 -v -timeout 25m` on every package, all in parallel.
+Only the daily run of `main` adds `-race`, which makes some tests over 20 times dearer, and `covers.race` of its result is true.
+A data race can therefore reach `main`, and the daily run finds it: run `go test -race` on the packages that you change when they share memory between goroutines.
 A run of a part runs the packages and the crates of its choice, and `gofmt` and `go vet` only when the change has a Go file.
 `internal/linker`, `internal/cli`, and `internal/top` are split into shards, and each test runs exactly once (`ci/gate/suite.go`, `shards`).
-It also runs `TestHeldByAgreesWithExplainOnRandomTrees` without `-race` and with `SEALAB_PROP_CASES=60`.
+It also runs `TestHeldByAgreesWithExplainOnRandomTrees` with `SEALAB_PROP_CASES=60`, without `-race` in each run.
 The suite's realm has no services, network, podman, or systemd.
 A Go test that requires any of these skips there, and the machine runs it (see "The machine"); the machine runs no Rust test.
 `not_run` counts the Go tests that ran in neither place, and the `ignored` Rust tests.
@@ -385,7 +387,7 @@ A test that `main` does not have is new. It fails the commit, with `new_flaky` s
 Faults outside a test get no second try: a `go.mod` that does not parse, a failed build of a package or of a program, a panic or timeout that ends a test binary, a race that no failed test reports, and for a crate, code that does not compile, a test binary that aborts and a limit with no test named.
 The `passed`, `failed`, and `not_run` counts have the Go tests and the Rust tests.
 They come from the first tries, so a test that flakes there is counted in `failed`.
-The first try of a Go test is the one in the suite, with `-race`.
+The first try of a Go test is the one in the suite.
 The 60-case run of `TestHeldByAgreesWithExplainOnRandomTrees` is not included in any count, and its failure appears in `failures` or `flaky`.
 For a panic, a fatal error or a timeout, the text of a failure begins at the line that says so.
 A result contains at most 50 failures, followed by one entry with no package and no test whose text says how many more there are.
