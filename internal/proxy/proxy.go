@@ -938,7 +938,10 @@ func Run(ctx context.Context, c Config) (int, error) {
 	many.HTTP2 = true
 	defer many.Close()
 	shared := connectclient.Forward(many)
-	held, sig, err := discover(ctx, c)
+	// start is the context of the reads of this start, which ask for
+	// /sys/service once when the realm lacks it.
+	start := connectclient.KeepAbsent(ctx)
+	held, sig, err := discover(start, c)
 	if sig != nil {
 		return signalStatus(sig), nil
 	}
@@ -954,14 +957,14 @@ func Run(ctx context.Context, c Config) (int, error) {
 		if strings.HasPrefix(service, "/") {
 			// A path is in no set and in no list for the proxy: the
 			// realm says what is there.
-			in = at(ctx, c.Socket, service, timeout)
+			in = at(start, c.Socket, service, timeout)
 		} else {
 			service = modelSet + "/" + service
 			switch {
 			case readErr != nil:
 				problem = fmt.Errorf("the kind %s is not served: %w", k.Name, readErr)
 			case held.NoList:
-				in = at(ctx, c.Socket, service, timeout)
+				in = at(start, c.Socket, service, timeout)
 			}
 		}
 		if problem == nil {
@@ -969,7 +972,7 @@ func Run(ctx context.Context, c Config) (int, error) {
 			if absent && need {
 				// The line for a person gives the realm's name, which the
 				// list alone says.
-				if root, err := listing(ctx, c.Socket, timeout); err == nil {
+				if root, err := listing(start, c.Socket, timeout); err == nil {
 					in.Name = root.Name
 					_, problem = k.judge(in, service)
 				}
