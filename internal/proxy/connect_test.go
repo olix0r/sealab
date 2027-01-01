@@ -24,7 +24,7 @@ const connectTrace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 func TestTheProxyAsksForTheModel(t *testing.T) {
 	l := connecttest.New(t)
 	l.Discovery(`{"services":[]}`, map[string]string{
-		"/s":           `{"entries":[{"service":"/s/messages","protocol":"` + anthropic.Protocol + `"}]}`,
+		"/s/messages":  `{"protocol":"` + anthropic.Protocol + `"}`,
 		"/s/telemetry": `{"protocol":"` + otlp.Protocol + `"}`,
 	})
 	answer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +79,9 @@ func TestTheProxyAsksForTheModel(t *testing.T) {
 	post("http://localhost/v1/messages", "POST /Messages {}")
 	post("http://localhost/v1/messages", "POST /Messages {}")
 	post("http://otlp/v1/traces", "POST /Traces {}")
-	if got := l.Paths(); !slices.Equal(got, []string{"/sys/service", "/s/messages", "/s/telemetry"}) {
+	// The reads of the start run at once, so /sys/service can get more
+	// than one ask.
+	if got := slices.Compact(l.Paths()); !slices.Equal(got, []string{"/sys/service", "/s/messages", "/s/telemetry"}) {
 		t.Errorf("asks %v; %s", got, r.errput())
 	}
 	for _, a := range l.Asks() {
@@ -94,7 +96,8 @@ func TestTheProxyAsksForTheModel(t *testing.T) {
 func TestTheKindTinkerAloneCallsItsServiceOnHTTP2(t *testing.T) {
 	l := connecttest.New(t)
 	l.Discovery(`{"services":[]}`, map[string]string{
-		"/s": `{"entries":[{"service":"/s/messages","protocol":"` + anthropic.Protocol + `"},{"service":"/s/tinker","protocol":"` + tinker.Protocol + `"}]}`,
+		"/s/messages": `{"protocol":"` + anthropic.Protocol + `"}`,
+		"/s/tinker":   `{"protocol":"` + tinker.Protocol + `"}`,
 	})
 	answer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, r.Proto) })
 	l.Serve("/s/messages", "h2c", answer)
@@ -143,7 +146,7 @@ func TestTheKindTinkerAloneCallsItsServiceOnHTTP2(t *testing.T) {
 func TestARefusedModelAskIsAnErrorOfTheProvider(t *testing.T) {
 	l := connecttest.New(t)
 	l.Discovery(`{"services":[]}`, map[string]string{
-		"/s": `{"entries":[{"service":"/s/messages","protocol":"` + anthropic.Protocol + `"}]}`,
+		"/s/messages": `{"protocol":"` + anthropic.Protocol + `"}`,
 	})
 	l.Refuse("/s/messages", service.NotFound, "the model is gone")
 	r := newRun(t, l.Socket, `while [ ! -e "$DIR/done" ]; do sleep 0.05; done`)

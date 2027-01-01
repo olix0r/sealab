@@ -42,17 +42,17 @@ const (
 	telRead    = "/telemetry/read"
 )
 
-// shownAs maps each name of today to the path that it is read as.
+// shownAs maps the key of each service of the system to its path.
 var shownAs = map[string]string{
-	"sealab.realm":           sysRealm,
-	"sealab.task":            sysTask,
-	"sealab.volume":          sysVolume,
-	"sealab.telemetry.write": telWrite,
-	"sealab.telemetry.read":  telRead,
+	RealmService:       sysRealm,
+	TaskService:        sysTask,
+	VolumeService:      sysVolume,
+	TelemetryWritePath: telWrite,
+	TelemetryReadPath:  telRead,
 }
 
 // keyShown returns the key of the path that name is shown as: the path with
-// no "/" first for a name of today, and name itself for any other.
+// no "/" first for a service of the system, and name itself for any other.
 func keyShown(name string) string {
 	if p, ok := shownAs[name]; ok {
 		return p[1:]
@@ -61,7 +61,7 @@ func keyShown(name string) string {
 }
 
 // shownIn returns the path that a record or an answer of Show holds for name:
-// the path of a name of today, and name itself for any other.
+// the path of a service of the system for its key, and name itself for any other.
 func shownIn(name string) string {
 	if p, ok := shownAs[name]; ok {
 		return p

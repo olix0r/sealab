@@ -24,8 +24,10 @@ import (
 func standInRealm(t *testing.T) (dir string, calls func() map[string]string) {
 	t.Helper()
 	var services []map[string]any
+	described := map[string]map[string]any{}
 	for _, k := range proxy.Kinds {
-		services = append(services, map[string]any{"service": "/s/" + k.DefaultService, "protocol": k.Protocol, "description": "x", "endpoints": []any{}})
+		described[k.DefaultService] = map[string]any{"service": k.DefaultService, "protocol": k.Protocol, "description": "x", "endpoints": []any{}}
+		services = append(services, described[k.DefaultService])
 	}
 	var mu sync.Mutex
 	got := map[string]string{}
@@ -35,8 +37,8 @@ func standInRealm(t *testing.T) (dir string, calls func() map[string]string) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/":
 			json.NewEncoder(w).Encode(map[string]any{"about": "a realm", "realm": map[string]any{"name": "r", "task": "t1"}, "services": services})
-		case r.Method == http.MethodGet && r.URL.Path == "/s":
-			json.NewEncoder(w).Encode(map[string]any{"entries": services})
+		case r.Method == http.MethodGet && described[r.URL.Path] != nil:
+			json.NewEncoder(w).Encode(described[r.URL.Path])
 		case r.Method == http.MethodGet:
 			w.WriteHeader(http.StatusNotFound)
 			io.WriteString(w, `{"code":"not_found","message":"not found"}`)

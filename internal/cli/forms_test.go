@@ -9,10 +9,10 @@ import (
 // path. A path that is a set states no protocol, and the command names what the
 // realm lacks. The path of the service takes no bind below it, so a realm holds
 // the service or the set, and not both.
-func TestPoint9TheLookupCallsTodaysNameWhereTheSystemsPathIsASet(t *testing.T) {
+func TestPoint9ARealmWithASetAtAServicesPathLacksTheService(t *testing.T) {
 	h := newTestHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	code, out, errb := h.sealab("realm", "new", "team", "--bind", "/sys/service", "--bind", "/sealab.task", "--bind", "/sys/task/extra=/team.anthropic", "--image", "runs")
+	code, out, errb := h.sealab("realm", "new", "team", "--bind", "/sys/service", "--bind", "/sys/task", "--bind", "/sys/task/extra=/team.anthropic", "--image", "runs")
 	wantRefusal(t, "a bind below the path of the service", code, out, errb, 1, "invalid_argument: the bind of /sys/task/extra is below /sys/task, which leads to a server: only a set takes a longer bind below it", "")
 	// A realm with the set and without the service gets the refusal that names
 	// what it lacks, also for the name written as a path.
@@ -23,7 +23,7 @@ func TestPoint9TheLookupCallsTodaysNameWhereTheSystemsPathIsASet(t *testing.T) {
 		t.Fatalf("describe of the set: exit %d, stdout %q, stderr %q", code, out, errb)
 	}
 	code, out, errb = h.in(bare, "task", "list")
-	wantRefusal(t, "task list with no sealab.task", code, out, errb, 1, "not_found: realm bare does not hold /sys/task", "")
+	wantRefusal(t, "task list with no /sys/task", code, out, errb, 1, "not_found: realm bare does not hold /sys/task", "")
 }
 
 // --bind takes a path on each side (point 1 of the forms), and a refusal names

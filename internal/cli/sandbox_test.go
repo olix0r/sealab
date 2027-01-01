@@ -15,7 +15,7 @@ func (h *testHost) lastSandbox() bool {
 // task of the realm starts under it. An exact bind without --sandbox clears it.
 func TestSandboxMapsToTheMemberAndShowSaysIt(t *testing.T) {
 	h := newTestHost(t)
-	out := h.must(t, "realm", "new", "team", "--sandbox", "--bind", "/sys/service", "--bind", "/sealab.realm", "--image", "runs", "--json")
+	out := h.must(t, "realm", "new", "team", "--sandbox", "--bind", "/sys/service", "--bind", "/sys/realm", "--image", "runs", "--json")
 	if !strings.Contains(out, `"sandbox":true`) {
 		t.Errorf("realm new --sandbox answers %s", out)
 	}
@@ -209,8 +209,8 @@ func TestApplyInARealmUnderSandboxGivesTheMemberOfTheText(t *testing.T) {
 	w.wantApply(t, "a text that takes a member away", text(`"sandbox":true`, `"sandbox":true,"workdir":"/tmp"`), 0, "realm search: changed\n")
 
 	h.must(t, "task", "stop", id)
-	h.must(t, "realm", "bind", "blog", "--exact", "--bind", "/sealab.realm", "--bind", "/sys/service", "--bind", "/sealab.task", "--bind", "/sealab.volume", "--bind", "/posts.read=/team.posts",
-		"--bind", "/sealab.telemetry.write", "--image", "base", "--image", "runs")
+	h.must(t, "realm", "bind", "blog", "--exact", "--bind", "/sys/realm", "--bind", "/sys/service", "--bind", "/sys/task", "--bind", "/sys/volume", "--bind", "/posts.read=/team.posts",
+		"--bind", "/telemetry/write", "--image", "base", "--image", "runs")
 	if out := h.must(t, "realm", "show", "blog"); strings.Contains(out, "sandbox") {
 		t.Fatalf("after the exact bind, realm show of the realm above says %s", out)
 	}

@@ -95,7 +95,7 @@ The image has no directory for temporary files, so the service configures SQLite
 The unit sets `MemoryMax=2G`: above that limit the kernel kills the service, and systemd starts it again.
 Nobody has measured how much memory the service needs, and a host with more readers may need a larger value.
 A realm sends telemetry with `--bind /s/telemetry=/sys/telemetry/write`, or with `--bind /s/telemetry` when its maker holds that name, and reads it with `--bind /sys/telemetry/read`.
-A bind of `/sealab.telemetry.write` or `/sealab.telemetry.read` is treated as a bind of its path, and a bind without a leading `/` is refused.
+A bind without a leading `/` is refused.
 `sealab top` on the host needs no bind because the host's socket has both names.
 
 At startup, the program performs one check: it connects to its socket, and if another process is listening on it, the program exits with a line naming the socket.

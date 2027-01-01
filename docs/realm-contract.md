@@ -322,7 +322,6 @@ The Linker refuses a set of binds that breaks one of these rules:
    A realm that is so already, as an earlier Linker could leave one, refuses no change of itself or of a realm above it for that.
 
 A part that starts with `sealab` is a part like any other, on either side.
-A side that is one of the five names of "The system's paths" is the exception: it is read as that path.
 
 `/sys/realm/Bind` sets binds in a realm that the caller made, by the same checks, over the binds that the realm holds with the new ones, or, with `exact`, over the new ones alone.
 Each task in the realm reaches a new service at its next ask, and so does each task that such a task ran: a task holds its realm's binds as the realm holds them now.
@@ -1352,7 +1351,7 @@ The Linker binds `/NAME=./NAME` in the daemon's realm for each, and with `local`
   A stop of a daemon that is stopped, and a start of a daemon that is not, change nothing and are no error.
 - A daemon serves the names of the member `serve` of `NewDaemon`.
   Each is a served name ("Names"), and a name that starts with `sealab` is a name like any other.
-  `serve` with `cron` is refused with `invalid_argument`, as is a name twice in `serve`, a name that is no served name, a name of more than 84 bytes, and one of the five names that are read as a path of two parts ("The system's paths").
+  `serve` with `cron` is refused with `invalid_argument`, as is a name twice in `serve`, a name that is no served name, and a name of more than 84 bytes.
   A name that another daemon or a task of the realm serves is refused with `already_exists`.
   So is a name that the maker bound in the daemon's realm, and an inward name of the realm that has a target.
   A name that a bind of the daemon's realm is below is refused with `already_exists` too, because a server takes each path below its name.
@@ -1545,11 +1544,11 @@ The rules of the paths:
 - A realm may serve the name `sys`.
   Its `/sys` is then what it serves.
   A maker's bind of `/sys` and the realm's own served name `sys` meet, and the later of the two is refused with `already_exists`.
-- A name that starts with `sealab` is a name like any other, in a bind and in a served name.
-  A daemon or a task does not serve one of the five names below: `serve` refuses it with `invalid_argument`, because the name is read as a path of two parts.
-  A volume name that `/sys/volume/New` takes does not start with `sealab` ("The system's services").
+- The prefix and the spelling of a name give it no meaning: `sealab.task` is a name like any other, in a bind, in a served name and in a volume name.
 
-Five service names are read as five of the paths:
+### A record from before
+
+An earlier Linker read five names as paths of the system, and a record that it wrote can hold one:
 
 | The name | The path |
 | --- | --- |
@@ -1559,16 +1558,13 @@ Five service names are read as five of the paths:
 | `sealab.telemetry.write` | `/telemetry/write` |
 | `sealab.telemetry.read` | `/telemetry/read` |
 
-`/sys/version` and `/sys/service` have no such name: `sealab.version` and `sealab.service` are names like any other.
-
-- The Linker reads such a name as its path in a record, in the first part of the path of an ask, and in the paths of `Describe` and `Explain`.
-  On a side of a bind that a client gives, the Linker and the command line read it so with a `/` first alone, such as `/sealab.task`, and refuse `sealab.task`.
-- A record that holds such a name restores.
-  The Linker writes the record in paths at the next change of its realm, not at the restore.
-- A realm whose record holds both such a name and its path, from before the paths, keeps the two apart, and reads the name as its own bind.
-- An ask of `/sealab.task` in a realm that holds `/sys/task` reaches the task service.
-- In a realm that holds the service under another path alone, the ask gets `not_found`, and the message names the path that the realm holds: "not found: /sealab.task is read as /sys/task, which the realm does not hold; the realm holds that service at /t".
-- An answer gives the path, and not the name: `/sys/service/List`, `Show`, `List`, `Explain` and a record.
+- At its start, before it restores a realm, the Linker writes in paths each record that holds such a name as a side of a bind or as an inward name.
+  It also writes the record of a realm that does not restore.
+- Each record that the Linker writes holds `"paths": true`, and the Linker reads no name of such a record as a path.
+- A realm whose record binds both such a name and its path to one right side holds one bind, of the path.
+  A realm whose record binds such a name, and holds its path with another right side, or a path below or above it, keeps the two apart: the name stays a name, and it leads where it led.
+- When a record cannot be written, the start fails with a message that names the record.
+  The record of the root is not written: when it holds such an inward name, the start fails, because the name meets a path of the system.
 
 ## The system's services
 
@@ -1602,7 +1598,7 @@ Five service names are read as five of the paths:
 - `/sys/volume/New` makes a volume under the volume name, and answers as `Show` does.
   With `realm`, a realm that the caller made owns it.
   Without `realm`, on the host the volume is one that the host offers, and from a task the realm that the task is in owns it.
-  It refuses a volume name that is not a service name of at most 48 bytes that does not start with `sealab` in any case with `invalid_argument`, and a volume name that the host offers already, or that the realm holds or owns already, with `already_exists`.
+  It refuses a volume name that is not a service name of at most 48 bytes with `invalid_argument`, and a volume name that the host offers already, or that the realm holds or owns already, with `already_exists`.
   On the host, `directory` makes the volume of a directory of the host ("A realm's volumes").
   A realm that owns 64 volumes gets `invalid_argument`, and a host whose realms own 512 gets `unavailable`.
   The Linker writes the realm's record with the new name first, and then asks the Runner to make the volume. It takes no volume name out of a record: a volume name whose volume the Runner failed to make stays, and a second `New` makes the volume.

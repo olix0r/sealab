@@ -30,7 +30,7 @@ func TestServiceVerbsOnTheHost(t *testing.T) {
 		t.Errorf("service list --json is not GET /")
 	}
 
-	out = h.must(t, "service", "describe", "sealab.task/Spawn")
+	out = h.must(t, "service", "describe", "/sys/task/Spawn")
 	if !strings.HasPrefix(out, "== /sys/task/Spawn\n") || strings.Contains(out, "== /sys/task/List") || strings.Contains(out, "Runs tasks in realms") {
 		t.Errorf("describe of one endpoint prints more than the endpoint:\n%s", out)
 	}
@@ -39,7 +39,7 @@ func TestServiceVerbsOnTheHost(t *testing.T) {
 	}
 	wantLines(t, "describe of Spawn", out, `  image +string, required`)
 	wantAbsent(t, "describe of Spawn", out, "additionalProperties")
-	out = h.must(t, "service", "describe", "sealab.task")
+	out = h.must(t, "service", "describe", "/sys/task")
 	wantLines(t, "describe of a system service", out, `/sys/task`, `protocol sealab\.olix0r\.net/task/v1`, `  Spawn +Starts a task and returns its id\.`)
 	out = h.must(t, "service", "describe", "team.anthropic")
 	wantLines(t, "describe of a service", out, `/team\.anthropic`, `protocol anthropic\.com/messages/v1`, `  Ask  Answers where it is from\.`)
@@ -47,9 +47,9 @@ func TestServiceVerbsOnTheHost(t *testing.T) {
 	if out := h.must(t, "service", "call", "team.anthropic/Ask", "text=hi"); out != `{"from":"team.anthropic"}`+"\n" {
 		t.Errorf("service call: %q", out)
 	}
-	out = h.must(t, "service", "call", "sealab.realm/New", "name=daftpunk", "bind./s/messages=/team.anthropic")
+	out = h.must(t, "service", "call", "/sys/realm/New", "name=daftpunk", "bind./s/messages=/team.anthropic")
 	if !strings.Contains(out, `"name":"daftpunk"`) || !strings.HasSuffix(out, "}\n") {
-		t.Errorf("service call of sealab.realm/New: %q", out)
+		t.Errorf("service call of /sys/realm/New: %q", out)
 	}
 
 	code, out, errb := h.sealab("service", "describe", "team.nosuch")
@@ -68,7 +68,7 @@ func TestServiceVerbsOnTheHost(t *testing.T) {
 func TestServiceVerbsForARealm(t *testing.T) {
 	h := newTestHost(t)
 	stop := h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	h.must(t, "realm", "new", "daftpunk", "--bind", "/anthropic=/team.anthropic", "--bind", "/sealab.task")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/anthropic=/team.anthropic", "--bind", "/sys/task")
 	out := h.must(t, "service", "list", "--realm", "daftpunk")
 	want := "SERVICE     PROTOCOL                   ENDPOINTS\n" +
 		"/anthropic  anthropic.com/messages/v1  Ask\n" +
@@ -90,18 +90,18 @@ func TestServiceVerbsForARealm(t *testing.T) {
 	if out := h.must(t, "service", "call", "--realm", "daftpunk", "anthropic/Ask", "text=hi"); out != `{"from":"team.anthropic"}`+"\n" {
 		t.Errorf("call --realm: %q", out)
 	}
-	code, out, errb := h.sealab("service", "call", "--realm", "daftpunk", "sealab.task/List")
+	code, out, errb := h.sealab("service", "call", "--realm", "daftpunk", "/sys/task/List")
 	wantRefusal(t, "call --realm of a service of the system", code, out, errb, 2,
-		`invalid_argument: "sealab service call --realm" cannot call sealab.task`,
+		`invalid_argument: "sealab service call --realm" cannot call /sys/task`,
 		"  sealab service call [options] SERVICE/ENDPOINT [KEY=VALUE]... | BODY\n")
-	code, out, errb = h.sealab("service", "call", "--realm", "daftpunk", "sealab.volume/List")
+	code, out, errb = h.sealab("service", "call", "--realm", "daftpunk", "/sys/volume/List")
 	wantRefusal(t, "call --realm of the volume service", code, out, errb, 2,
-		`invalid_argument: "sealab service call --realm" cannot call sealab.volume`,
+		`invalid_argument: "sealab service call --realm" cannot call /sys/volume`,
 		"  sealab service call [options] SERVICE/ENDPOINT [KEY=VALUE]... | BODY\n")
 	h.must(t, "realm", "new", "bare")
-	code, out, errb = h.sealab("service", "call", "--realm", "bare", "sealab.task/List")
+	code, out, errb = h.sealab("service", "call", "--realm", "bare", "/sys/task/List")
 	wantRefusal(t, "call --realm of a service of the system that the realm lacks", code, out, errb, 2,
-		`invalid_argument: "sealab service call --realm" cannot call sealab.task`,
+		`invalid_argument: "sealab service call --realm" cannot call /sys/task`,
 		"  sealab service call [options] SERVICE/ENDPOINT [KEY=VALUE]... | BODY\n")
 	code, out, errb = h.sealab("service", "describe", "--realm", "daftpunk", "search")
 	wantRefusal(t, "describe --realm of a name that the realm lacks", code, out, errb, 1,
@@ -120,7 +120,7 @@ func TestServiceVerbsForARealm(t *testing.T) {
 func TestServiceVerbsInsideARealm(t *testing.T) {
 	h := newTestHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	h.must(t, "realm", "new", "daftpunk", "--bind", "/sys/service", "--bind", "/anthropic=/team.anthropic", "--bind", "/sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/sys/service", "--bind", "/anthropic=/team.anthropic", "--bind", "/sys/task", "--image", "runs")
 	id := h.task(t, "daftpunk")
 	_, out, _ := h.in(id, "service", "list")
 	want := "SERVICE       PROTOCOL                      ENDPOINTS\n" +
@@ -140,7 +140,7 @@ func TestServiceVerbsInsideARealm(t *testing.T) {
 	code, out, errb := h.in(id, "service", "describe", "team.anthropic")
 	wantRefusal(t, "describe of a name that the realm lacks", code, out, errb, 1,
 		"not_found: the caller's realm holds no service team.anthropic; it holds /anthropic, /sys/service, /sys/task", "")
-	code, out, errb = h.in(id, "service", "describe", "sealab.realm")
+	code, out, errb = h.in(id, "service", "describe", "/sys/realm")
 	wantRefusal(t, "describe of a service of the system that the realm lacks", code, out, errb, 1,
 		`not_found: realm daftpunk does not hold /sys/realm`, "")
 }
@@ -149,7 +149,7 @@ func TestServiceVerbsInsideARealm(t *testing.T) {
 // neither the host's nor a task's lists one, describes one or calls one.
 func TestNoSocketReachesTheRunner(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "daftpunk", "--bind", "/sealab.task", "--bind", "/sealab.realm", "--image", "runs")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/sys/task", "--bind", "/sys/realm", "--image", "runs")
 	id := h.task(t, "daftpunk")
 	for _, sealab := range []func(...string) (int, string, string){h.sealab, func(a ...string) (int, string, string) { return h.in(id, a...) }} {
 		_, out, _ := sealab("service", "list", "--json")
@@ -182,10 +182,10 @@ func TestNoSocketReachesTheRunner(t *testing.T) {
 // service describe and service call refuse it.
 func TestANameHeldFromAboveTheBaseIsNotRead(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "a", "--bind", "/sealab.realm", "--image", "runs")
+	h.must(t, "realm", "new", "a", "--bind", "/sys/realm", "--image", "runs")
 	h.must(t, "daemon", "new", "srv", "--realm", "a", "--serve", "inbox", "runs")
 	h.eventually(t, `state   running`, "daemon", "show", "srv", "--realm", "a")
-	h.must(t, "realm", "new", "a/b", "--bind", "/inbox", "--bind", "/sealab.realm", "--image", "runs=runs")
+	h.must(t, "realm", "new", "a/b", "--bind", "/inbox", "--bind", "/sys/realm", "--image", "runs=runs")
 	b := h.task(t, "a/b")
 	if code, _, errb := h.in(b, "realm", "new", "c", "--bind", "/inbox"); code != 0 {
 		t.Fatalf("realm new c: exit %d: %s", code, errb)

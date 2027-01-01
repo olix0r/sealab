@@ -1181,11 +1181,11 @@ func TestAConnectionBelowSysEndsWhenItsTaskStops(t *testing.T) {
 	}
 }
 
-// An ask of a name of today reaches its path.
-func TestAnAskOfANameOfTodayReachesItsPath(t *testing.T) {
+// An ask of a path of the system reaches its service.
+func TestAnAskOfAPathOfTheSystemReachesItsService(t *testing.T) {
 	f := newServeFixture(t)
 	task := startTask(t, rootCaller(f.l), `["/sys/task"]`)
-	if status, body := callH2(t, systemAsk(t, f, task, "/sealab.task"), "POST", "/List", `{}`); status != 200 {
+	if status, body := callH2(t, systemAsk(t, f, task, "/sys/task"), "POST", "/List", `{}`); status != 200 {
 		t.Errorf("List: %d %s", status, body)
 	}
 }

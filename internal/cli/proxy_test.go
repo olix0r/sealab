@@ -74,7 +74,7 @@ func TestProxyTakesTheCommandAfterTheDashesWhateverItLooksLike(t *testing.T) {
 		t.Fatalf("an unknown kind with =: status %d", status)
 	}
 	status, out, errs := proxyRun(t, "--", "echo", "--require", "anthropic")
-	if status != 0 || out != "--require anthropic\n" || !strings.Contains(errs, "no kind that the proxy looks for in the set is served") {
+	if status != 0 || out != "--require anthropic\n" || !strings.Contains(errs, "a kind is not served, because the proxy cannot read its path") {
 		t.Errorf("status %d, stdout %q, stderr %q", status, out, errs)
 	}
 }

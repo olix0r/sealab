@@ -69,7 +69,7 @@ func TestShowOfARealmBelowTheBaseNamesNothingAboveTheBase(t *testing.T) {
 	d := newNamed(t, root, `{"name":"a/b/c/d"}`)
 	f.restart(t, map[string]map[string]any{
 		f.daemon: {"serve": []string{"inbox"}},
-		c:        {"services": map[string]string{"inbox": "inbox", RealmService: RealmService}},
+		c:        {"services": map[string]string{"inbox": "inbox", realmSvc: realmSvc}},
 		d:        {"services": map[string]string{"inbox": "inbox"}},
 	})
 	task := socketCaller(socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"a/b/c","image":"img"}`)))
@@ -118,7 +118,7 @@ func TestShowOfTheCallersRealmSaysThatNothingServesAName(t *testing.T) {
 		f.daemon: {"serve": []string{"inbox"}},
 		f.a:      {"own": map[string]string{"bot": "b/inbox", "idle": ""}},
 		f.b:      {"own": map[string]string{"inbox": ""}},
-		k:        {"services": map[string]string{"idle": "idle", RealmService: RealmService}},
+		k:        {"services": map[string]string{"idle": "idle", realmSvc: realmSvc}},
 	})
 	entry := func(realm, name string) map[string]any {
 		task := socketCaller(socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"`+realm+`","image":"img"}`)))

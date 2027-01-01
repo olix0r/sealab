@@ -136,8 +136,8 @@ func TestAServerReceivesTheCallersPathFromTheRealmThatHoldsBoth(t *testing.T) {
 	d := newNamed(t, root, `{"name":"a/d"}`)
 	f.restart(t, map[string]map[string]any{
 		f.daemon: {"serve": []string{"inbox"}},
-		f.a:      {"services": map[string]string{TaskService: TaskService}, "own": map[string]string{"bot": "b/inbox"}},
-		f.b:      {"services": map[string]string{TaskService: TaskService}},
+		f.a:      {"services": map[string]string{taskSvc: taskSvc}, "own": map[string]string{"bot": "b/inbox"}},
+		f.b:      {"services": map[string]string{taskSvc: taskSvc}},
 		c:        {"services": map[string]string{"inbox": "inbox"}},
 		d:        {"services": map[string]string{"post": "bot"}},
 	})
@@ -523,7 +523,7 @@ func TestAReadOfTheHostNamesNoTokenWhenNoSocketIsBound(t *testing.T) {
 	leaks(t, "the log", f.log.String())
 }
 
-// A task that holds sealab.realm reads the protocol of a served name in its
+// A task that holds /sys/realm reads the protocol of a served name in its
 // own realm and in a realm below, and no token reaches it.
 func TestAShowOfATaskGivesTheProtocolOfAServedName(t *testing.T) {
 	f := newServeFixture(t)

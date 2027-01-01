@@ -89,7 +89,7 @@ func TestDescribeAsksForTheWholePathFirst(t *testing.T) {
 // realm apply lends a path below a server, also one that the server's set
 // lists.
 func TestApplyLendsAPathBelowTheSetOfAServer(t *testing.T) {
-	h, kid := servedHostWith(t, farSet, "/sealab.realm")
+	h, kid := servedHostWith(t, farSet, "/sys/realm")
 	code, out, errb := h.inWith(`{"protocol":"sealab.olix0r.net/realm/v1","realms":{"x":{"bind":{"/g":"/inbox/git"}}}}`, kid, "realm", "apply", "-")
 	if code != 0 {
 		t.Errorf("realm apply: exit %d, stdout %q, stderr %q", code, out, errb)

@@ -23,11 +23,11 @@ func TestACallAnswersAsPathsResolvesTheSameTree(t *testing.T) {
 		f.daemon: {"serve": []string{"inbox"}},
 		deep:     {"serve": []string{"out.box"}},
 		f.a: {
-			"services": map[string]string{serviceA: serviceA, "test.B": "test.B", RealmService: RealmService},
+			"services": map[string]string{serviceA: serviceA, "test.B": "test.B", realmSvc: realmSvc},
 			"own":      map[string]string{"bot": "b/inbox", "far": "b/c/out.box"},
 		},
-		f.b: {"services": map[string]string{"mail": "bot", "test.B": serviceA, RealmService: RealmService}},
-		c:   {"services": map[string]string{"mail": "mail", "in": "inbox", "test.A": "test.B", RealmService: RealmService}},
+		f.b: {"services": map[string]string{"mail": "bot", "test.B": serviceA, realmSvc: realmSvc}},
+		c:   {"services": map[string]string{"mail": "mail", "in": "inbox", "test.A": "test.B", realmSvc: realmSvc}},
 	})
 	root = rootCaller(f.l)
 	for name, daemon := range map[string]string{"inbox": f.daemon, "out.box": deep} {
@@ -44,24 +44,24 @@ func TestACallAnswersAsPathsResolvesTheSameTree(t *testing.T) {
 		return b
 	}
 	tree := &paths.Realm{
-		Binds: []paths.Bind{bind("/top", "./a/b/inbox"), bind("/test.A", "./sys/test.A"), bind("/sealab.realm", "./sys/realm")},
+		Binds: []paths.Bind{bind("/top", "./a/b/inbox"), bind("/test.A", "./sys/test.A"), bind("/sys/realm", "./sys/realm")},
 		Realms: map[string]*paths.Realm{
 			"sys": {Daemons: []paths.Daemon{{Name: "test.A"}, {Name: "realm"}}},
 			"d":   {Binds: []paths.Bind{bind("/top", "/top"), bind("/gone", "/test.B")}},
 			"a": {
 				Binds: []paths.Bind{
-					bind("/test.A", "/test.A"), bind("/test.B", "/test.B"), bind("/sealab.realm", "/sealab.realm"),
+					bind("/test.A", "/test.A"), bind("/test.B", "/test.B"), bind("/sys/realm", "/sys/realm"),
 					bind("/bot", "./b/inbox"), bind("/far", "./b/c/out.box"),
 				},
 				Realms: map[string]*paths.Realm{"b": {
 					Binds: []paths.Bind{
-						bind("/mail", "/bot"), bind("/test.B", "/test.A"), bind("/sealab.realm", "/sealab.realm"),
+						bind("/mail", "/bot"), bind("/test.B", "/test.A"), bind("/sys/realm", "/sys/realm"),
 						bind("/inbox", "./inbox"),
 					},
 					Daemons: []paths.Daemon{{Name: "inbox"}},
 					Realms: map[string]*paths.Realm{"c": {
 						Binds: []paths.Bind{
-							bind("/mail", "/mail"), bind("/in", "/inbox"), bind("/test.A", "/test.B"), bind("/sealab.realm", "/sealab.realm"),
+							bind("/mail", "/mail"), bind("/in", "/inbox"), bind("/test.A", "/test.B"), bind("/sys/realm", "/sys/realm"),
 							bind("/out.box", "./out.box"),
 						},
 						Daemons: []paths.Daemon{{Name: "out.box"}},

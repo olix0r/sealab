@@ -67,7 +67,7 @@ func TestATeamsTraceInTheViewOfTheHostUnfoldsToItsTasksAlone(t *testing.T) {
 	wait(t, sim, "job-0")
 	wait(t, sim, clockMin(0), "team driver-earlyanswer", "2.0s", "+12")
 	screenLacks(t, sim, "worker")
-	screenLacks(t, sim, "sealab.task/Spawn")
+	screenLacks(t, sim, "sys/task/Spawn")
 	clickOn(t, sim, "driver-earlyanswer")
 	selected(t, sim, "driver-earlyanswer")
 	key(sim, tcell.KeyRight, 0)

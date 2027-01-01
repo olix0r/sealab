@@ -96,7 +96,7 @@ func bindCheckFixture(t *testing.T, binds ...map[string]string) (*serveFixture, 
 	t.Helper()
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o","bind":["/sealab.realm","/sealab.task"]}`)
+	newNamed(t, root, `{"name":"o","bind":["/sys/realm","/sys/task"]}`)
 	f.realms(t, "o/r", "o/r/x")
 	// A change of o waits for its daemons, so the binds come first.
 	for _, bind := range binds {
@@ -148,7 +148,7 @@ func stopAll(t *testing.T, root caller, realm string) {
 // makerChange is an exact Bind of the realm o by its maker, with the inward
 // binds that inward gives.
 func makerChange(inward string) string {
-	return `{"realm":"o","exact":true,"images":{"img":"img"},"bind":{` + inward + `,"/sealab.realm":"/sealab.realm","/sealab.task":"/sealab.task"}}`
+	return `{"realm":"o","exact":true,"images":{"img":"img"},"bind":{` + inward + `,"/sys/realm":"/sys/realm","/sys/task":"/sys/task"}}`
 }
 
 // A maker's Bind is refused too.
@@ -169,7 +169,7 @@ func TestAMakersBindIsRefusedBelowAServerThatItsCallLeadsTo(t *testing.T) {
 func TestABindIsTakenBesideALongerBindBelowASetThatGainedAServer(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o","bind":["/sealab.realm","/sealab.task"]}`)
+	newNamed(t, root, `{"name":"o","bind":["/sys/realm","/sys/task"]}`)
 	f.realms(t, "o/r", "o/r/z", "o/r/x")
 	f.daemonIn(t, "o", "mine", "mine")
 	f.daemonIn(t, "o/r/x", "s", "s")
@@ -184,7 +184,7 @@ func TestABindIsTakenBesideALongerBindBelowASetThatGainedAServer(t *testing.T) {
 func TestABindIsTakenBelowASetThatItsCallLeadsTo(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o","bind":{"/sealab.realm":"/sealab.realm","/sealab.task":"/sealab.task","/b":"/test.A"}}`)
+	newNamed(t, root, `{"name":"o","bind":{"/sys/realm":"/sys/realm","/sys/task":"/sys/task","/b":"/test.A"}}`)
 	f.realms(t, "o/r", "o/r/x")
 	lend(t, root, "o", map[string]string{"/b": "./r", "/b/y": "./r/x"})
 	f.daemonIn(t, "o/r/x", "s", "s")

@@ -95,9 +95,7 @@ A source that the maker does not have returns `not_found`, the same error as a p
 To supply a missing source in `PARENT/NAME`, bind that path in `PARENT` from a path that its maker has.
 The system's services are `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version`, and `/sys/volume`, and the telemetry service is at `/sys/telemetry/write` and `/sys/telemetry/read`.
 A realm binds them like any other path: under the same path, under another path such as `/t=/sys/task`, or through the set with `--bind /sys` (see `docs/realm-contract.md`, "The system's paths").
-The names `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write`, and `sealab.telemetry.read` are read as paths: the first three as those, and the two of telemetry as `/telemetry/write` and `/telemetry/read`, at which the root also holds the telemetry service.
-So `--bind /sealab.task` is the same as `--bind /sys/task`.
-`/sys/version` and `/sys/service` have no alternate name.
+The prefix and the spelling of a name give it no meaning: `sealab.task` is a name like any other (`docs/realm-contract.md`, "A record from before").
 `/sys/version` reports only the build and platform of the Linker and the Runner, and whether the Runner has a path for `sealab-tether` (see `docs/realm-contract.md`, "The system's services").
 You can bind the volume service only together with the realm service: any `New` or `Bind` call whose binds lead to the volume service without the realm service returns `invalid_argument`, regardless of the paths used.
 Any `Bind` or `unbind` change to a realm that would leave a realm below with the volume service but not the realm service also returns `invalid_argument`.

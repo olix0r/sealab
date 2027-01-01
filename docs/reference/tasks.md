@@ -312,7 +312,7 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
 
   A `NAME` is a label of at most 63 bytes (such as `apple-press`): it begins with a lowercase letter, continues with lowercase letters, digits, or `-`, and ends with a letter or a digit.
   The earlier form, a service name of at most 84 bytes, is still accepted (`docs/realm-contract.md`, "Names").
-  Each `NAME` can appear only once and cannot be any of the five names read as system paths, such as `sealab.task` (see `docs/realm-contract.md`, "The system's paths").
+  Each `NAME` can appear only once.
   `daemon new` refuses a name that the realm already has with `already_exists`; with `--local`, it refuses only a name that another daemon or a task of the realm serves (`docs/realm-contract.md`, "A daemon").
   Both the CLI and the Linker refuse combining `--serve` with `--cron`.
 

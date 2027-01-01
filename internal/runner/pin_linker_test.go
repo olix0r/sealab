@@ -47,11 +47,11 @@ func TestATaskRunsTheImageThatTheHostBoundThroughTheLinkerAndTheRunner(t *testin
 	root, end := start()
 	bind := func() {
 		t.Helper()
-		root.call(t, "Bind", "/sealab.realm/Bind", fmt.Sprintf(`{"images":{"dev":%q}}`, name), &struct{}{})
+		root.call(t, "Bind", "/sys/realm/Bind", fmt.Sprintf(`{"images":{"dev":%q}}`, name), &struct{}{})
 	}
 	bind()
-	root.call(t, "New", "/sealab.realm/New", `{"name":"a","bind":["/sealab.task"],"images":{"dev":"dev"}}`, &struct{}{})
-	root.call(t, "NewDaemon", "/sealab.task/NewDaemon", `{"name":"d","realm":"a","image":"dev","args":["x"]}`, &struct{}{})
+	root.call(t, "New", "/sys/realm/New", `{"name":"a","bind":["/sys/task"],"images":{"dev":"dev"}}`, &struct{}{})
+	root.call(t, "NewDaemon", "/sys/task/NewDaemon", `{"name":"d","realm":"a","image":"dev","args":["x"]}`, &struct{}{})
 	h.ImageQueries()
 	// task starts a task of the word and returns what it runs.
 	task := func() string {
@@ -59,7 +59,7 @@ func TestATaskRunsTheImageThatTheHostBoundThroughTheLinkerAndTheRunner(t *testin
 		var out struct {
 			ID string `json:"id"`
 		}
-		root.call(t, "Spawn", "/sealab.task/Spawn", `{"realm":"a","image":"dev","args":["x"]}`, &out)
+		root.call(t, "Spawn", "/sys/task/Spawn", `{"realm":"a","image":"dev","args":["x"]}`, &out)
 		if q := h.ImageQueries(); len(q) != 0 {
 			t.Errorf("the start asked %q", q)
 		}
@@ -74,7 +74,7 @@ func TestATaskRunsTheImageThatTheHostBoundThroughTheLinkerAndTheRunner(t *testin
 			State string `json:"state"`
 		}
 		for _, verb := range []string{"StopDaemon", "StartDaemon"} {
-			root.call(t, verb, "/sealab.task/"+verb, `{"daemon":"d","realm":"a"}`, &struct{}{})
+			root.call(t, verb, "/sys/task/"+verb, `{"daemon":"d","realm":"a"}`, &struct{}{})
 		}
 		// ShowDaemon names the task while its start is in flight, with the
 		// state starting. The Runner has started its unit when the state is
@@ -84,7 +84,7 @@ func TestATaskRunsTheImageThatTheHostBoundThroughTheLinkerAndTheRunner(t *testin
 				t.Fatalf("the daemon started no task after %q", last)
 			}
 			out.Task, out.State = "", ""
-			root.call(t, "ShowDaemon", "/sealab.task/ShowDaemon", `{"daemon":"d","realm":"a"}`, &out)
+			root.call(t, "ShowDaemon", "/sys/task/ShowDaemon", `{"daemon":"d","realm":"a"}`, &out)
 		}
 		last = out.Task
 		return h.Image(t, out.Task)
@@ -109,7 +109,7 @@ func TestATaskRunsTheImageThatTheHostBoundThroughTheLinkerAndTheRunner(t *testin
 	h.ImageQueries()
 	want("after a new Bind", second)
 	h.Tag(name, "")
-	status, body := root.post(t, "Bind of a missing image", "/sealab.realm/Bind", fmt.Sprintf(`{"images":{"dev":%q}}`, name))
+	status, body := root.post(t, "Bind of a missing image", "/sys/realm/Bind", fmt.Sprintf(`{"images":{"dev":%q}}`, name))
 	if status != http.StatusBadRequest || !strings.Contains(body, "the host has no image "+name) {
 		t.Errorf("the Bind answers %d %s", status, body)
 	}

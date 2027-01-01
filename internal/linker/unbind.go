@@ -44,9 +44,8 @@ type taken struct {
 }
 
 // keys returns each key of in once, sorted, or the refusal of a key that is
-// none. A bind key that holds no name is read as its path: see
-// boundNames.read.
-func (in unbindInput) keys(holds func(name string) bool) (taken, error) {
+// none.
+func (in unbindInput) keys() (taken, error) {
 	once := func(list []string) []string {
 		list = slices.Clone(list)
 		slices.Sort(list)
@@ -58,9 +57,6 @@ func (in unbindInput) keys(holds func(name string) bool) (taken, error) {
 			return taken{}, service.Errorf(service.InvalidArgument, "%v", errNameForm(left, write))
 		}
 		key := keyOf(left)
-		if path := todayKey(key); path != key && !holds(key) {
-			key = path
-		}
 		if !validKey(key) {
 			return taken{}, errNoPath(left)
 		}
@@ -235,7 +231,7 @@ func (l *Linker) unbind(ctx context.Context, caller *child, callerRealm *Realm, 
 // unbindRealm takes what in names from the realm x. The caller holds l.mu. b
 // is the base of the caller.
 func (l *Linker) unbindRealm(x, b *child, in unbindInput) (*unboundOutput, error) {
-	t, err := in.keys(func(name string) bool { _, ok := x.rec.Services[name]; return ok })
+	t, err := in.keys()
 	if err != nil {
 		return nil, err
 	}
@@ -371,13 +367,7 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 	} else if rec, err = l.heldRoot(rec); err != nil {
 		return nil, err
 	}
-	// A record can hold a name of before apart from its path: see
-	// readServices.
-	t, err := in.keys(func(name string) bool {
-		_, bound := rec.Services[name]
-		_, own := rec.Own[name]
-		return bound || own
-	})
+	t, err := in.keys()
 	if err != nil {
 		return nil, err
 	}
@@ -677,10 +667,6 @@ func takesNames(r record, had, next *held) []string {
 	var holds []string
 	for _, name := range r.Services.names() {
 		to := r.Services[name]
-		// As boundNames.read reads a right side.
-		if _, ok := had.bound[to]; !ok {
-			to = todayKey(to)
-		}
 		if !isLocal(to) && holdsGiven(had.bound, to) && !holdsGiven(next.bound, to) {
 			holds = append(holds, "--bind /"+name)
 		}

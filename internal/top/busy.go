@@ -66,8 +66,8 @@ func callsIn(export json.RawMessage) []linkerCall {
 }
 
 // intake reports whether path, of a span's name, is one of the intake of
-// telemetry: the job, the path below /sys, or a name that the Linker reads as
-// its own, which the program of an earlier build calls.
+// telemetry: the job, the path below /sys, or /telemetry/write at the root,
+// which the program of an earlier build calls.
 func intake(path string) bool {
 	return find.TelemetryWrite.Is(path) || find.LinkerTelemetryWrite.Is(path) || find.URL(path) == "/sys/"+otlp.WriteName
 }

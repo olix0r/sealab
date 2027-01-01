@@ -12,7 +12,7 @@ import (
 func TestAnOwnBindDropsNoLastBindBelowAPathThatARealmBelowHolds(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o","bind":["/sealab.realm","/sealab.task"]}`)
+	newNamed(t, root, `{"name":"o","bind":["/sys/realm","/sys/task"]}`)
 	f.realms(t, "o/r")
 	f.daemonIn(t, "o/r", "s", "s")
 	o := f.taskIn(t, "o")
@@ -90,7 +90,7 @@ func TestABindMakesNoServerOfASetAboveAPathThatARealmBelowHolds(t *testing.T) {
 	root := rootCaller(f.l)
 	f.realms(t, "svc", "svc/x")
 	f.daemonIn(t, "svc", "s", "s")
-	const given = `"/m":"./svc","/q":"./svc/x","/sealab.realm":"/sealab.realm","/sealab.task":"/sealab.task"`
+	const given = `"/m":"./svc","/q":"./svc/x","/sys/realm":"/sys/realm","/sys/task":"/sys/task"`
 	newNamed(t, root, `{"name":"o","bind":{`+given+`,"/test.A":"/test.A"}}`)
 	newNamed(t, root, `{"name":"o/k","bind":["/m/s","/q/s"]}`)
 	f.realms(t, "o/r")
@@ -186,7 +186,7 @@ func TestTheHostReadsASetOfARealm(t *testing.T) {
 func TestAnInwardBindOfTheRealmItself(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o","bind":["/sealab.realm","/sealab.task"]}`)
+	newNamed(t, root, `{"name":"o","bind":["/sys/realm","/sys/task"]}`)
 	f.realms(t, "o/r", "o/r/x")
 	f.daemonIn(t, "o", "d", "mine")
 	f.daemonIn(t, "o/r/x", "s", "s")
@@ -206,7 +206,7 @@ func TestAnInwardBindOfTheRealmItself(t *testing.T) {
 func TestARefusalOfABindNamesThePathItself(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o","bind":["/sealab.realm","/sealab.task"]}`)
+	newNamed(t, root, `{"name":"o","bind":["/sys/realm","/sys/task"]}`)
 	f.realms(t, "o/r", "o/r/x")
 	f.daemonIn(t, "o/r/x", "s", "s")
 	o := f.taskIn(t, "o")

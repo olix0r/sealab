@@ -87,7 +87,7 @@ func tetherCallHost(t *testing.T, reader string, relayed bool) *rowsHost {
 	host := newRowsHost(t)
 	host.read = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set(service.ScopeHeader, cmp.Or(reader, "/"))
-		// The host of the rows holds the service by its name of today.
+		// The host of the rows holds the service at its path of the root.
 		r.URL.Path = "/" + otlp.ReadName + strings.TrimPrefix(r.URL.Path, "/sys/telemetry/read")
 		h.ServeHTTP(w, r)
 	})

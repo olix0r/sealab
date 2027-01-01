@@ -66,8 +66,8 @@ func TestTheHostGivesADirectoryToAVolumeThatARealmOwns(t *testing.T) {
 	}
 }
 
-// Only the host gives a directory. A task that holds sealab.volume and
-// sealab.realm, at any depth, for its own realm or for one that it made, gets
+// Only the host gives a directory. A task that holds /sys/volume and
+// /sys/realm, at any depth, for its own realm or for one that it made, gets
 // invalid_argument, also with an empty directory, and before the realm is
 // looked for. No call of the Runner and no record comes of it.
 func TestNewWithADirectoryIsRefusedToATask(t *testing.T) {
@@ -128,7 +128,7 @@ func TestNoAnswerToATaskGivesTheDirectoryOfAVolume(t *testing.T) {
 
 // earlierRecord is the record of a realm that holds a volume of the host and
 // a part of it, as a Linker that knew no directory of a volume wrote it.
-const earlierRecord = `{"id":"k3v9x2ma","parent":"root","name":"dev","services":{"sealab.task":"sealab.task"},"volumes":[{"source":"team.keys","name":"keys","mode":"ro"},{"source":"team.keys/a","name":"part","mode":"rw"}],"images":{"img":"localhost/img"},"memory_max":2147483648,"processes_max":512,"no_run":true}`
+const earlierRecord = `{"id":"k3v9x2ma","parent":"root","name":"dev","services":{"/sys/task":"/sys/task"},"volumes":[{"source":"team.keys","name":"keys","mode":"ro"},{"source":"team.keys/a","name":"part","mode":"rw"}],"images":{"img":"localhost/img"},"memory_max":2147483648,"processes_max":512,"no_run":true}`
 
 // A record of an earlier Linker restores with a volume that the host has made
 // of a directory since: the record holds the volume's name alone.

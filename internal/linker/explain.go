@@ -113,12 +113,6 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 	}
 	out.Steps = []explainStep{}
 	parts := p.Parts()
-	// A name of today in the first part is read as its path, as a request is.
-	if !p.Local() {
-		if key := todayKey(parts[0]); key != parts[0] && !l.heldSetOf(x).has(parts[0]) {
-			parts = todayParts(key, parts[1:])
-		}
-	}
 	var h *heldSet
 	var r route
 	if !p.Local() {

@@ -411,8 +411,8 @@ func TestDescribeOfAnEndpointWithoutSchemasNamesTheRealmOnlyWhereACallTakesIt(t 
 		}
 		return b.String()
 	}
-	out := render("sealab.task")
-	if !strings.Contains(out, "sealab service call sealab.task/Output @FILE") || strings.Contains(out, "--realm") {
+	out := render("sys/task")
+	if !strings.Contains(out, "sealab service call sys/task/Output @FILE") || strings.Contains(out, "--realm") {
 		t.Errorf("sealab.task line names the realm:\n%s", out)
 	}
 	if out := render("demo.Raw"); !strings.Contains(out, "--realm daftpunk") {

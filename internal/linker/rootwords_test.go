@@ -207,7 +207,7 @@ func TestATaskGivesItsOwnRealmNoWord(t *testing.T) {
 func oldState(t *testing.T) (state string, records map[string]string) {
 	t.Helper()
 	records = map[string]string{
-		"h2n6c4vr": `{"id":"h2n6c4vr","parent":"root","name":"team","services":{"sealab.realm":"sealab.realm"},"images":{"base":"localhost/base:dev","work":"localhost/work:dev"},"networks":{"db":"backend","inet":"pasta"},"devices":{"gpu":"nvidia.com/gpu=0"},"memory_max":2147483648,"processes_max":512,"no_run":true}`,
+		"h2n6c4vr": `{"id":"h2n6c4vr","parent":"root","name":"team","services":{"/sys/realm":"/sys/realm"},"images":{"base":"localhost/base:dev","work":"localhost/work:dev"},"networks":{"db":"backend","inet":"pasta"},"devices":{"gpu":"nvidia.com/gpu=0"},"memory_max":2147483648,"processes_max":512,"no_run":true}`,
 		"k3v9x2ma": `{"id":"k3v9x2ma","parent":"h2n6c4vr","name":"low","services":{},"images":{"b":"base"},"networks":{"db":"db"},"no_run":true}`,
 	}
 	state = filepath.Join(shortDir(t), "state")
@@ -291,7 +291,7 @@ func TestARealmMovesToAWordOfTheRootWhileItsTasksRun(t *testing.T) {
 	// With exact, a word that stays may move too, and one that goes waits.
 	spawnIn(t, root, `{"realm":"team","image":"base"}`)
 	giveRoot(t, rootCaller(l), `"images":{"work":"localhost/work:dev"},"networks":{"inet":"pasta"}`)
-	exact := `{"realm":"team","exact":true,"bind":["/sealab.realm"],"images":{"base":"base","work":"work"},"networks":{"db":"lan","inet":"inet"}`
+	exact := `{"realm":"team","exact":true,"bind":["/sys/realm"],"images":{"base":"base","work":"work"},"networks":{"db":"lan","inet":"inet"}`
 	if m := refused(t, root, exact+`}`); !strings.Contains(m, "the realm team") {
 		t.Errorf("the refusal is %q", m)
 	}

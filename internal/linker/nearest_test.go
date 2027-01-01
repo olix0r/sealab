@@ -114,9 +114,9 @@ func TestARealmMadeInsideARealmBelongsToThatRealm(t *testing.T) {
 	}
 }
 
-// Rule 2: every task of outer that holds sealab.realm acts on the realms of
+// Rule 2: every task of outer that holds /sys/realm acts on the realms of
 // outer, whichever of them made one. A task of a realm that does not hold
-// sealab.realm cannot make, see or change one, until a Bind gives it.
+// /sys/realm cannot make, see or change one, until a Bind gives it.
 func TestEveryTaskOfARealmActsOnTheRealmsOfThatRealm(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
@@ -140,7 +140,7 @@ func TestEveryTaskOfARealmActsOnTheRealmsOfThatRealm(t *testing.T) {
 	wantCodeOf(t, mustCall(t, one, "POST", realmSvc+"/Show", `{"realm":"nest"}`), http.StatusNotFound, service.NotFound)
 	newBelow(t, one, `{"name":"nest"}`)
 
-	// plain holds sealab.task alone, and the host made plain/nest with a
+	// plain holds /sys/task alone, and the host made plain/nest with a
 	// task in it.
 	_, _, ps := tasksIn(t, l, dir, "plain", `["/`+TaskService+`"]`, 1)
 	inPlain := ps[0]
@@ -158,7 +158,7 @@ func TestEveryTaskOfARealmActsOnTheRealmsOfThatRealm(t *testing.T) {
 	if got := namesIn(callOK(t, inPlain, taskSvc+"/List", `{}`), "tasks", "id"); len(got) != 0 {
 		t.Fatalf("a task of plain lists %v", got)
 	}
-	// A Bind of sealab.realm into plain gives its task the realms of plain
+	// A Bind of /sys/realm into plain gives its task the realms of plain
 	// at its next call.
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"plain","bind":["/`+RealmService+`"]}`)
 	if got := namesIn(callOK(t, inPlain, taskSvc+"/List", `{}`), "tasks", "id"); !slices.Equal(got, []string{x}) {
@@ -168,7 +168,7 @@ func TestEveryTaskOfARealmActsOnTheRealmsOfThatRealm(t *testing.T) {
 
 // Rule 3: a task run in a named realm belongs to that realm, whoever ran it.
 // It holds that realm's names, and does not end with the task that ran it.
-// Every task of outer that holds sealab.task acts on it.
+// Every task of outer that holds /sys/task acts on it.
 func TestATaskRunInANamedRealmBelongsToThatRealm(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)

@@ -8,8 +8,8 @@ import (
 )
 
 // The model of the Linker's tree. It holds what the contract
-// (docs/realm-contract.md) and the descriptions of sealab.realm and
-// sealab.task say, and nothing of how the Linker keeps it: a few plain maps,
+// (docs/realm-contract.md) and the descriptions of /sys/realm and
+// /sys/task say, and nothing of how the Linker keeps it: a few plain maps,
 // no ids, no prose, no files, no Runner. A realm is keyed by its path of names
 // from the host, such as a/b. The model draws a handle for each realm and each
 // task, in order of making, and the driver maps the Linker's ids to them.
@@ -259,7 +259,7 @@ func splitVolume(v string) (src, name string) {
 	return src, name
 }
 
-// newRealm is sealab.realm/New. The contract gives no order among the refusals
+// newRealm is /sys/realm/New. The contract gives no order among the refusals
 // of a call that breaks several rules ("A realm's name", "A realm's services"):
 // the model follows the Linker's, which is the parent, the names, the volumes,
 // the images and last the name's own.
@@ -317,7 +317,7 @@ func cloneMap(in map[string]string) map[string]string {
 	return out
 }
 
-// bind is sealab.realm/Bind. It changes nothing when it refuses. The contract
+// bind is /sys/realm/Bind. It changes nothing when it refuses. The contract
 // gives no order among the refusals of a call that breaks several rules
 // ("A realm's services"): the model follows the Linker's, which is an empty call,
 // the realm, the names, a name that is bound already, and then the images.
@@ -406,7 +406,7 @@ func (m *model) subtree(r *mRealm) []*mRealm {
 	return out
 }
 
-// removeRealm is sealab.realm/Remove.
+// removeRealm is /sys/realm/Remove.
 func (m *model) removeRealm(c *mTask, ref realmRef) (removal, string) {
 	if !m.holds(c, RealmService) {
 		return removal{}, codeNotFound
@@ -544,7 +544,7 @@ func isTagByte(b byte, later bool) bool {
 }
 func isHex(b byte) bool { return isDigit(b) || b >= 'a' && b <= 'f' }
 
-// spawn is sealab.task/Spawn, with realm nil when no realm is named. The image is
+// spawn is /sys/task/Spawn, with realm nil when no realm is named. The image is
 // a word of the realm that the task runs in ("A realm's images"): a value that is no
 // word gets invalid_argument, and a word that the realm lacks gets not_found,
 // so a realm with no image runs no task. The contract gives no order among
@@ -643,7 +643,7 @@ func (m *model) findTask(c *mTask, ref taskRef, realm *realmRef, own bool) (*mTa
 	return x, ""
 }
 
-// removeTask is sealab.task/Remove: the task and the tasks that it ran with no
+// removeTask is /sys/task/Remove: the task and the tasks that it ran with no
 // realm named.
 func (m *model) removeTask(c *mTask, ref taskRef, realm *realmRef) string {
 	x, code := m.findTask(c, ref, realm, true)
@@ -681,7 +681,7 @@ func (m *model) taskViews(c *mTask, in []*mTask) []tview {
 	return out
 }
 
-// listTasks is sealab.task/List. A task is not in its own list, though it reads
+// listTasks is /sys/task/List. A task is not in its own list, though it reads
 // itself with Show; the contract names neither ("The caller and its scope").
 func (m *model) listTasks(c *mTask, realm *realmRef) ([]tview, string) {
 	if !m.holds(c, TaskService) {
@@ -703,7 +703,7 @@ func (m *model) listTasks(c *mTask, realm *realmRef) ([]tview, string) {
 	return m.taskViews(c, in), ""
 }
 
-// showTask is sealab.task/Show.
+// showTask is /sys/task/Show.
 func (m *model) showTask(c *mTask, ref taskRef, realm *realmRef) (tview, string) {
 	x, code := m.findTask(c, ref, realm, false)
 	if code != "" {
@@ -740,7 +740,7 @@ func (m *model) entry(c *mTask, r *mRealm) lentry {
 	return e
 }
 
-// listRealms is sealab.realm/List.
+// listRealms is /sys/realm/List.
 func (m *model) listRealms(c *mTask) ([]lentry, string) {
 	if !m.holds(c, RealmService) {
 		return nil, codeNotFound
@@ -755,7 +755,7 @@ func (m *model) listRealms(c *mTask) ([]lentry, string) {
 	return out, ""
 }
 
-// showRealm is sealab.realm/Show of a realm that c made.
+// showRealm is /sys/realm/Show of a realm that c made.
 func (m *model) showRealm(c *mTask, ref realmRef) (rview, string) {
 	if !m.holds(c, RealmService) {
 		return rview{}, codeNotFound
@@ -782,7 +782,7 @@ func (m *model) showRealm(c *mTask, ref realmRef) (rview, string) {
 	return v, ""
 }
 
-// showSelf is sealab.realm/Show with no realm, which only a task calls.
+// showSelf is /sys/realm/Show with no realm, which only a task calls.
 func (m *model) showSelf(c *mTask) (rview, string) {
 	if !m.holds(c, RealmService) {
 		return rview{}, codeNotFound

@@ -170,9 +170,9 @@ func TestAShowOfANameThatTheBaseHoldsFromAboveGivesTheProtocol(t *testing.T) {
 	}
 	f.restart(t, map[string]map[string]any{
 		f.daemon: {"serve": []string{"inbox"}},
-		f.a:      with(f.a, RealmService, nil),
-		f.b:      with(f.b, RealmService, nil),
-		c:        with(c, RealmService, map[string]string{"inbox": "inbox"}),
+		f.a:      with(f.a, realmSvc, nil),
+		f.b:      with(f.b, realmSvc, nil),
+		c:        with(c, realmSvc, map[string]string{"inbox": "inbox"}),
 		d:        {"services": map[string]string{"inbox": "inbox"}},
 	})
 	s := f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -7,13 +7,13 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/inference/anthropic"
 )
 
-func TestTheNameOfAVolumeIsNoneOfTheSystems(t *testing.T) {
-	for _, n := range []string{"sealab.x", "sealab", "Sealab.runner.Write", "SEALAB.x", "sealabx.y", TelemetryWriteName, TelemetryReadName, "", ".", "a..b", "a.", ".a", "1a", "a-b", "a/b", "a b", "../a", strings.Repeat("a", MaxVolumeName+1)} {
+func TestTheNameOfAVolumeIsAServiceNameOfBoundedLength(t *testing.T) {
+	for _, n := range []string{"", ".", "a..b", "a.", ".a", "1a", "a-b", "a/b", "a b", "../a", strings.Repeat("a", MaxVolumeName+1)} {
 		if ValidVolumeName(n) {
 			t.Errorf("%q is taken", n)
 		}
 	}
-	for _, n := range []string{"main.src", "a", "x.sealab", "seal.lab", strings.Repeat("a", MaxVolumeName)} {
+	for _, n := range []string{"sealab", "sealab.x", "Sealab.runner.Write", TelemetryWriteName, "main.src", "a", "x.sealab", "seal.lab", strings.Repeat("a", MaxVolumeName)} {
 		if !ValidVolumeName(n) {
 			t.Errorf("%q is refused", n)
 		}
