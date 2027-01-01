@@ -49,13 +49,21 @@ type Covers struct {
 	Rows    []string            `json:"rows" jsonschema:"The rows of the table of docs/reference/testing.md that the changed files are in."`
 	LeftOut []string            `json:"left_out" jsonschema:"The import paths of the packages whose tests did not run, sealab-tether or sealab-bridge for the Rust tests of its crate, and nix:NAME for each Nix check that did not run, and in a run of a part for each Nix build that did not run."`
 	Only    map[string][]string `json:"only,omitempty" jsonschema:"The packages of which only the tests that match one of these patterns ran."`
-	Host    []string            `json:"host" jsonschema:"The checks of the rows that are left for the host."`
+	Host    []string            `json:"host" jsonschema:"The checks of the rows that are left for the host. Empty when nothing is left: when the gate cannot tell, one entry says so."`
 	Nix     []string            `json:"nix,omitempty" jsonschema:"The Nix checks and builds of the run, each as nix:NAME."`
 }
 
 func wholeCovers() Covers {
 	return Covers{Whole: true, Rows: []string{}, LeftOut: []string{}, Host: []string{}}
 }
+
+// noBase says that nobody can tell what a commit changes.
+const noBase = "the commit has no merge base with main"
+
+// hostUnknown is the entry of Covers.Host when the gate cannot tell what stays
+// for the host. An empty list says that nothing stays, and a caller lands a
+// commit on that word.
+const hostUnknown = "the gate cannot tell what stays for the host: see why, and the column of the host in `" + tableFile + "`"
 
 // choice is what a run runs.
 type choice struct {
@@ -290,7 +298,7 @@ func (m *mirror) changes(ctx context.Context, commit, main string) (files map[st
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 1 {
-			return nil, nil, "the commit has no merge base with main", nil
+			return nil, nil, noBase, nil
 		}
 		return nil, nil, "", err
 	}
@@ -323,16 +331,19 @@ func (g *gate) choose(ctx context.Context, commit, main, src, tmp string, full b
 	files, bases, why, err := g.git.changes(ctx, commit, main)
 	if err != nil || why != "" {
 		c.Why = why
+		if why == noBase {
+			c.Host = []string{hostUnknown}
+		}
 		return c, err
 	}
 	text, err := git(ctx, "-C", g.git.dir, "show", commit+":"+tableFile)
 	if err != nil {
-		c.Why = "the commit has no " + tableFile
+		c.Why, c.Host = "the commit has no "+tableFile, []string{hostUnknown}
 		return c, nil
 	}
 	rows, err := parseTable(text)
 	if err != nil {
-		c.Why = tableFile + " does not parse: " + err.Error()
+		c.Why, c.Host = tableFile+" does not parse: "+err.Error(), []string{hostUnknown}
 		return c, nil
 	}
 

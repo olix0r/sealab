@@ -22,6 +22,11 @@ type gateAnswer struct {
 	Result   string    `json:"result"`
 	Failures []Failure `json:"failures"`
 	Flaky    []Failure `json:"flaky"`
+	// Covers is nil, or its Host is, when the gate does not say what stays
+	// for the host.
+	Covers *struct {
+		Host []string `json:"host"`
+	} `json:"covers"`
 }
 
 // check calls Check of the gate, which holds the call until the result of the

@@ -132,16 +132,18 @@ func TestAChangeThatMustRunEverythingDoes(t *testing.T) {
 		// orphan commits the change with no history.
 		orphan bool
 		why    string
+		// unknown says that nobody can tell what stays for the host.
+		unknown bool
 	}{
-		"a commit with no merge base": {orphan: true, change: map[string]string{"docs/note.md": "new\n"}, why: "no merge base"},
+		"a commit with no merge base": {orphan: true, change: map[string]string{"docs/note.md": "new\n"}, why: "no merge base", unknown: true},
 		"a path with no row":          {change: map[string]string{"x/y.txt": "y"}, why: "x/y.txt"},
 		"go.mod":                      {change: map[string]string{"go.mod": "module example.test/m\n\ngo 1.27\n\n"}, why: "go.mod"},
 		"the gate":                    {change: map[string]string{"ci/gate/x.md": "x"}, why: "ci/gate/x.md"},
 		"the table":                   {change: map[string]string{"docs/reference/testing.md": table + "\nMore.\n"}, why: "testing.md"},
-		"a table that is gone":        {main: map[string]string{"docs/note.md": "old\n"}, gone: []string{"docs/reference/testing.md"}, why: "testing.md"},
+		"a table that is gone":        {main: map[string]string{"docs/note.md": "old\n"}, gone: []string{"docs/reference/testing.md"}, why: "testing.md", unknown: true},
 		"a table that does not parse": {
 			main:   map[string]string{"docs/reference/testing.md": broken},
-			change: map[string]string{"docs/note.md": "new\n"}, why: "parse",
+			change: map[string]string{"docs/note.md": "new\n"}, why: "parse", unknown: true,
 		},
 		"a row that names no package": {
 			main:   map[string]string{"docs/reference/testing.md": strings.Replace(table, "`./d`", "`./nowhere`", 1)},
@@ -169,6 +171,9 @@ func TestAChangeThatMustRunEverythingDoes(t *testing.T) {
 			cov := res.Covers
 			if cov == nil || !cov.Whole || len(cov.LeftOut) != 0 || !strings.Contains(cov.Why, c.why) {
 				t.Errorf("covers %+v, want the whole suite, for %q", cov, c.why)
+			}
+			if cov != nil && slices.Contains(cov.Host, hostUnknown) != c.unknown {
+				t.Errorf("for the host %q, want the entry of a list that is not known: %v", cov.Host, c.unknown)
 			}
 		})
 	}
@@ -436,7 +441,7 @@ func TestAGateReadsTheStateOfTheGateBeforeIt(t *testing.T) {
 	put(t, filepath.Join(h.cfg.State, "state.json"), old)
 	h.start(t)
 	res, err := h.g.check(t.Context(), checkInput{Commit: id, Full: true})
-	if err != nil || res.Passed != 7 || res.Covers == nil || !res.Covers.Whole {
+	if err != nil || res.Passed != 7 || res.Covers == nil || !res.Covers.Whole || !slices.Equal(res.Covers.Host, []string{hostUnknown}) {
 		t.Errorf("the kept result: %+v, %v", res, err)
 	}
 	if res = h.check(t, waits, false); res.Result != passed {
