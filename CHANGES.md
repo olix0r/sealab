@@ -26,6 +26,14 @@ A server has it when it runs with the new version of its part.
 Build each image of a server that uses one of these parts again, bind its word again on the host, and restart each daemon that runs it.
 A task takes the new `sealab-tether` when it starts after the update.
 
+## 2027-01-01: one command of `sealab` asks `/sys/service` once
+
+### New
+
+In a realm that does not hold `/sys/service`, one command of `sealab`, and one start of its proxy, asks for `/sys/service` at most once.
+A trace of a task in such a realm shows fewer asks that are refused with `not_found`.
+A view that stays on the screen, such as `sealab top`, does not keep the answer, so it sees a later bind.
+
 ## 2027-01-01: a server keeps a connection that the Linker delivers
 
 ### New
