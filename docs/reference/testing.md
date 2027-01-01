@@ -37,7 +37,7 @@ A changed file takes each row whose paths name it, and the run has what all thes
 - A path that ends in `/` names each file below that directory.
   A path with no `/` names a file by its last part, anywhere, such as `*.md`.
   Each other path names one file.
-- A word of "What runs" is `everything`, `users`, a package by its directory, such as `./internal/cli`, `cargo:tether` or `cargo:bridge`, or `nix:NAME`.
+- A word of "What runs" is `everything`, `users`, `direct`, a package by its directory, such as `./internal/cli`, `cargo:tether` or `cargo:bridge`, or `nix:NAME`.
   A package can have a pattern of test names after a colon, and then the run has those tests alone.
   A pattern is a regular expression, and it has no `|`, which ends a cell.
   A pattern that names no test runs the whole package.
@@ -58,6 +58,9 @@ A changed file takes each row whose paths name it, and the run has what all thes
   The gate asks `go list` at the commit, and also at the merge base when the change removes a file.
   For a `_test.go` file it is the package of the file alone, because no package can import a test file.
   When the change removes the file and its package, `users` adds no package for it.
+- `direct` is the package of the changed file and each package that imports it itself, in its code or in its tests.
+  For a `_test.go` file it is the package of the file alone, as with `users`.
+  When a row of the change also names some tests of a package that only `direct` adds, and the change has no file of that package, the package runs those tests alone.
 - A run has `gofmt` and `go vet` when the change has a Go file.
   It builds `sealab-tether` or `sealab-bridge` when it has a package that the rows of the source of that program name.
   The machine boots only when a Go test of the run skipped.
@@ -66,7 +69,7 @@ The whole suite runs in each case of doubt:
 
 - the commit is on `main`, or has no merge base with it;
 - no row names a changed file;
-- the change has `docs/reference/testing.md` or a file below `ci/gate/`;
+- the change has `docs/reference/testing.md`, or a file of a row that says `everything`, such as one below `ci/gate/`;
 - the table is not in the commit or does not parse;
 - a row names a package that the commit lacks;
 - `go list` cannot tell, or no package holds a changed Go file;

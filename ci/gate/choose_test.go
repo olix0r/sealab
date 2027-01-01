@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -27,7 +28,7 @@ const table = `# Tests
 | Go code | ` + "`*.go`" + ` | ` + "`users`" + ` | |
 | Runner | ` + "`b/`" + ` | ` + "`users`" + ` | the tests of b that need a network |
 | Tether | ` + "`tether/`" + ` | ` + "`./a:^TestA` `nix:sealab-tether` `nix:tethers`" + ` | its Rust tests |
-| All else | each path that no row names, ` + "`go.mod`" + ` | ` + "`everything`" + ` | |
+| All else | each path that no row names, ` + "`go.mod` `ci/gate/`" + ` | ` + "`everything`" + ` | |
 `
 
 // lib is a package of the module of a test, which has the function F and one
@@ -235,6 +236,40 @@ func TestAChangeRunsThePackagesThatUseIt(t *testing.T) {
 
 // No package can import a test file, so a changed one runs its own package.
 // A row of the file that names a package still adds that package.
+// direct stops after the packages that import the changed one themselves. One
+// of these, of which a row of the change names some tests, runs those alone,
+// and runs whole when the change is its own.
+func TestDirectRunsThePackagesThatImportTheChangedOne(t *testing.T) {
+	core := "| Go code | `*.go` | `direct` `./c:^TestC$` | |\n| Deep | `gone/` | `users` | |\n"
+	h := newTableHarness(t)
+	h.commit("main", map[string]string{
+		"docs/reference/testing.md": strings.Replace(table, "| Go code | `*.go` | `users` | |\n", core, 1),
+		"c/y_test.go":               oneTest("c", "TestOtherC"),
+		"f/f.go":                    lib("f", "b"),
+		"f/x_test.go":               oneTest("f", "TestF"),
+		"d/d.go":                    lib("d", "e"),
+	})
+	some := map[string][]string{"example.test/m/c": {"^TestC$"}}
+	for name, c := range map[string]struct {
+		change string
+		ran    []string
+		only   map[string][]string
+	}{
+		"f uses a through b alone":      {"a/a.go", []string{"a", "b", "c"}, some},
+		"the change is c's own":         {"c/c.go", []string{"c"}, nil},
+		"a test file":                   {"b/x_test.go", []string{"b", "c"}, some},
+		"users goes on, here to d by e": {"gone/gone.go", []string{"c", "d", "e"}, some},
+	} {
+		t.Run(name, func(t *testing.T) {
+			old := h.git("show", "main:"+c.change)
+			res := h.check(t, h.change(t, map[string]string{c.change: old + "\n\nvar _ = 1\n"}), false)
+			if res.Result != passed || res.Covers.Whole || !slices.Equal(ran(t, res), c.ran) || !reflect.DeepEqual(res.Covers.Only, c.only) {
+				t.Errorf("ran %v with %v, want %v with %v: %+v", ran(t, res), res.Covers.Only, c.ran, c.only, res)
+			}
+		})
+	}
+}
+
 func TestAChangedTestFileRunsItsOwnPackageAlone(t *testing.T) {
 	read := strings.Replace(table, "| All else |", "| Read by d | `a/x_test.go` | `./d` | |\n| All else |", 1)
 	test := oneTest("a", "TestA") + "\nfunc TestOtherA(t *testing.T) {}\n\nfunc helper() {}\n"

@@ -174,7 +174,7 @@ func TestTheTableOfTheRepository(t *testing.T) {
 					t.Errorf("row %s: %s does not define %s", r.name, file, n.name)
 				}
 			}
-			if run.dir == everything || run.dir == users || run.dir == cargoWord || run.dir == nixWord {
+			if run.dir == everything || run.dir == users || run.dir == direct || run.dir == cargoWord || run.dir == nixWord {
 				continue
 			}
 			p, ok := packages[run.dir]
