@@ -504,7 +504,7 @@ func (g *gate) fetchCrates(ctx context.Context, e *entry, dir string) error {
 	}
 	if !slices.ContainsFunc(programs, func(p program) bool {
 		_, ok := manifest(filepath.Join(dir, srcDir), p.dir)
-		return ok && c.builds(p)
+		return ok && c.needs(p)
 	}) {
 		return nil
 	}

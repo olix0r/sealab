@@ -14,9 +14,9 @@ People read it, and the gate reads it from the commit that it tests (see `docs/r
 | Go that the top package reads | `internal/cli/install.go` | `.` | |
 | The program that other tests build | `cmd/sealab/` | `./internal/cli` `./release` | |
 | The version of a build | `internal/version/` | `./release` | |
-| Tether | `tether/` | `./internal/linker:^TestAnAskedRun` `./internal/runner` `./internal/host/install:^TestTheReferenceOfTheTether` `./service:^TestTheReferenceOfTheTether` | `cargo test --release --locked --manifest-path tether/Cargo.toml`, the scripts in `tether/tests/host`, `nix build .#sealab-tether` |
-| Bridge | `bridge/` | `./internal/linker:^TestACallCrossesABridge` | `cargo test --locked --manifest-path bridge/Cargo.toml`, `bridge/try.sh`, `nix build .#sealab-bridge` |
-| Versions of the Rust programs | `tether/Cargo.*` `bridge/Cargo.*` | `.` | |
+| Tether | `tether/` | `./internal/linker:^TestAnAskedRun` `./internal/runner` `./internal/host/install:^TestTheReferenceOfTheTether` `./service:^TestTheReferenceOfTheTether` `cargo:tether` | `cargo test --locked --manifest-path tether/Cargo.toml` for the tests of a debug build, `podman unshare cargo test --release --locked --manifest-path tether/Cargo.toml --test cli -- --ignored`, `cargo test --release --locked --manifest-path tether/Cargo.toml a_flow_ends_when_its_far_end -- --ignored` on a host with an IPv4 route, the scripts in `tether/tests/host`, `nix build .#sealab-tether` |
+| Bridge | `bridge/` | `./internal/linker:^TestACallCrossesABridge` `cargo:bridge` | `bridge/try.sh`, `nix build .#sealab-bridge` |
+| Versions of the Rust programs | `tether/Cargo.*` `bridge/Cargo.*` | `.` `cargo:tether` `cargo:bridge` | |
 | Units | `units/` | `.` `./internal/cli` `./internal/host/install` | |
 | Nix | `nix/` `flake.*` | `.` `./internal/cli` `./images/agent` `./ci/gate:^TestTheImageOfTheMachineHasOneName$` `./ci/gate:^TestTheTableOfTheRepository$` | the Nix checks (`docs/reference/building.md`, "A build with Nix") |
 | Modules | `go.mod` `go.sum` | `everything` | `nix build .#sealab` and `.#dev-image`, for the hashes of the modules |
@@ -30,17 +30,18 @@ A changed file takes each row whose paths name it, and the run has what all thes
 - A path that ends in `/` names each file below that directory.
   A path with no `/` names a file by its last part, anywhere, such as `*.md`.
   Each other path names one file.
-- A word of "What runs" is `everything`, `users`, or a package by its directory, such as `./internal/cli`.
+- A word of "What runs" is `everything`, `users`, a package by its directory, such as `./internal/cli`, or `cargo:tether` or `cargo:bridge`.
   A package can have a pattern of test names after a colon, and then the run has those tests alone.
   A pattern is a regular expression, and it has no `|`, which ends a cell.
   A pattern that names no test runs the whole package.
+- `cargo:DIR` runs the Rust tests of the crate in `DIR`, and `everything` runs those of both crates.
 - `users` is each package that uses the package of the changed file, in its code or in its tests, and that package itself.
   The gate asks `go list` at the commit, and also at the merge base when the change removes a file.
   For a `_test.go` file it is the package of the file alone, because no package can import a test file.
   When the change removes the file and its package, `users` adds no package for it.
 - A run has `gofmt` and `go vet` when the change has a Go file.
   It builds `sealab-tether` or `sealab-bridge` when it has a package that the rows of the source of that program name.
-  The machine boots only when a test of the run skipped.
+  The machine boots only when a Go test of the run skipped.
 
 The whole suite runs in each case of doubt:
 
@@ -52,7 +53,7 @@ The whole suite runs in each case of doubt:
 - `go list` cannot tell, or no package holds a changed Go file;
 - the rows and the change leave no package to run.
 
-A result says in `covers` whether the run was whole, the rows that chose, the packages that it left out, and the checks of the last column.
+A result says in `covers` whether the run was whole, the rows that chose, the packages and the crates that it left out, and the checks of the last column.
 
 ## Add a row
 

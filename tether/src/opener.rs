@@ -4501,6 +4501,7 @@ pub mod tests {
     }
 
     #[test]
+    #[ignore = "needs an IPv4 route"]
     fn a_flow_ends_when_its_far_end_becomes_an_address_of_the_host() {
         // The sweep asks for the route of each flow again. In this test the
         // answer changes with the netlink socket: with none, each address

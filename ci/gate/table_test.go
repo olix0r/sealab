@@ -164,7 +164,7 @@ func TestTheTableOfTheRepository(t *testing.T) {
 			}
 		}
 		for _, run := range r.runs {
-			if run.dir == everything || run.dir == users {
+			if run.dir == everything || run.dir == users || run.dir == cargoWord {
 				continue
 			}
 			p, ok := packages[run.dir]

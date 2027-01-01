@@ -2,9 +2,9 @@ package main
 
 // Failure is a test that failed, or a fault of a run outside a test.
 type Failure struct {
-	Package  string `json:"package" jsonschema:"The import path of the package. Empty for gofmt, go vet, go.mod and a program that did not build."`
-	Test     string `json:"test" jsonschema:"The test at the top level. Empty for a fault of the package as a whole, and gofmt, vet, go.mod, sealab-tether or sealab-bridge for those."`
-	Text     string `json:"text" jsonschema:"What it said, cut to about 4 KiB: the end of it, or the start of the report, for a panic, a fatal error, a timeout or a race outside a test, or of the error of cargo."`
+	Package  string `json:"package" jsonschema:"The import path of the package, or sealab-tether or sealab-bridge for the Rust tests of its crate. Empty for gofmt, go vet, go.mod and a program that did not build."`
+	Test     string `json:"test" jsonschema:"The test at the top level, or the Rust test. Empty for a fault of the package or of the crate as a whole, and gofmt, vet, go.mod, sealab-tether or sealab-bridge for those."`
+	Text     string `json:"text" jsonschema:"What it said, cut to about 4 KiB: the end of it, or the start of the report, for a panic, a fatal error, a timeout or a race outside a test, or of the error of cargo. For a Rust test with no result at the limit, it says so."`
 	NewFlaky bool   `json:"new_flaky,omitempty" jsonschema:"true for a test that main lacks, which failed and then passed."`
 }
 
@@ -14,8 +14,8 @@ type Result struct {
 	Result   string    `json:"result" jsonschema:"passed or failed."`
 	Passed   int       `json:"passed" jsonschema:"The tests and subtests that passed on the first try."`
 	Failed   int       `json:"failed" jsonschema:"The tests and subtests that failed on the first try."`
-	NotRun   int       `json:"not_run" jsonschema:"The tests and subtests that skipped in each place that ran them, the suite and the machine, and the tests of go test -list that have no result."`
-	Machine  string    `json:"machine" jsonschema:"ran when the machine ran the tests that the suite skipped. Else it says that the machine part did not run, and why."`
+	NotRun   int       `json:"not_run" jsonschema:"The tests and subtests that skipped in each place that ran them, the suite and the machine, the tests of go test -list that have no result, and the ignored Rust tests."`
+	Machine  string    `json:"machine" jsonschema:"ran when the machine ran the Go tests that the suite skipped. Else it says that the machine part did not run, and why."`
 	Seconds  int       `json:"seconds" jsonschema:"The time of the run, in seconds."`
 	Failures []Failure `json:"failures" jsonschema:"What makes the commit fail."`
 	Flaky    []Failure `json:"flaky" jsonschema:"The tests that passed on the second try, and that main has."`
@@ -32,7 +32,7 @@ const (
 const (
 	machineRan = "ran"
 	noMachine  = "the machine part did not run: the gate has no realm for it"
-	noSkip     = "the machine part did not run: no test of the run skipped"
+	noSkip     = "the machine part did not run: no Go test of the run skipped"
 )
 
 // The files of the directory of a run, which the gate and the suite share.

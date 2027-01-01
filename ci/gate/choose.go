@@ -34,6 +34,9 @@ const (
 	// for a test file is its own package alone.
 	everything = "everything"
 	users      = "users"
+	// cargoWord is before the colon of the word that runs the Rust tests of the
+	// crate in the directory after it.
+	cargoWord = "cargo"
 	// choiceFile is the file of the directory of a run that says what the run
 	// runs.
 	choiceFile = "choice.json"
@@ -44,7 +47,7 @@ type Covers struct {
 	Whole   bool                `json:"whole" jsonschema:"true when the run had the whole suite."`
 	Why     string              `json:"why,omitempty" jsonschema:"Why the change needs the whole suite. Empty when it needs a part."`
 	Rows    []string            `json:"rows" jsonschema:"The rows of the table of docs/reference/testing.md that the changed files are in."`
-	LeftOut []string            `json:"left_out" jsonschema:"The import paths of the packages whose tests did not run."`
+	LeftOut []string            `json:"left_out" jsonschema:"The import paths of the packages whose tests did not run, and sealab-tether or sealab-bridge for the Rust tests of its crate."`
 	Only    map[string][]string `json:"only,omitempty" jsonschema:"The packages of which only the tests that match one of these patterns ran."`
 	Host    []string            `json:"host" jsonschema:"The checks of the rows that are left for the host."`
 }
@@ -64,9 +67,17 @@ type choice struct {
 	Lint bool `json:"lint,omitempty"`
 	// Programs are the programs to build when the suite does not run whole.
 	Programs []string `json:"programs,omitempty"`
+	// Rust are the programs whose crates get their tests when the suite does
+	// not run whole.
+	Rust []string `json:"rust,omitempty"`
 }
 
 func (c choice) builds(p program) bool { return c.Whole || slices.Contains(c.Programs, p.name) }
+
+func (c choice) tests(p program) bool { return c.Whole || slices.Contains(c.Rust, p.name) }
+
+// needs says whether the run needs the crates of p.
+func (c choice) needs(p program) bool { return c.builds(p) || c.tests(p) }
 
 // readChoice reads the choice of the run in dir. A directory with none is of
 // a run of the whole suite.
@@ -84,7 +95,8 @@ func readChoice(dir string) (choice, error) {
 }
 
 // runs is one word of "What runs": a package, by its directory, and a pattern
-// of the names of its tests, or "" for all.
+// of the names of its tests, or "" for all. Of the word cargo:DIR, dir is
+// cargoWord and pattern is DIR.
 type runs struct{ dir, pattern string }
 
 type row struct {
@@ -130,10 +142,17 @@ func parseTable(text string) ([]row, error) {
 			if word != everything && word != users {
 				run.dir, run.pattern, _ = strings.Cut(word, ":")
 				dir, below := strings.CutPrefix(run.dir, "./")
-				if !below && run.dir != "." {
+				switch {
+				case run.dir == cargoWord:
+					if !slices.ContainsFunc(programs, func(p program) bool { return p.dir == run.pattern }) {
+						return nil, fmt.Errorf("row %s: %q is no crate", r.name, word)
+					}
+				case !below && run.dir != ".":
 					return nil, fmt.Errorf("row %s: %q is no package", r.name, word)
 				}
-				run.dir = dir
+				if run.dir != cargoWord {
+					run.dir = dir
+				}
 				if _, err := regexp.Compile(run.pattern); err != nil {
 					return nil, fmt.Errorf("row %s: %w", r.name, err)
 				}
@@ -316,6 +335,7 @@ func (g *gate) choose(ctx context.Context, commit, main, src, tmp string, full b
 	named := map[runs]string{} // the packages of the rows, each with its row
 	var used []string          // the files whose packages have users to run
 	goFile, gone := false, false
+	crates := map[string]bool{} // the directories of the crates of the rows
 	for _, file := range slices.Sorted(maps.Keys(files)) {
 		goFile = goFile || strings.HasSuffix(file, ".go")
 		gone = gone || files[file]
@@ -335,6 +355,8 @@ func (g *gate) choose(ctx context.Context, commit, main, src, tmp string, full b
 				case everything:
 				case users:
 					used = append(used, file)
+				case cargoWord:
+					crates[run.pattern] = true
 				default:
 					named[run] = r.name
 				}
@@ -446,6 +468,13 @@ func (g *gate) choose(ctx context.Context, commit, main, src, tmp string, full b
 			}
 			slices.Sort(patterns)
 			c.Only[p.ImportPath] = patterns
+		}
+	}
+	for _, pr := range programs {
+		if crates[pr.dir] {
+			c.Rust = append(c.Rust, pr.name)
+		} else if _, ok := manifest(src, pr.dir); ok {
+			c.LeftOut = append(c.LeftOut, pr.name)
 		}
 	}
 	slices.Sort(c.LeftOut)

@@ -52,7 +52,7 @@ type listOutput struct {
 }
 
 type flakeInfo struct {
-	Package  string    `json:"package" jsonschema:"The import path of the package."`
+	Package  string    `json:"package" jsonschema:"The import path of the package, or sealab-tether or sealab-bridge for a Rust test of its crate."`
 	Test     string    `json:"test" jsonschema:"The test."`
 	Flaked   int       `json:"flaked" jsonschema:"The runs in which it failed and then passed."`
 	Runs     int       `json:"runs" jsonschema:"The runs that had a result of the test, from the first flake on."`
@@ -126,10 +126,10 @@ func (g *gate) services() []service.Service {
 		`"covers":{"whole":false,"rows":["Site"],"left_out":["tangled.org/olix0r.net/sealab/internal/linker"],"host":[]}}`
 	return []service.Service{{
 		Name: g.cfg.Name,
-		Description: "Runs on a commit the tests of sealab that its change needs, by the table of docs/reference/testing.md: the builds of sealab-tether and sealab-bridge, gofmt, go vet and each test with -race, or the part of these that the change needs. " +
+		Description: "Runs on a commit the tests of sealab that its change needs, by the table of docs/reference/testing.md: the builds and the Rust tests of sealab-tether and sealab-bridge, gofmt, go vet and each Go test with -race, or the part of these that the change needs. " +
 			"A commit on main, a change that the table does not cover, and full get the whole suite, and covers of a result says what ran. " +
 			"Once a day the gate itself runs the whole suite on a main that moved. " +
-			"A gate with a realm for a virtual machine runs there, without -race, the tests that the suite skipped. " +
+			"A gate with a realm for a virtual machine runs there, without -race, the Go tests that the suite skipped. " +
 			"One run is under way at a time, first come, first served.",
 		Endpoints: []service.Endpoint{
 			{
@@ -137,7 +137,7 @@ func (g *gate) services() []service.Service {
 				Description: "Gives the result of a commit that is on a branch or a tag of the remote. It joins the run of the commit, or starts one, and holds the call until the result is there. " +
 					"A commit with a result gets it at once, unless again is true, or full is true and the result is of a part. A failed commit is an answer. The end of the call ends no run. " +
 					"While crates.io does not answer, the commit stays in the queue. A dependency from another registry fails the commit. " +
-					"A test that failed runs once more, alone, unless a panic or a timeout ended the test binary of its package; a test of the machine runs once more in the same machine. A machine that could not run a test that the suite skipped breaks the run. When each failed test passes then, main has each, and nothing else failed, the commit passes and flaky names them. " +
+					"A Go test that failed runs once more, alone, unless a panic or a timeout ended the test binary of its package; a test of the machine runs once more in the same machine. A Rust test that failed runs once more, alone. A cargo test has a limit of 10 minutes; a test that libtest named as running for over 60 seconds and that has no result then fails, its second try has a limit of 3 minutes, and the other tests with no result run once more. A machine that could not run a test that the suite skipped breaks the run. When each failed test passes then, main has each, and nothing else failed, the commit passes and flaky names them. " +
 					"invalid_argument: commit is not an id, or it names more than one commit. not_found: the remote has no such commit. unavailable: the gate could not tell, as when the run broke, and keeps no result.",
 				Examples: []service.Example{{Input: `{"commit":"3f9c2a1b"}`, Output: result}},
 				Call:     service.Typed(g.check),
