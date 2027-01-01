@@ -306,10 +306,10 @@ A front leaves `127.0.0.1:4318` to any program that holds it, prints nothing abo
 A front that serves an address remains the parent of the harness until the harness ends, and then removes its addresses.
 A front that serves none, and has no events to read, replaces itself with the vendor's program.
 A front that remains the parent keeps the harness in its own process group, so the terminal's foreground group holds both.
-It passes TERM, HUP, USR1, USR2, and the real-time signals from `SIGRTMIN+1` on to the harness, and also INT, QUIT, WINCH, and TSTP when it is not in the foreground of a terminal.
-In the foreground, the terminal sends those four to the harness itself.
-It catches TTIN and TTOU and does not pass them on, because the terminal sends them to the harness too.
-After the harness ended, it ignores those two, so that its last lines reach a terminal with `tostop` from the background.
+It passes TERM, HUP, USR1, USR2, and the real-time signals from `SIGRTMIN+1` on to the harness, and also INT, QUIT, and WINCH when it is not in the foreground of a terminal.
+In the foreground, the terminal sends those three to the harness itself.
+The front catches TSTP, TTIN, and TTOU and does not pass them on, because the terminal sends them to the harness too.
+After the harness ended, it ignores TTIN and TTOU, so that its last lines reach a terminal with `tostop` from the background.
 It starts no timer that kills the harness.
 When the harness stops on a terminal, by Ctrl-Z or by its own act, the front stops itself with `SIGSTOP`, and it continues the harness when it goes on.
 As PID 1, it reaps every process that the harness leaves.
@@ -613,7 +613,7 @@ The front writes one line to standard error for each tool call and each complete
 Text arrives in parts sharing one step index, and the part with state `DONE` is the last.
 Each tool call is logged when it starts.
 An error in the result event also serves as the final message, because the response is empty then.
-Signals sent to the front are forwarded to `agy`, and the front removes its temporary home directory after `agy` exits.
+The front passes signals on to `agy` as "The addresses of a front" says, and removes its temporary home directory after `agy` exits.
 
 The front gives the harness these variables:
 

@@ -410,6 +410,78 @@ func TestARedirectedFrontKeepsTheJobOfItsTerminal(t *testing.T) {
 	}
 }
 
+// resumedJob is a shell with job control that runs its arguments as a job and,
+// when the job stops, runs then on it and records the status of its next
+// change: a stop, or its end.
+func resumedJob(redirect, then string) string {
+	return `set -m
+"$@" ` + redirect + `
+echo $? > "$REC/stopped"
+` + then + `
+wait %1
+echo $? > "$REC/status"
+`
+}
+
+// slowHarness is holdHarness for a harness that takes a while to end at TERM.
+const slowHarness = `trap 'sleep 0.3; exit 5' TERM
+` + holdHarness
+
+// After Ctrl-Z, bg lets the front and its harness go on in the background, and
+// kill ends both. Each case repeats, because the TSTP of the Ctrl-Z can reach
+// the front's loop before or after the front stops.
+func TestAStoppedFrontGoesOnAfterBgAndEndsAfterKill(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is missing")
+	}
+	for _, c := range []struct {
+		args                   []string
+		redirect, then, status string
+	}{
+		// The harness sees go only after the front had time to stop it again.
+		{[]string{"--x"}, "", `bg > /dev/null; sleep 0.3; : > "$REC/go"`, "7\n"},
+		{[]string{"-p", "x"}, "</dev/null >/dev/null 2>&1", `bg > /dev/null; sleep 0.3; : > "$REC/go"`, "7\n"},
+		// 5 is the status of the harness's own end at TERM.
+		{[]string{"--x"}, "", `kill %1`, "5\n"},
+		{[]string{"-p", "x"}, "</dev/null >/dev/null 2>&1", `kill %1`, "5\n"},
+	} {
+		for run := range 24 {
+			f := standIn(t, slowHarness)
+			cmd := f.command(t, "claude", goodEnv, c.args...)
+			cmd.Args = append([]string{"bash", "--norc", "--noprofile", "-c", resumedJob(c.redirect, c.then), "bash", cmd.Path}, c.args...)
+			cmd.Path = bash
+			m, output := onTerminal(t, cmd)
+			f.waitFor(t, cmd, "up")
+			io.WriteString(m, "\x1a")
+			if ws := waitStatus(t, cmd); !ws.Exited() {
+				t.Fatalf("%q, %s: run %d: the shell did not end: %v, %s", c.args, c.then, run, ws, output())
+			}
+			if got := f.read(t, "status"); got != c.status {
+				t.Errorf("%q, %s: run %d: status %q, want %q: %s", c.args, c.then, run, got, c.status, output())
+				break
+			}
+		}
+	}
+}
+
+// A collector of the task's own, which is no proxy, can hold the address of
+// OTLP. A front leaves it the address, says nothing, and starts the harness.
+func TestAFrontLeavesTheAddressOfOTLPToAProgramThatIsNoProxy(t *testing.T) {
+	for _, name := range frontNames {
+		for _, args := range [][]string{{"task"}, {"--version"}} {
+			f := standIn(t, recorder)
+			srv := &http.Server{Handler: http.NotFoundHandler()}
+			go srv.Serve(listen(t, "tcp", f.otlp))
+			r := f.run(t, name, goodEnv, args...)
+			srv.Close()
+			if r.status != 0 || r.stderr != "" || !f.ran() {
+				t.Errorf("%s %q: status %d, stderr %q, ran %v", name, args, r.status, r.stderr, f.ran())
+			}
+		}
+	}
+}
+
 // A harness that reads the terminal in the background stops with its front,
 // and one fg resumes both.
 func TestOneFgResumesAFrontThatReadTheTerminalInTheBackground(t *testing.T) {

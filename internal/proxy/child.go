@@ -16,8 +16,8 @@ import (
 var jobSignals = []os.Signal{syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU}
 
 // NotifyChild takes the signals that a program passes on to a child that shares
-// its process group and terminal: those of Signals, and TSTP, and it takes
-// TTIN and TTOU, so that the program stops only when Await sees that its child
+// its process group and terminal: those of Signals. It takes TSTP, TTIN and
+// TTOU too, so that the program stops only when Await sees that its child
 // stopped. A signal that the program was started to ignore stays ignored, and
 // the child ignores it too.
 func NotifyChild() (signals chan os.Signal, stop func()) {
@@ -56,9 +56,12 @@ func stop() {
 	syscall.Tgkill(os.Getpid(), syscall.Gettid(), syscall.SIGSTOP)
 }
 
-// Await passes each signal on to the started cmd, and waits for its end. The
-// terminal sends INT, QUIT, WINCH and TSTP to its whole foreground group, the
-// child among it, so that they are not passed on there. A child that stops on a
+// Await passes each signal of Signals on to the started cmd, and waits for its
+// end. The terminal sends INT, QUIT and WINCH to its whole foreground group, the
+// child among it, so that they are not passed on there. It sends TSTP, TTIN and
+// TTOU to the child too, and they are never passed on: the program can stop
+// before it reads its TSTP, and that TSTP, passed on after a bg or a kill, stops
+// the child again. A child that stops on a
 // terminal, by Ctrl-Z or by its own act, stops this program too, so that a
 // shell sees its job stop and takes the terminal back; when the program goes
 // on, so does the child. As the container's first process, the program reaps
@@ -106,10 +109,10 @@ func Await(cmd *exec.Cmd, signals <-chan os.Signal) syscall.WaitStatus {
 			return ws
 		case sig := <-signals:
 			switch sig {
-			case syscall.SIGTTIN, syscall.SIGTTOU:
+			case syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU:
 				// The terminal sends them to the child too.
 				continue
-			case syscall.SIGINT, syscall.SIGQUIT, syscall.SIGWINCH, syscall.SIGTSTP:
+			case syscall.SIGINT, syscall.SIGQUIT, syscall.SIGWINCH:
 				if foreground() {
 					continue
 				}
