@@ -86,11 +86,19 @@ func equalChecks(a, b map[string]runner.ImageConfig) bool {
 
 // imageKey returns the key in Checked of the word of the realm x: the word of
 // the root that it leads to, or a full name from before the root held words.
-// The caller holds l.mu.
-func imageKey(x *child, word string) string {
+// With changed, it answers for the words images of that realm. The caller holds
+// l.mu.
+func imageKey(x *child, word string, changed *child, images map[string]string) string {
 	from := x.rec.Images[word]
+	if x == changed {
+		from = images[word]
+	}
 	for p := x.parent; p != nil; p = p.parent {
-		from = p.rec.Images[from]
+		if p == changed {
+			from = images[from]
+		} else {
+			from = p.rec.Images[from]
+		}
 	}
 	return strings.TrimPrefix(from, rootToken)
 }
@@ -101,7 +109,7 @@ func imageKey(x *child, word string) string {
 // kept.
 func (l *Linker) imageOfStart(ctx context.Context, x *child, word, name string) (runner.ImageConfig, error) {
 	l.mu.Lock()
-	key := imageKey(x, word)
+	key := imageKey(x, word, nil, nil)
 	c, ok := l.rootRec.Checked[key]
 	l.mu.Unlock()
 	if ok && c.Name == name {

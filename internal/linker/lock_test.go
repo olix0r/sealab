@@ -415,3 +415,25 @@ func TestTheCostOfABindAboveLockedRealms(t *testing.T) {
 		}
 	}
 }
+
+// Two words of the root can have one name and two images. A Bind above that
+// moves a word of a locked realm from one to the other changes no held set, and
+// changes what the next task of the locked realm runs.
+func TestTheLockHoldsTheImageThatAWordStarts(t *testing.T) {
+	f := newTreeFixture(t)
+	const name = "localhost/dev:dev"
+	giveRoot(t, f.root, `"images":{"a":"`+name+`","same":"`+name+`"}`)
+	f.fr.tag(name, movedID)
+	giveRoot(t, f.root, `"images":{"b":"`+name+`"}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"top","images":{"a":"a","b":"b","same":"same"}}`)
+	callOK(t, f.task, "/sys/realm/New", `{"name":"up","images":{"w":"a"}}`)
+	callOK(t, f.task, "/sys/realm/New", `{"name":"up/git","images":{"img":"w"}}`)
+	f.lockBelow(t, "top/up/git", daemonStopped)
+
+	msg := refusedWith(t, f.task, "/sys/realm/Bind", `{"realm":"up","images":{"w":"b"}}`, "permission_denied")
+	if !strings.Contains(msg, "reaches a realm below that is locked") {
+		t.Errorf("the message is %q", msg)
+	}
+	// A word of the root with the same image starts what the word started.
+	callOK(t, f.task, "/sys/realm/Bind", `{"realm":"up","images":{"w":"same"}}`)
+}

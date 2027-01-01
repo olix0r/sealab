@@ -92,6 +92,25 @@ func (l *Linker) checkSandboxLocked(caller, x *child, on bool) error {
 	return nil
 }
 
+// checkImagesLocked refuses caller a Bind of the realm x, after which x holds
+// the words images, when a word of a locked realm then starts another image.
+// Two words of the root can have one name and two images, and the held sets,
+// which hold names, do not tell them apart. The caller holds l.mu.
+func (l *Linker) checkImagesLocked(caller, x *child, images map[string]string) error {
+	if caller == nil {
+		return nil
+	}
+	for r := range l.secretRealmsLocked() {
+		for word := range r.rec.Images {
+			was, is := imageKey(r, word, nil, nil), imageKey(r, word, x, images)
+			if l.rootRec.Checked[was].ID != l.rootRec.Checked[is].ID {
+				return errLockedBelow
+			}
+		}
+	}
+	return nil
+}
+
 // checkLoanLocked refuses caller a realm that gets the volumes next, and had
 // old, when one of the new ones is, holds or is in a volume that a locked
 // realm has. The caller holds l.mu.

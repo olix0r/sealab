@@ -1428,7 +1428,7 @@ Each of these calls of a task gets `permission_denied`:
 - `Run`, `Spawn`, `NewDaemon` and `StartDaemon` in a locked realm;
 - `New` of a volume that a locked realm would own;
 - `New` or `Bind` of any realm that would lend it a volume that a locked realm has or owns, or a part of it, or a part around it;
-- `Bind` of a realm above a locked realm that changes what the locked realm holds, such as an image word, or that adds, changes or takes away a bind that one of its names, or a path below one, takes on the way up, or that takes it out of `sandbox` or puts it under it.
+- `Bind` of a realm above a locked realm that changes what the locked realm holds, such as an image word, or which image a task of one of its words runs, or that adds, changes or takes away a bind that one of its names, or a path below one, takes on the way up, or that takes it out of `sandbox` or puts it under it.
 
 A realm that held a volume before the secret came keeps it, and can be bound again with the same volume.
 What a task made in the realm before the secret came stays: a daemon, a task, a realm below, a variable or an image word.
