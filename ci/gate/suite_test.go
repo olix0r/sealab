@@ -55,6 +55,10 @@ func TestEachTestRunsInOneShard(t *testing.T) {
 			want = append(want, "example.test/m/internal/"+pkg+" "+n)
 		}
 	}
+	files["ci/gate/a_test.go"] = testsOf("gate", "TestACheck", "TestAbc", "TestZ")
+	for _, n := range []string{"TestACheck", "TestAbc", "TestZ"} {
+		want = append(want, "example.test/m/ci/gate "+n)
+	}
 	rep, log := suiteOf(t, files)
 	var got []string
 	for _, n := range rep.Ran {
@@ -66,7 +70,7 @@ func TestEachTestRunsInOneShard(t *testing.T) {
 	if rep.Broken != "" || len(rep.Failures) != 0 || rep.NotRun != 0 || rep.Passed != len(want) || !slices.Equal(got, want) {
 		t.Errorf("broken %q, failures %v, passed %d of %d, ran %v", rep.Broken, rep.Failures, rep.Passed, len(want), got)
 	}
-	for _, shard := range []string{"== linker-0: ", "== linker-3: ", "== linker-5: ", "== linker-6: ", "== cli-0: ", "== top-2: ", "== rest: ", "== trees: ", "== gofmt: ", "== vet: "} {
+	for _, shard := range []string{"== linker-0: ", "== linker-3: ", "== linker-5: ", "== linker-6: ", "== cli-0: ", "== top-2: ", "== gate-0: ", "== gate-2: ", "== rest: ", "== trees: ", "== gofmt: ", "== vet: "} {
 		if !strings.Contains(log, shard) {
 			t.Errorf("no %q in the log", shard)
 		}

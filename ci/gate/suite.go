@@ -36,6 +36,7 @@ var shards = []struct {
 	{"internal/linker", []string{"TestLentSetsOfBindsBelowServersAnswerAsAbove", model + "OnEverySmallSequence", model + "OfTheTree", model + "(OnRandomSequences|OfNames)", "TestA[A-D]", "TestA"}},
 	{"internal/cli", []string{"TestNoGuideTextRepeatsTenWordsOfAHelp", "TestA", "TestThe"}},
 	{"internal/top", []string{"TestA", "TestThe"}},
+	{"ci/gate", []string{"TestAC", "TestA"}},
 }
 
 // timeout is the time limit of each run of tests.
