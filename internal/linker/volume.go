@@ -577,6 +577,9 @@ func (l *Linker) newOwned(ctx context.Context, caller, x *child, realm, name str
 	case x.closing:
 		l.mu.Unlock()
 		return volumeOutput{}, errRealmGoing
+	case l.checkLockLocked(caller, x) != nil:
+		l.mu.Unlock()
+		return volumeOutput{}, errLockedRealm
 	case slices.ContainsFunc(x.rec.Volumes, func(v volume) bool { return v.Name == name }):
 		l.mu.Unlock()
 		return volumeOutput{}, service.Errorf(service.AlreadyExists, "the realm holds a volume %s already", name)

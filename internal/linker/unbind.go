@@ -239,6 +239,11 @@ func (l *Linker) unbindRealm(x, b *child, in unbindInput) (*unboundOutput, error
 	if err != nil {
 		return nil, err
 	}
+	// b is the realm of the caller, and nil for the host, which passes the
+	// lock.
+	if err := l.checkLockLocked(b, x); err != nil {
+		return nil, err
+	}
 	served := l.servedWith(x, true)
 	names := maps.Collect(maps.All(x.rec.Services))
 	maps.Copy(names, x.rec.Own)
@@ -316,6 +321,9 @@ func (l *Linker) unbindRealm(x, b *child, in unbindInput) (*unboundOutput, error
 		return nil, err
 	}
 	note.uncover(t, rec.Services, rec.Own, rec.Tethers, w.tethers)
+	if err := l.checkLockedChangeLocked(b, ch.held); err != nil {
+		return nil, err
+	}
 	if err := l.commitBind(x, ch); err != nil {
 		return nil, err
 	}
@@ -342,6 +350,11 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 		return nil, errStopping
 	case x != nil && x.closing:
 		return nil, errClosed
+	}
+	if x != nil {
+		if err := l.checkLockLocked(caller, x); err != nil {
+			return nil, err
+		}
 	}
 	id, rec, set, who := RootRealm, l.rootRec, l.root.held, "the root"
 	var source *held
@@ -460,6 +473,12 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 		}
 	}
 	note.uncover(t, nil, rec.Own, nil, nil)
+	if x != nil {
+		next := map[*child]*held{x: newHeldSet(bound, old.heldWords, old.volumes...).load()}
+		if err := l.checkLockedChangeLocked(caller, next); err != nil {
+			return nil, err
+		}
+	}
 	if err := l.commitOwn(x, rec, bound, below); err != nil {
 		return nil, err
 	}

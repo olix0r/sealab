@@ -217,6 +217,11 @@ type found struct {
 // below the endpoint. They enter no path of internal/paths and no token, whose
 // marks a rest can hold.
 func (m *Realm) find(parts []string) found {
+	// The calls of the store of secrets are the host's alone. No set holds
+	// their path and no bind leads there, so no realm can be given them.
+	if m.host && len(parts) == 1 && parts[0] == SecretPath {
+		return found{kind: paths.Server, to: &destination{system: true, host: SecretPath}, host: SecretPath, used: 1}
+	}
 	n := nameParts(parts)
 	f := m.findNames(parts[:n])
 	if n == len(parts) {
@@ -397,6 +402,8 @@ func (m *Realm) serveCall(w http.ResponseWriter, r *http.Request, asked []string
 		sealabservice.WriteError(rec, sealabservice.Errorf(sealabservice.NotFound, "the realm holds the service no more"))
 	case f.kind != paths.Server:
 		sealabservice.WriteError(rec, sealabservice.Errorf(sealabservice.Unavailable, "%s", f.message))
+	case f.host == SecretPath:
+		m.t.l.serveSecret(rec, r, endpoint)
 	case r.Method == http.MethodGet && path == "/":
 		m.serveDescription(rec, r, service, service)
 	case endpoint == "":

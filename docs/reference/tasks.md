@@ -256,6 +256,8 @@ A task starts once, runs once, and ends once; nothing restarts it.
 A daemon is a standing order to run a task: it starts a task, and when that task ends, it starts the next one.
 Use a daemon to keep a program running across its own end, Linker restarts, and reboots.
 
+The host can give a daemon or a task a secret with `--secret NAME[=SOURCE]` (`docs/reference/volumes.md`, "A secret that the host stores").
+
 ```
 bin/sealab realm new team --image base
 bin/sealab daemon new live --realm team base -- python3 -m app.live

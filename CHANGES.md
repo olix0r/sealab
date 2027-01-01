@@ -10,6 +10,37 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: a secret that the host stores encrypted can go to a task and to a daemon
+
+### New
+
+The host can keep a store of secrets, which is encrypted on disk.
+`sealab secret set NAME` reads a value from standard input and stores it, `list` prints the names, and `remove` removes a secret.
+A name is a path, such as `sealab/git/main`, and is a secret or a directory, and never both.
+These commands work on the host alone.
+`sealab task run` and `sealab daemon new` take `--secret NAME[=SOURCE]`, from the host alone.
+The task has the secret, or the directory SOURCE, at `/secrets/NAME`, read-only and in memory.
+A task without the option has no `/secrets`.
+A realm with a daemon or a task that has a secret is locked, and so is each realm below it.
+A task can look at a locked realm, read output, stop and remove, and nothing else there.
+No task can lend a volume that a locked realm has.
+A call that the lock refuses gets the new code `permission_denied`.
+`sealab secret recovery` makes a recovery key and shows it once, at a terminal.
+`sealab secret recover` opens the store with that key after the TPM is cleared, or on another host that has a copy of the store.
+`docs/reference/volumes.md`, "A secret that the host stores", has the steps and the limits.
+
+### Do
+
+Nothing, when you use no secret.
+To use secrets, run `sealab host install` again, or switch the Nix module, because the unit of the Linker changes.
+The host needs a TPM.
+Then run `sealab secret set NAME`, and `sealab secret recovery`, and keep the recovery key away from the host.
+
+### Going back
+
+An older sealab gives no task a `/secrets`, and locks no realm.
+Before you go back, remove each daemon that has a secret.
+
 ## 2026-12-31: the renewal of the login of `agy` can write an access file beside the login
 
 ### New

@@ -7,8 +7,8 @@ import (
 // The rules of the grammar: a flag
 // for each option, a position for the thing acted on, and "--" before a
 // program's own arguments. The parser of every command takes --json and
-// --help, and each takes --realm except the verbs of host, "realm apply" and
-// "version".
+// --help, and each takes --realm except the verbs of host and of secret,
+// "realm apply" and "version".
 
 // kind is how a flag takes its value.
 type kind int

@@ -31,8 +31,8 @@ func (a *applier) takeDown(d difference, name string, daemons map[string]daemonM
 		}
 		blockers = append(blockers, work(" of realm "+r.Name, &below, nil)...)
 	}
-	wordless := slices.ContainsFunc(old, func(x daemonOut) bool { return x.Word == "" })
-	if len(old) == 0 || len(blockers) > 0 || wordless {
+	unmakeable := slices.ContainsFunc(old, func(x daemonOut) bool { return a.unmakeable(x) != "" })
+	if len(old) == 0 || len(blockers) > 0 || unmakeable {
 		a.refusal(d, refused)
 		for _, b := range blockers {
 			a.report(d, "%s", b)
@@ -82,14 +82,30 @@ func (a *applier) replaceDiffering(realm string, text, live map[string]daemonMem
 	return err
 }
 
-// canMake reports whether Show gave all that NewDaemon needs to make the daemon
-// x again, and names x when it did not.
+// canMake reports whether NewDaemon can make the daemon x again, and names x
+// when it cannot.
 func (a *applier) canMake(realm string, x daemonOut) bool {
-	if x.Word != "" {
+	why := a.unmakeable(x)
+	if why == "" {
 		return true
 	}
-	a.report(difference{Kind: "daemon", Realm: realm, Daemon: x.Name}, "Show gives no word for its image, and apply does not remove it")
+	a.report(difference{Kind: "daemon", Realm: realm, Daemon: x.Name}, "%s, and apply does not remove it", why)
 	return false
+}
+
+// unmakeable says why NewDaemon cannot make the daemon x again from what Show
+// gave, or "" when it can.
+func (a *applier) unmakeable(x daemonOut) string {
+	if x.Word == "" {
+		return "Show gives no word for its image"
+	}
+	// A caller that cannot say that it is the host is taken for a task.
+	if len(x.Secrets) > 0 {
+		if host, err := a.c.onHost(); err != nil || !host {
+			return "only the host can make it again with its secrets"
+		}
+	}
+	return ""
 }
 
 // replaceDaemons removes the daemons old of the realm, makes the call change

@@ -314,9 +314,47 @@ On the host without `--realm`, `volume list` lists the volumes offered by the ho
 With `--realm`, or when run inside a task, `volume list` does not include volumes offered by the host.
 Each volume shows its owner relative to the caller's realm, with no owner name for the caller's own realm or the host.
 
+## A secret that the host stores
+
+The host can keep a store of secrets, which is encrypted on its disk.
+A task or a daemon that the host starts has a secret as a file in memory, and no volume holds it.
+Use this store for a secret that no program writes, such as a key of SSH or an API key.
+
+```
+bin/sealab secret set sealab/git/main <DEPLOY_KEY
+bin/sealab secret list
+bin/sealab daemon new server --realm sealab/git --secret key=sealab/git/main base -- my-server
+bin/sealab secret recovery
+```
+
+The daemon reads the key at `/secrets/key`.
+`--secret key=sealab/git` gives it the directory `sealab/git` at `/secrets/key` instead.
+`docs/realm-contract.md`, "A secret on a task", gives the names, the limits and the lock.
+
+- **No command gives a value.**
+  `sealab secret set` reads it from standard input, and `sealab secret list` gives names alone.
+- **The key of the store is sealed by the TPM and the host.**
+  The first `sealab secret set` makes it with `systemd-creds --user`.
+  A step before each start of the Linker decrypts it into the runtime directory, and takes about a second.
+  When the step fails, the Linker starts, and only a start that names a secret fails.
+- **Make a recovery key, and keep it away from the host.**
+  `sealab secret recovery` shows it once, and only at a terminal.
+  On another host with a copy of the store, or after the TPM is cleared, run `sealab secret recover` and give it the key.
+- **The store is in the state directory**, `${XDG_STATE_HOME:-$HOME/.local/state}/sealab/state/secrets`.
+
+The store has these limits:
+
+- Encryption protects a backup of the store, and a disk without the host.
+  It does not protect from a person who takes the whole host, or from a program of the host user.
+- The host needs a TPM.
+- A task cannot name a secret, and no task can write one.
+
 ## A secret for a daemon
 
-A secret, such as a key or a login, reaches a daemon as a file in a volume.
+Use this section for a secret that a program writes, such as a login that a program renews.
+For every other secret, use the store of the host ("A secret that the host stores").
+
+A secret in a volume reaches a daemon as a file.
 The realm directly above the daemon owns the volume, and the daemon runs alone in a realm that has only its part of it.
 The volume is named `secrets` by convention.
 In this example, the daemon `api` uses a token, and the daemon `renew` keeps the token fresh with a login that `api` never sees.

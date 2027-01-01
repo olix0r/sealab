@@ -38,7 +38,7 @@ func taskVerbs() []*verb {
 	lettersHint := "letters do not combine, and a task gets no terminal: -i, --stdin sends standard input"
 	return []*verb{
 		{command{noun: "task", verb: "run",
-			flags: map[string]kind{"detach": boolFlag, "label": valueFlag, "network": valueFlag, "device": multiFlag, "env": multiFlag, "workdir": valueFlag, "serve": multiFlag, "local": boolFlag, "sandbox": boolFlag, "stdin": boolFlag},
+			flags: map[string]kind{"detach": boolFlag, "label": valueFlag, "network": valueFlag, "device": multiFlag, "env": multiFlag, "workdir": valueFlag, "serve": multiFlag, "local": boolFlag, "sandbox": boolFlag, "stdin": boolFlag, "secret": multiFlag},
 			hints: map[string]string{
 				"image": "IMAGE is an argument", "args": argsHint, "arg": argsHint,
 				"services": bindHint, "service": bindHint, "bind": bindHint,
@@ -80,13 +80,14 @@ type taskOut struct {
 	OutputDropped int64     `json:"output_dropped"`
 	MemoryBytes   *uint64   `json:"memory_bytes"`
 	CPUUsec       *uint64   `json:"cpu_usec"`
-	// Only Show gives the next six.
+	// Only Show gives the next seven.
 	Args    []string          `json:"args"`
 	Env     map[string]string `json:"env"`
 	Workdir string            `json:"workdir"`
 	Serve   []string          `json:"serve"`
 	Local   bool              `json:"local"`
 	Tethers []tetherOut       `json:"tethers"`
+	Secrets []string          `json:"secrets"`
 	// isDaemon says that the row is a daemon's, which treeOf puts in a tree of
 	// tasks, and note is what the daemon's row has in the place of a log line.
 	isDaemon bool
@@ -327,7 +328,8 @@ func taskRun(c *client, a *args) error {
 		Serve   []string          `json:"serve,omitempty"`
 		Local   bool              `json:"local,omitempty"`
 		Sandbox bool              `json:"sandbox,omitempty"`
-	}{a.realm, a.vals["label"], image, a.rest, a.vals["network"], a.multi["device"], env, a.vals["workdir"], a.multi["serve"], a.bools["local"], a.bools["sandbox"]}
+		Secrets []string          `json:"secrets,omitempty"`
+	}{a.realm, a.vals["label"], image, a.rest, a.vals["network"], a.multi["device"], env, a.vals["workdir"], a.multi["serve"], a.bools["local"], a.bools["sandbox"], a.multi["secret"]}
 	if !stdin && unsent(c.stdin) {
 		fmt.Fprintln(c.stderr, "sealab: standard input not sent to the task; -i sends it, without --detach")
 	}
@@ -1170,6 +1172,9 @@ func taskShow(c *client, a *args) error {
 		field(&b, "command", commandOf(t.Args))
 		field(&b, "workdir", wordOf(t.Workdir))
 		field(&b, "serve", served(t.Serve, t.Local))
+		for _, s := range t.Secrets {
+			field(&b, "secret", printable.Word(s))
+		}
 		for _, k := range slices.Sorted(maps.Keys(t.Env)) {
 			fmt.Fprintf(&b, "env     %s=%s\n", k, printable.Word(t.Env[k]))
 		}

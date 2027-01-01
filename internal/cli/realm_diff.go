@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"tangled.org/olix0r.net/sealab/internal/secrets"
 )
 
 // The states of a difference.
@@ -169,7 +171,22 @@ func daemonDifferences(t, l daemonMembers) []difference {
 	out = append(out, compare("workdir", one(t.Workdir), one(l.Workdir))...)
 	out = append(out, compare("serve", set(t.Serve), set(l.Serve))...)
 	out = append(out, compare("local", one(t.Local), one(l.Local))...)
+	out = append(out, compare("secrets", set(fullRefs(t.Secrets)), set(fullRefs(l.Secrets)))...)
 	return append(out, compare("cron", one(schedule(t.Cron)), one(schedule(l.Cron)))...)
+}
+
+// fullRefs writes each --secret option as NAME=SOURCE, as the Linker records
+// it. One that is no option stays as the text wrote it, for NewDaemon to
+// refuse.
+func fullRefs(refs []string) []string {
+	var out []string
+	for _, s := range refs {
+		if ref, err := secrets.ParseRef(s); err == nil {
+			s = ref.String()
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 func union[V any](a, b map[string]V) []string {

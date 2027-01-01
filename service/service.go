@@ -47,6 +47,9 @@ const (
 	Internal        = "internal"
 	Unavailable     = "unavailable"
 	Unknown         = "unknown"
+	// PermissionDenied refuses a call that the caller's place bars, such as
+	// a change of a realm that has a secret.
+	PermissionDenied = "permission_denied"
 )
 
 var statuses = map[string]int{
@@ -56,6 +59,8 @@ var statuses = map[string]int{
 	Internal:        http.StatusInternalServerError,
 	Unavailable:     http.StatusServiceUnavailable,
 	Unknown:         http.StatusInternalServerError,
+
+	PermissionDenied: http.StatusForbidden,
 }
 
 // Error is an error that a client sees as it is.

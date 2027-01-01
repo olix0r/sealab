@@ -437,6 +437,9 @@ func (r statedRealm) check(place string) error {
 		if err := once(below(at, "serve"), d.Serve); err != nil {
 			return err
 		}
+		if err := once(below(at, "secrets"), d.Secrets); err != nil {
+			return err
+		}
 	}
 	return nil
 }

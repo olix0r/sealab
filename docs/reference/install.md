@@ -22,6 +22,9 @@
 
 sealab runs on a host with systemd 259 and podman 5.7; older versions are not tested.
 
+The store of secrets needs a TPM, and the `systemd-creds` of the host (`docs/reference/volumes.md`, "A secret that the host stores").
+A host that stores no secret needs neither.
+
 ## Install
 
 A release is a `vMAJOR.MINOR.PATCH` tag in the repository.
@@ -899,7 +902,8 @@ rm -rf $XDG_RUNTIME_DIR/sealab ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/outp
 
 Because the units belong to the operator, sealab does not remove them or any of the operator's volumes.
 Volumes owned by a realm are removed by running `sealab realm remove` on that realm; after uninstalling, `podman volume ls --filter label=sealab.realm` lists any remaining volumes, which you can remove with `podman volume rm`.
-The secrets, images, and telemetry store (in `${XDG_STATE_HOME:-$HOME/.local/state}/sealab/services/sealab.telemetry.write`) remain on disk.
+The command `rm -rf` above also removes the store of secrets, which is in the state directory.
+The files of `~/.config/sealab/secrets`, the images, and the telemetry store (in `${XDG_STATE_HOME:-$HOME/.local/state}/sealab/services/sealab.telemetry.write`) remain on disk.
 Remove manually anything that a later install will not need.
 
 Any task still live is a unit named for its realm path, such as `sealab-realm-<id>-<id>.service`, in the slice `sealab-realm-<id>-<id>.slice`, and its container is `sealab-task-<id>`.

@@ -273,6 +273,7 @@ type runInput struct {
 	// Devices are words that the realm holds, so they confer nothing that the
 	// realm's maker did not lend. A task holds its realm's names, and a task
 	// that must hold less runs in a realm that holds less.
+	Secrets []string `json:"secrets,omitempty" jsonschema:"The secrets of the store of the host that the task has, each NAME or NAME=SOURCE, such as git=sealab/git: SOURCE is a secret or a directory of secrets, and NAME, one part of a name, is where the task has it, at /secrets/NAME, read-only, of mode 0400, or 0500 for a directory, and owned by the user of the image. With no SOURCE, the source is NAME. At most 16, with at most 64 files and 1 MiB together. Only the host gives them: a task that does gets permission_denied. A realm with a daemon or a task that has a secret is locked to a task above it. When absent, the task has no /secrets."`
 }
 
 type spawnOutput struct {
@@ -328,6 +329,7 @@ type taskOutput struct {
 	Serve         []string          `json:"serve,omitempty" jsonschema:"The names that the task's Run or Spawn gave to serve. Only Show gives it, also for a task that ended and serves them no more. Absent when the start gave none, as for a task of a daemon."`
 	Local         bool              `json:"local,omitempty" jsonschema:"true when the names of serve are local: the system made no bind of them. Only Show gives it. Absent otherwise."`
 	Tethers       []tetherEntry     `json:"tethers,omitempty" jsonschema:"Each tether that the task started with, sorted by name. The realm can hold other tethers by now. Only Show gives it. Absent for a task with no tether, and for a task that an earlier version of the system recorded."`
+	Secrets       []string          `json:"secrets,omitempty" jsonschema:"The secrets that the task has, each NAME=SOURCE, and never a value. Only Show gives them. Absent when the task has none."`
 }
 
 type taskListOutput struct {
@@ -1436,6 +1438,9 @@ func (l *Linker) spawn(ctx context.Context, caller *child, in runInput) (spawnOu
 // ask for Run also has the Runner make the socket of the task's connection. A begin that answers not_found is
 // called once more after ensure.
 func (l *Linker) runWith(ctx context.Context, caller *child, in runInput, begin func(context.Context, service.RealmPath, runner.StartInput) error) (*child, error) {
+	if err := checkSecretsCaller(caller, in.Secrets); err != nil {
+		return nil, err
+	}
 	if in.Image == "" {
 		return nil, service.Errorf(service.InvalidArgument, "a task needs an image")
 	}
@@ -1510,6 +1515,10 @@ func (l *Linker) runIn(ctx context.Context, caller, holder *child, in runInput, 
 	if !x.isRealm() {
 		x = x.inRealm()
 	}
+	refs, mounts, err := l.loadSecrets(in.Secrets)
+	if err != nil {
+		return nil, err
+	}
 	own := record{Args: in.Args, Env: in.Env, Workdir: in.Workdir}
 	l.mu.Lock()
 	env := taskEnv(x, in.Env)
@@ -1521,7 +1530,7 @@ func (l *Linker) runIn(ctx context.Context, caller, holder *child, in runInput, 
 		in.Workdir = x.rec.Workdir
 	}
 	l.mu.Unlock()
-	rec := record{ID: id, Parent: holder.name(), Label: label, Image: in.Image, Word: word, Network: in.Network, DeviceWords: in.Devices, Args: own.Args, Env: own.Env, Workdir: own.Workdir, Serve: slices.Clone(in.Serve), Local: in.Local, Inherits: true, StartedAt: l.clock.Now(), Trace: trace, TraceBy: traceBy, Span: life}
+	rec := record{ID: id, Parent: holder.name(), Label: label, Image: in.Image, Word: word, Network: in.Network, DeviceWords: in.Devices, Args: own.Args, Env: own.Env, Workdir: own.Workdir, Serve: slices.Clone(in.Serve), Local: in.Local, Inherits: true, StartedAt: l.clock.Now(), Trace: trace, TraceBy: traceBy, Span: life, Secrets: refs}
 	c := &child{id: id, path: path, dir: filepath.Join(l.dir, id), parent: holder, rec: rec, label: in.Label, held: holder.held, served: make(chan struct{})}
 	realm, err := l.realmOf(c, id, path, c.held)
 	if err != nil {
@@ -1529,6 +1538,9 @@ func (l *Linker) runIn(ctx context.Context, caller, holder *child, in runInput, 
 	}
 	if len(rec.Serve) > 0 {
 		begin = l.serving(begin)
+	}
+	if len(mounts) > 0 {
+		begin = l.givingSecrets(mounts, begin)
 	}
 	early, err := l.launch(ctx, caller, c, realm, func(ctx context.Context) error {
 		// The Runner places the task directly below the realm that it
@@ -1742,6 +1754,7 @@ func (l *Linker) showTask(ctx context.Context, caller *child, ref, realm string,
 	out := l.taskOut(caller, c, run)
 	out.Args, out.Env, out.Workdir, out.Serve, out.Local = c.rec.Args, c.rec.Env, c.rec.Workdir, c.rec.Serve, c.rec.Local
 	out.Tethers = shownTethers(c.rec.Tethers)
+	out.Secrets = c.rec.Secrets
 	return out, nil
 }
 

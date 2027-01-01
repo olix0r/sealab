@@ -93,6 +93,7 @@ func (h *Host) left(tether string) []string {
 	state := filepath.Join(h.StateHome, "sealab")
 	return []string{
 		"the records of the realms and tasks in " + filepath.Join(state, "state"),
+		"the store of secrets, when the host has one, in " + filepath.Join(state, "state", "secrets"),
 		"what tasks printed in " + filepath.Join(state, "output"),
 		"the telemetry store in " + filepath.Join(state, "services"),
 		"the volumes of realms in podman: podman volume ls --filter label=sealab.realm",

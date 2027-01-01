@@ -890,6 +890,7 @@ func startTestHost(t *testing.T, telemetry bool) *testHost {
 		SocketDir: filepath.Dir(h.root),
 		RealmDir:  h.realms,
 		StateDir:  filepath.Join(dir, "state"),
+		SecretKey: filepath.Join(dir, "store.key"),
 		Log:       log,
 	})
 	if err != nil {
