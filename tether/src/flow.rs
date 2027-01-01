@@ -93,12 +93,16 @@ pub struct Flowed {
 /// A datagram that `to` does not take is lost, as a datagram is on any
 /// network. An error of `from` is the kernel's word of an earlier send, such
 /// as an ICMP error of the far side: it ends no flow.
-fn drain(from: &Socket, to: &Socket, buf: &mut [u8]) -> (u64, bool) {
+///
+/// `watch` records a datagram before it leaves. So the mover counts each
+/// datagram that has arrived when it looks for the flow that rested longest.
+fn drain(from: &Socket, to: &Socket, buf: &mut [u8], watch: &Watch) -> (u64, bool) {
     let (mut bytes, mut moved) = (0, false);
     // A bound, so that one direction under load does not starve the other.
     for _ in 0..64 {
         match sys::recv_now(from.as_fd(), buf) {
             Ok(len) => {
+                watch.touch();
                 let sent = to.send_with_flags(&buf[..len], libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL);
                 if sent.is_ok() {
                     bytes += len as u64;
@@ -138,19 +142,17 @@ pub fn copy(task: &Socket, far: &Socket, by_task: bool, watch: &Watch, limits: L
             return flowed;
         };
         if from_task {
-            let (bytes, moved) = drain(task, far, &mut buf);
+            let (bytes, moved) = drain(task, far, &mut buf, watch);
             flowed.up += bytes;
             if moved {
                 task_sent = true;
-                watch.touch();
             }
         }
         if from_far {
-            let (bytes, moved) = drain(far, task, &mut buf);
+            let (bytes, moved) = drain(far, task, &mut buf, watch);
             flowed.down += bytes;
             if moved {
                 far_sent = true;
-                watch.touch();
             }
         }
     }

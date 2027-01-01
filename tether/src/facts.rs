@@ -23,7 +23,7 @@ const EACH_SECOND: f64 = 10.0;
 /// rate for each direction. A flow costs one datagram, and a peer outside
 /// sends it under any source. With a rate of its own, the task's flows stay
 /// in the facts beside any number of peers.
-const FLOW_BURST: f64 = 100.0;
+pub const FLOW_BURST: f64 = 100.0;
 const FLOW_EACH_SECOND: f64 = 20.0;
 
 pub struct Facts(Mutex<State>);
@@ -192,6 +192,15 @@ impl Facts {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Stops the refill of the rates of the flows, so that a test holds
+    /// what each rate permits at any speed of the machine.
+    #[cfg(test)]
+    pub fn stop_the_refill_of_flows(&self) {
+        for rate in &mut self.state().flows {
+            rate.each_second = 0.0;
+        }
     }
 
     /// Writes the fact of an opening of TCP or of its close.

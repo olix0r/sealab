@@ -10,6 +10,17 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: a flood of peers takes no place of a task at the bound of openings
+
+### New
+
+The tether reserves half of its bound of openings for the task.
+Peers of `in` allowances could take up to 32 places of that half while the tether ended their old flows to make room for new ones.
+The tether then refused a new flow of the task with `full`, or reset a new connection of the task.
+A busy host made this more likely.
+The openings of the peers above their half now take no place of the half of the task.
+When the half of the task is full, those openings still count against the 32 places above the bound, so a further connection of the task can be reset, and a further flow can be refused with `full`.
+
 ## 2027-01-01: a secret that the host stores encrypted can go to a task and to a daemon
 
 ### New

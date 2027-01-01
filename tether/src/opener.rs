@@ -855,14 +855,19 @@ impl Opener {
     /// The place of one more opening, when the bound has room for it. An
     /// opening that `replaces` takes the place of a flow of its own side at
     /// the bound, and of no flow of the other side: the task ends no flow of
-    /// a peer, and a peer ends no flow of the task.
+    /// a peer, and a peer ends no flow of the task. The openings of the peers
+    /// above their half wait for the mover, and take no place of the task's half.
     fn take(&self, side: Side, replaces: bool) -> Room {
         let mut counts = lock(&self.counts);
         let at = side as usize;
         let all: usize = counts.openings.iter().sum();
-        let own = match side {
-            Side::Out => self.most,
-            Side::In => self.most.div_ceil(2),
+        let half = self.most.div_ceil(2);
+        let (own, charged) = match side {
+            Side::Out => {
+                let peers = counts.openings[Side::In as usize].min(half);
+                (self.most, counts.openings[at] + peers)
+            }
+            Side::In => (half, all),
         };
         let slot = |counts: &mut Counts| {
             counts.openings[at] += 1;
@@ -871,7 +876,7 @@ impl Opener {
                 side,
             }
         };
-        if all < self.most && counts.openings[at] < own {
+        if charged < self.most && counts.openings[at] < own {
             return Room::Free(slot(&mut counts));
         }
         if !replaces || counts.flows[at] <= counts.ordered[at] {
@@ -2191,6 +2196,7 @@ pub mod tests {
     use super::*;
     use crate::decide::tests::Model;
     use crate::decide::{HOST_NAME, OLD_HOST_NAME};
+    use crate::facts::FLOW_BURST;
     use crate::flow::Limits;
     use crate::join::tests::pair;
     use crate::resolver::tests::Nameserver;
@@ -3843,9 +3849,12 @@ pub mod tests {
         let mut buf = [0u8; 8];
         let first = start_flow(&bench, 1, 5001, host_at(port), b"1");
         far.recv_from(&mut buf).unwrap();
-        thread::sleep(Duration::from_millis(100));
         let second = start_flow(&bench, 2, 5002, host_at(port), b"2");
         let (_, second_source) = far.recv_from(&mut buf).unwrap();
+        // A datagram that arrives is counted. This one shows that the second
+        // flow runs, and the wait sets its rest apart from that of the first.
+        far.send_to(b"s", second_source).unwrap();
+        assert_eq!(second.recv(&mut buf).unwrap(), 1);
         thread::sleep(Duration::from_millis(100));
         // The first flow moves a datagram, so the second rests longest.
         first.send(b"x").unwrap();
@@ -4215,6 +4224,44 @@ pub mod tests {
     }
 
     #[test]
+    fn peers_above_their_half_take_no_place_of_the_task() {
+        // No thread of this opener takes an opening, and no report of the
+        // mover comes: the test holds the counts where a busy host has them.
+        let (bench, _) = bench_made(
+            "out udp to host:9",
+            "in-above",
+            "127.0.0.1:9".parse().unwrap(),
+            Limits::default(),
+            Vec::new(),
+            Some(4),
+        );
+        let opener = &bench.opener;
+        let mut held = Vec::new();
+        for _ in 0..2 {
+            let Room::Free(slot) = opener.take(Side::In, true) else {
+                panic!("no place for a peer");
+            };
+            held.push(slot);
+        }
+        // The flows of the two peers live, and two new peers replace them.
+        lock(&opener.counts).flows[Side::In as usize] = 2;
+        for _ in 0..2 {
+            let Room::Replaces(slot) = opener.take(Side::In, true) else {
+                panic!("a peer replaces no peer");
+            };
+            held.push(slot);
+        }
+        // The task has no flow to replace, and it has its half.
+        for _ in 0..2 {
+            let Room::Free(slot) = opener.take(Side::Out, true) else {
+                panic!("the peers took a place of the task");
+            };
+            held.push(slot);
+        }
+        assert!(matches!(opener.take(Side::Out, true), Room::Full));
+    }
+
+    #[test]
     fn a_new_peer_replaces_a_peer_and_no_flow_of_the_task() {
         let (far, far_port) = far_side();
         let (set, sockets, port, _) =
@@ -4251,21 +4298,35 @@ pub mod tests {
 
     #[test]
     fn many_peers_leave_the_facts_of_a_flow_of_the_task() {
-        let (_far, far_port) = far_side();
+        let (far, far_port) = far_side();
         let (set, sockets, port, _) =
             claimed(|port, _| format!("in udp {port} from host; out udp to host:{far_port}"));
         // At a low bound each new peer replaces one, and few sockets are open.
         let bench = bench_flows(&set, "in-many", Limits::default(), sockets, Some(20));
-        // A record comes at once. The wait is what a peer with none costs, and
-        // the 300 peers together cost 30 seconds at most.
+        // With no refill, what the peers take from a rate stays taken, at any
+        // speed of the machine.
+        bench.opener.facts.stop_the_refill_of_flows();
+        // The facts of the flows of the peers so far.
+        let of_peers = || {
+            let text = std::fs::read_to_string(&bench.facts).unwrap();
+            whole_lines(&text)
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .filter(|fact| fact["dir"] == "in")
+                .filter(|fact| fact["ev"] == "open" || fact["ev"] == "close")
+                .count()
+        };
+        // A record comes at once. The wait is what a peer with none costs.
         socket2::SockRef::from(bench.chan())
             .set_read_timeout(Some(Duration::from_millis(100)))
             .unwrap();
         // Each peer keeps its socket. The kernel can give the port of a closed
         // one to the next peer, whose datagram then goes on the flow that
         // lives, and no record comes.
-        let peers: Vec<UdpSocket> = (0..300).map(|_| far_side().0).collect();
-        for peer in &peers {
+        let mut peers = Vec::new();
+        // The peers knock until the facts hold all that their rate permits.
+        while of_peers() < FLOW_BURST as usize {
+            assert!(peers.len() < 1000, "{} facts of peers", of_peers());
+            let peer = far_side().0;
             peer.send_to(b"knock", ("127.0.0.1", port)).unwrap();
             // The opener refuses a peer at the bound while each flow already
             // waits for its end: no record comes then, and the next peer
@@ -4278,19 +4339,19 @@ pub mod tests {
                     break;
                 }
             }
+            peers.push(peer);
         }
         let _own = start_flow(&bench, 1, 5000, host_at(far_port), b"own");
-        for _ in 0..500 {
-            let opens = bench.facts_of("open", 1);
-            if opens
+        // The fact of a flow stands before its first datagram leaves.
+        far.recv_from(&mut [0u8; 8])
+            .expect("the flow of the task did not open");
+        assert!(
+            bench
+                .facts_of("open", 1)
                 .iter()
-                .any(|open| open["dir"] == "out" && open["port"] == far_port)
-            {
-                return;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        panic!("no fact names the flow of the task");
+                .any(|open| open["dir"] == "out" && open["port"] == far_port),
+            "no fact names the flow of the task"
+        );
     }
 
     #[test]
