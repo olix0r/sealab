@@ -21,6 +21,11 @@ A server now keeps the client's connection after it refuses it, until the Linker
 The change is in each server: the Go package `service`, the Python module `sealab.serve`, `sealab-bridge` and `sealab-tether`.
 A server has it when it runs with the new version of its part.
 
+### Do
+
+Build each image of a server that uses one of these parts again, bind its word again on the host, and restart each daemon that runs it.
+A task takes the new `sealab-tether` when it starts after the update.
+
 ## 2027-01-01: a server keeps a connection that the Linker delivers
 
 ### New
