@@ -10,6 +10,17 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-01: a server under gVisor no longer loses its refusals
+
+### New
+
+A server that runs under `--sandbox` now gets its refusal of a connection to the client.
+Before, the client got an empty reply, and `sealab` printed `unavailable: cannot reach the socket`.
+A server now keeps the client's connection after it refuses it, until the Linker ends the delivery or 2 seconds pass.
+
+The change is in each server: the Go package `service`, the Python module `sealab.serve`, `sealab-bridge` and `sealab-tether`.
+A server has it when it runs with the new version of its part.
+
 ## 2027-01-01: a server keeps a connection that the Linker delivers
 
 ### New
