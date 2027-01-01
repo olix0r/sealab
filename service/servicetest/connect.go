@@ -191,12 +191,18 @@ func Client(t testing.TB, socket string, d Delivery) *http.Client {
 
 // H2Client returns a client that speaks HTTP/2 by prior knowledge on conn, the
 // one connection that it has.
+//
+// MaxConnsPerHost makes a request wait for that connection. With no such bound,
+// a request dials again when the connection is not yet among the idle ones of
+// the Transport, and fails. It can be so also after the first answer, because
+// the Transport gives a new connection to its first request before it keeps it.
 func H2Client(conn net.Conn) *http.Client {
 	var used atomic.Bool
 	protocols := new(http.Protocols)
 	protocols.SetUnencryptedHTTP2(true)
 	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
-		Protocols: protocols,
+		Protocols:       protocols,
+		MaxConnsPerHost: 1,
 		DialContext: func(context.Context, string, string) (net.Conn, error) {
 			if used.Swap(true) {
 				return nil, errors.New("the stand-in has one connection")
