@@ -516,6 +516,11 @@ func (o *objView) update(r reading) {
 	case r.gone:
 		o.removed = true
 		o.tv.lack = "removed"
+		if o.tv.rs != nil {
+			// The view of a removed realm reads the lists no more.
+			clear(o.tv.running)
+			o.tv.rebuild()
+		}
 		if o.sides != nil {
 			o.sides.stop()
 		}

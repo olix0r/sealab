@@ -507,7 +507,7 @@ func (tv *traceView) partsOf(i int) nameParts {
 	if l.group != nil {
 		count := fmt.Sprintf("×%d", len(l.group.members))
 		if l.group.ended {
-			count += fmt.Sprintf(" (longest %s)", durText(l.group.longest, false))
+			count += fmt.Sprintf(" (longest %s)", durText(l.group.longest))
 		}
 		p.more = strings.TrimSpace(p.more + " " + count)
 		return p
@@ -566,25 +566,71 @@ func cutFront(text string, max int) string {
 	return text
 }
 
-// durOf writes the duration of a span, or "open". From a minute on it has
-// hours, minutes and whole seconds: a long count of seconds is hard to read.
-func (tv *traceView) durOf(s *tspan) string { return durText(s.dur, s.open) }
-
 // lineDur writes the duration of a line: of repeats, the total of the spans
-// that ended, or "open" when none ended.
+// that ended. An open span, and repeats of which none ended, show "open" and
+// an age. Repeats that run and whose ended spans took no time show "open"
+// alone.
 func (tv *traceView) lineDur(l tline) string {
-	if r := l.group; r != nil {
-		return durText(r.total, r.total == 0 && r.open)
+	switch r := l.group; {
+	case r != nil && r.open && !r.ended:
+		return tv.openAge(r.members...)
+	case r != nil && r.open && r.total == 0:
+		return tv.openAge()
+	case r != nil:
+		return durText(r.total)
+	case l.s.open:
+		return tv.openAge(l.s)
 	}
-	return tv.durOf(l.s)
+	return durText(l.s.dur)
 }
 
-// durText writes a duration as durOf does.
-func durText(d time.Duration, open bool) string {
+// openAge writes "open" and the age of the earliest of the spans that is open
+// in a task that runs, or "open" alone when there is none. The end of a span
+// whose task ended, or that the lists do not hold, can be lost, and its age
+// would count for ever.
+func (tv *traceView) openAge(spans ...*tspan) string {
+	var first time.Time
+	for _, s := range spans {
+		if s.open && tv.running[taskID(s)] && (first.IsZero() || s.start.Before(first)) {
+			first = s.start
+		}
+	}
+	if first.IsZero() {
+		return fmt.Sprintf("%-*s", openWidth, "open")
+	}
+	return openText(tv.at.Sub(first))
+}
+
+// openWidth is the cells of the text of an open span: "open", a space and an
+// age of at most 6 cells. Each such text has this width, so that the column
+// does not move as an age counts up, and "open" stands at its left.
+const openWidth = 11
+
+// openText writes "open" and the age in its two greatest units, and from 100
+// days on in days alone.
+func openText(age time.Duration) string {
+	age = max(age, 0)
+	sec, min, hour := int(age/time.Second), int(age/time.Minute), int(age/time.Hour)
+	var text string
 	switch {
-	case open:
-		return "open"
-	case d < 100*time.Millisecond:
+	case min < 1:
+		text = fmt.Sprintf("%ds", sec)
+	case hour < 1:
+		text = fmt.Sprintf("%dm%02ds", min, sec%60)
+	case hour < 24:
+		text = fmt.Sprintf("%dh%02dm", hour, min%60)
+	case hour < 100*24:
+		text = fmt.Sprintf("%dd%02dh", hour/24, hour%24)
+	default:
+		text = fmt.Sprintf("%dd", hour/24)
+	}
+	return fmt.Sprintf("%-*s", openWidth, "open "+text)
+}
+
+// durText writes the duration of a span that ended. From a minute on it has
+// hours, minutes and whole seconds: a long count of seconds is hard to read.
+func durText(d time.Duration) string {
+	if d < 100*time.Millisecond {
 		return strconv.FormatInt(d.Milliseconds(), 10) + "ms"
 	}
 	if d.Round(100*time.Millisecond) >= time.Minute {

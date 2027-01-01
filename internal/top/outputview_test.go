@@ -388,7 +388,7 @@ func TestPOpensTheOutputOfTheTask(t *testing.T) {
 	}
 	for shows, v := range map[string]rex.View{
 		"claude_code.tool": {Kind: rex.Task, ID: "tttt0001"},
-		"team lead open |": {Kind: rex.Trace, ID: traceA},
+		"team lead open ":  {Kind: rex.Trace, ID: traceA},
 	} {
 		t.Run(v.Kind, func(t *testing.T) {
 			sim, s, socket := withRex(t, traces(), v)
@@ -410,7 +410,7 @@ func TestPOpensTheOutputOfTheTask(t *testing.T) {
 		h := traces()
 		h.tasks = `{"tasks":[]}`
 		sim, s, _ := withRex(t, h, rex.View{Kind: rex.Trace, ID: traceA})
-		wait(t, sim, "tttt0001 open |")
+		wait(t, sim, "tttt0001 open ")
 		rune_(sim, 'p')
 		wait(t, sim, "the lists do not hold the task of this line: p opens no output")
 		callsAre(t, s)
