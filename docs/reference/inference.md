@@ -551,9 +551,10 @@ Without the variable, the program writes the login alone.
 To use two directories, create the second one with mode 0700: `mkdir -p -m 0700 ~/.config/sealab/secrets/antigravity-access`.
 The renewal mounts both directories writable, and the service mounts the access directory alone.
 If the two realms of the steps above exist, remove them first with `bin/sealab realm remove antigravity` and `bin/sealab realm remove antigravity-login`, because a realm gets its volumes when it is made.
-Then build the image of the renewal again from a new agent image, and start the renewal:
+Then build the image of the renewal again from a new agent image, bind its word again, and start the renewal:
 
 ```
+bin/sealab realm bind --image agy-login=localhost/sealab-agy-login:dev
 bin/sealab volume new antigravity.access --dir ~/.config/sealab/secrets/antigravity-access
 bin/sealab realm new antigravity-login --image login=agy-login --tether /net/antigravity-login --volume antigravity.key:key --volume antigravity.access:access
 bin/sealab daemon new renew --realm antigravity-login --cron '*/2 * * * *' --env SEALAB_AGY_LOGIN_DIR=/vol/key --env SEALAB_AGY_ACCESS_DIR=/vol/access login -- sealab-agy-login --renew
