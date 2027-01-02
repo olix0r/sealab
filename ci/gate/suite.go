@@ -638,12 +638,20 @@ func (s *suite) run() error {
 	return nil
 }
 
+// took notes the time of a part of the run.
+func (s *suite) took(name string, seconds int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rep.Parts = append(s.rep.Parts, Part{name, seconds})
+}
+
 func (s *suite) logJob(name string, d done, isTest bool) {
 	text := string(d.out)
 	if isTest {
 		p := parse(d.out)
 		text = p.text.String()
 	}
+	s.took(name, d.seconds)
 	s.section(fmt.Sprintf("%s: exit %d, %d s", name, d.code, d.seconds), text+string(d.stderr))
 }
 

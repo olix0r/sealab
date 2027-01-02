@@ -10,6 +10,18 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: the gate names the slow parts of a run
+
+### New
+
+A result of the gate has `slowest`, the 5 parts of the run that took longest.
+The gate files the item `slow-runs` while a run of a part of the last 7 days took over 5 minutes.
+The item groups these runs by the part that took longest.
+
+### Do
+
+Build the gate anew, and start it again.
+
 ## 2027-01-02: the gate tests a merge before the checks of teams
 
 ### New

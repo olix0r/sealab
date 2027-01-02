@@ -17,11 +17,17 @@ import (
 
 // itemKey is the key of the gate's item of the flaky tests, and mainKey that
 // of the item of a main that fails. maxWhat bounds the text of one below the
-// bound of a list.
+// bound of a list. slowKey is the key of the item of the short runs over budget,
+// maxSlowest the most parts that a result names, and maxPartName the most bytes
+// of the name of one.
 const (
 	itemKey = "flaky-tests"
 	mainKey = "main-fails"
 	maxWhat = 4000
+
+	slowKey     = "slow-runs"
+	maxSlowest  = 5
+	maxPartName = 100
 )
 
 // whatFlaked is the text of the item: the tests that flaked in the last 7
@@ -54,6 +60,60 @@ func (g *gate) whatFlaked() string {
 	what := "Flaky tests of the last 7 days, the worst first:"
 	for i, c := range all {
 		line := fmt.Sprintf("\n%s %s: %d", c.name.Package, c.name.Test, c.times)
+		if len(what)+len(line) > maxWhat {
+			return what + fmt.Sprintf("\nand %d more", len(all)-i)
+		}
+		what += line
+	}
+	return what
+}
+
+// budget is the most time that a run of a part should take, so that most
+// changes land in under 5 minutes.
+const budget = 5 * time.Minute
+
+// whatSlow is the text of the item of the runs of a part over budget in the
+// last 7 days, or "" when there are none. It groups them by the part that took
+// longest, the one of most runs first.
+func (g *gate) whatSlow() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	type group struct {
+		part string
+		runs int
+		// worst is the longest run.
+		worst shortRun
+	}
+	var all []*group
+	runs, over := 0, 0
+	for _, r := range g.st.Short {
+		if time.Since(r.At) > recent {
+			continue
+		}
+		runs++
+		if r.Seconds <= int(budget.Seconds()) {
+			continue
+		}
+		over++
+		i := slices.IndexFunc(all, func(x *group) bool { return x.part == r.Slowest.Name })
+		if i < 0 {
+			i = len(all)
+			all = append(all, &group{part: r.Slowest.Name})
+		}
+		all[i].runs++
+		if r.Seconds > all[i].worst.Seconds {
+			all[i].worst = r
+		}
+	}
+	if over == 0 {
+		return ""
+	}
+	slices.SortFunc(all, func(a, b *group) int {
+		return cmp.Or(b.runs-a.runs, b.worst.Seconds-a.worst.Seconds, strings.Compare(a.part, b.part))
+	})
+	what := fmt.Sprintf("In the last 7 days, %d of %d runs of a part took over %d s. By the part that took longest:", over, runs, int(budget.Seconds()))
+	for i, x := range all {
+		line := fmt.Sprintf("\n%s: %d, the longest %d s at %s, with %d s in that part", cmp.Or(x.part, "unknown"), x.runs, x.worst.Seconds, x.worst.Commit, x.worst.Slowest.Seconds)
 		if len(what)+len(line) > maxWhat {
 			return what + fmt.Sprintf("\nand %d more", len(all)-i)
 		}
@@ -97,6 +157,10 @@ func whatFails(res Result, since []Covers) string {
 // fileItem files the item of the flaky tests, or closes it when no test
 // flaked.
 func (g *gate) fileItem(ctx context.Context) { g.file(ctx, itemKey, g.whatFlaked()) }
+
+// fileSlow files the item of the short runs over budget, or closes it when
+// there are none.
+func (g *gate) fileSlow(ctx context.Context) { g.file(ctx, slowKey, g.whatSlow()) }
 
 // fileMain files the item of a main that fails, or closes it when the whole
 // run of main passed.

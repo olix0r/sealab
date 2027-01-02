@@ -330,6 +330,7 @@ func (l *lane) run(ctx context.Context) {
 		if err == nil {
 			l.filing.Lock()
 			l.fileItem(ctx)
+			l.fileSlow(ctx)
 			// A run with no -race can say that main fails, and not that the
 			// fault that a run with -race found is gone.
 			if res.Covers.Whole && (e.Daily || (e.Own || e.Commit == e.Main) && (res.Covers.Race || res.Result == failed)) {

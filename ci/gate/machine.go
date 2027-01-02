@@ -216,14 +216,16 @@ func copyFile(from, to string) error {
 
 // runMachine runs the tests of the run in the directory run in the machine of
 // the volume machine, writes in out, and returns the report.
-func runMachine(ctx context.Context, run, out, machine string, deadline time.Time) report {
-	rep := report{Ran: []testName{}, Failures: []failure{}}
+func runMachine(ctx context.Context, run, out, machine string, deadline time.Time) (rep report) {
+	rep = report{Ran: []testName{}, Failures: []failure{}}
 	log, err := os.Create(filepath.Join(out, logFile))
 	if err != nil {
 		rep.Broken = err.Error()
 		return rep
 	}
 	defer log.Close()
+	began := time.Now()
+	defer func() { rep.Parts = []Part{{"machine", int(time.Since(began).Seconds())}} }()
 	if err := drive(ctx, log, run, out, machine, deadline); err != nil {
 		rep.Broken = "the machine: " + err.Error()
 	} else if err := tally(&rep, log, filepath.Join(run, machineDir), out); err != nil {
@@ -439,6 +441,7 @@ func (r *report) merge(m report) {
 	r.NotRun += m.NotRun - m.Covered
 	r.Ran = append(r.Ran, m.Ran...)
 	r.NoBatch = m.NoBatch
+	r.Parts = append(r.Parts, m.Parts...)
 	r.Failures = append(r.Failures, m.Failures...)
 }
 

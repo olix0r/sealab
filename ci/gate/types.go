@@ -17,9 +17,16 @@ type Result struct {
 	NotRun   int       `json:"not_run" jsonschema:"The tests and subtests that skipped in each place that ran them, the suite and the machine, the tests of go test -list that have no result, and the ignored Rust tests."`
 	Machine  string    `json:"machine" jsonschema:"ran when the machine ran the Go tests that the suite skipped. Else it says that the machine part did not run, and why."`
 	Seconds  int       `json:"seconds" jsonschema:"The time of the run, in seconds."`
+	Slowest  []Part    `json:"slowest,omitempty" jsonschema:"The parts of the run that took longest, the longest first, at most 5. Parts run beside each other, so each one takes longer in a run with more of them."`
 	Failures []Failure `json:"failures" jsonschema:"What makes the commit fail."`
 	Flaky    []Failure `json:"flaky" jsonschema:"The tests that passed on the second try, and that main has."`
 	Covers   *Covers   `json:"covers" jsonschema:"What the run covered. The counts are of the tests that it ran."`
+}
+
+// Part is a part of a run, with its time.
+type Part struct {
+	Name    string `json:"name" jsonschema:"A command of the suite by its name in the log, machine, nix build, or nix:NAME for a test driver."`
+	Seconds int    `json:"seconds" jsonschema:"Its time, in seconds."`
 }
 
 // The values of Result.Result.
@@ -61,6 +68,8 @@ type report struct {
 	Late string `json:"late,omitempty"`
 	// NoBatch says that the machine had no test to run, and did not boot.
 	NoBatch bool `json:"no_batch,omitempty"`
+	// Parts are the parts of the run with their times.
+	Parts []Part `json:"parts,omitempty"`
 	// Ran are the tests at the top level that have a result.
 	Ran []testName `json:"ran"`
 	// Failures are the tests that failed and the faults outside a test.

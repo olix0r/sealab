@@ -209,6 +209,7 @@ func (s *suite) build(failed map[string]string) error {
 			if err != nil {
 				return fmt.Errorf("cargo build of %s: %v", p.name, err)
 			}
+			s.took("build "+p.name, d.seconds)
 			s.section(fmt.Sprintf("build %s: exit %d, %d s", p.name, d.code, d.seconds), string(d.out)+string(d.stderr))
 			_, missing := os.Stat(bin)
 			switch said := cause(d.stderr); {
@@ -263,6 +264,7 @@ func (s *suite) cargoTest(p program, limit time.Duration, args ...string) (crate
 	if err != nil {
 		return crateTest{}, fmt.Errorf("cargo test of %s: %v", p.name, err)
 	}
+	s.took(head, d.seconds)
 	s.section(fmt.Sprintf("%s: exit %d, %d s", head, d.code, d.seconds), string(d.out)+string(d.stderr))
 	return crateTest{program: p, done: d, late: late, limit: limit}, nil
 }

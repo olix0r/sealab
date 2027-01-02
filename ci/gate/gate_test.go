@@ -410,6 +410,9 @@ func TestAFlakyTestOfMainPassesTheCommitAndIsFiled(t *testing.T) {
 	h.unmark("fTestFlaky")
 	id := h.git("rev-parse", "main")
 	res := h.check(t, id, false)
+	if !slices.ContainsFunc(res.Slowest, func(p Part) bool { return p.Name == "rest" }) {
+		t.Errorf("the slowest parts: %+v", res.Slowest)
+	}
 	if res.Result != passed || len(res.Failures) != 0 || !slices.Equal(names(res.Flaky), []string{"example.test/m/f TestFlaky"}) || res.Failed != 1 {
 		t.Errorf("the result: %+v", res)
 	}
@@ -621,6 +624,48 @@ func TestTheItemHasTheWorstFirstAndTheLastSevenDays(t *testing.T) {
 	const want = "Flaky tests of the last 7 days, the worst first:\np TestTwice: 2\np TestOnce: 1"
 	if got := g.whatFlaked(); got != want {
 		t.Errorf("the item: %q", got)
+	}
+}
+
+// The item has the runs of a part over budget, by the part that took longest.
+func TestTheItemOfTheSlowRunsGroupsThemByTheirSlowestPart(t *testing.T) {
+	now := time.Now()
+	run := func(commit string, at time.Time, seconds int, part string) shortRun {
+		return shortRun{commit, at, seconds, Part{part, seconds - 50}}
+	}
+	g := &gate{st: state{Short: []shortRun{
+		run("old", now.Add(-recent-time.Hour), 900, "linker-5"),
+		run("a", now, 300, "cli-3"),
+		run("b", now, 301, "gate-1"),
+		run("c", now, 1200, "nix build"),
+		run("d", now, 400, "gate-1"),
+	}}}
+	const want = "In the last 7 days, 3 of 4 runs of a part took over 300 s. By the part that took longest:" +
+		"\ngate-1: 2, the longest 400 s at d, with 350 s in that part" +
+		"\nnix build: 1, the longest 1200 s at c, with 1150 s in that part"
+	if got := g.whatSlow(); got != want {
+		t.Errorf("the item: %q", got)
+	}
+	g.st.Short = g.st.Short[:2]
+	if got := g.whatSlow(); got != "" {
+		t.Errorf("the item with no slow run: %q", got)
+	}
+}
+
+// A run of a part is kept with its time, and a whole one is not.
+func TestTheGateKeepsTheTimeOfARunOfAPart(t *testing.T) {
+	h := newHarness(t)
+	h.stop()
+	h.g.st.Short = []shortRun{{Commit: "old", At: time.Now().Add(-recent - time.Hour)}}
+	parts := slowest([]Part{{"vet", 1}, {"cli-1", 40}, {"cli-3", 60}, {"rest", 2}, {"cli-2", 45}, {"gofmt", 0}, {strings.Repeat("x", 300), 50}})
+	if len(parts) != 5 || parts[0] != (Part{"cli-3", 60}) || parts[1].Name != strings.Repeat("x", 100) || parts[4] != (Part{"rest", 2}) {
+		t.Errorf("the slowest parts: %+v", parts)
+	}
+	whole := wholeCovers()
+	h.g.finish(entry{Commit: "w"}, &Result{Commit: "w", Result: passed, Seconds: 900, Covers: &whole}, &report{}, nil)
+	h.g.finish(entry{Commit: "s"}, &Result{Commit: "s", Result: passed, Seconds: 350, Slowest: parts, Covers: &Covers{}}, &report{}, nil)
+	if got := h.g.st.Short; len(got) != 1 || got[0].Commit != "s" || got[0].Seconds != 350 || got[0].Slowest != parts[0] {
+		t.Errorf("the runs of a part: %+v", got)
 	}
 }
 

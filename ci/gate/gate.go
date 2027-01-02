@@ -128,6 +128,8 @@ type state struct {
 	// Results and Logs have the oldest first.
 	Results []Result `json:"results"`
 	Flakes  []*flake `json:"flakes"`
+	// Short are the runs of a part of the last 7 days, the oldest first.
+	Short []shortRun `json:"short,omitempty"`
 	// Logs are the commits whose output is kept.
 	Logs []string `json:"logs"`
 	// Whole is the last whole run of main with -race, and Since holds what each
@@ -141,6 +143,15 @@ type state struct {
 	Tested  *testedMain `json:"tested,omitempty"`
 	MainRun *mainRun    `json:"main_run,omitempty"`
 	Asked   *askedMain  `json:"asked,omitempty"`
+}
+
+// shortRun is what the gate keeps of the time of a run of a part.
+type shortRun struct {
+	Commit  string    `json:"commit"`
+	At      time.Time `json:"at"`
+	Seconds int       `json:"seconds"`
+	// Slowest is the part that took longest.
+	Slowest Part `json:"slowest"`
 }
 
 // call is a run that callers wait for.
@@ -559,6 +570,7 @@ func (g *lane) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
 		}
 		rep.Ran = append(rep.Ran, d.rep.Ran...)
 		rep.Failures = append(rep.Failures, d.rep.Failures...)
+		rep.Parts = append(rep.Parts, d.rep.Parts...)
 		// A build with no time leaves the run open, unless the commit fails
 		// whatever that build would say.
 		if d.rep.Late != "" && !slices.ContainsFunc(rep.Failures, func(f failure) bool { return !f.PassedAlone }) {
@@ -880,6 +892,7 @@ func (g *gate) judge(ctx context.Context, e entry, rep *report) (*Result, error)
 			res.Machine = noSkip
 		}
 	}
+	res.Slowest = slowest(rep.Parts)
 	covers := wholeCovers()
 	if e.Choice != nil {
 		covers = e.Choice.Covers
@@ -922,6 +935,7 @@ func (g *gate) finish(e entry, res *Result, rep *report, err error) (since []Cov
 		case c.Whole && c.Race:
 			g.st.Whole, g.st.Since = whole{e.Commit, time.Now().UTC()}, nil
 		case !c.Whole:
+			g.recordShort(*res)
 			g.st.Since = append(g.st.Since, *c)
 			g.st.Since = g.st.Since[max(len(g.st.Since)-maxResults, 0):]
 		}
@@ -935,6 +949,29 @@ func (g *gate) finish(e entry, res *Result, rep *report, err error) (since []Cov
 		close(c.done)
 	}
 	return since
+}
+
+// slowest gives the parts that took longest, the longest first. A test of the
+// commit can write the report, so a name is cut.
+func slowest(parts []Part) []Part {
+	parts = slices.Clone(parts)
+	slices.SortStableFunc(parts, func(a, b Part) int { return cmp.Compare(b.Seconds, a.Seconds) })
+	parts = parts[:min(len(parts), maxSlowest)]
+	for i := range parts {
+		parts[i].Name = parts[i].Name[:min(len(parts[i].Name), maxPartName)]
+	}
+	return parts
+}
+
+// recordShort keeps the time of res, the result of a run of a part. The caller
+// holds g.mu.
+func (g *gate) recordShort(res Result) {
+	now := time.Now().UTC()
+	run := shortRun{Commit: res.Commit, At: now, Seconds: res.Seconds}
+	if len(res.Slowest) > 0 {
+		run.Slowest = res.Slowest[0]
+	}
+	g.st.Short = append(slices.DeleteFunc(g.st.Short, func(r shortRun) bool { return now.Sub(r.At) > recent }), run)
 }
 
 // recordFlakes records each test of res that failed and then passed, and

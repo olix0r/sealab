@@ -456,6 +456,11 @@ It files at `/s/items` when its realm holds a list there, and else in the first 
 The item lists the tests that flaked in the last 7 days, worst first, and the gate closes it when there are none.
 A run is not affected if the list does not respond.
 
+A run of a part should take under 5 minutes, so that most changes land in that time.
+`slowest` of a result names the 5 parts that took longest.
+While a run of a part of the last 7 days took longer than 5 minutes, the gate files the item `slow-runs`, which groups such runs by the part that took longest.
+The time of a run includes its waits for the other lane.
+
 ### The machine
 
 The machine is one virtual machine of NixOS with KVM (`nix/gate-machine.nix`).

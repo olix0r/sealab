@@ -227,6 +227,7 @@ func (g *lane) checkNix(ctx context.Context, e entry) (d nixDone) {
 		}
 	}
 	var built report
+	began := time.Now()
 	for try, pause := 1, nixPause; ; try, pause = try+1, 2*pause {
 		_, err := g.nixes.state(ctx, e.buildLabel())
 		if isCode(err, service.NotFound) {
@@ -261,6 +262,9 @@ func (g *lane) checkNix(ctx context.Context, e entry) (d nixDone) {
 		}
 	}
 	d.rep = built
+	// The gate takes the times itself: a driver of the commit can write its
+	// report.
+	d.rep.Parts = []Part{{"nix build", int(time.Since(began).Seconds())}}
 
 	check := func(name, label, dir string, log *[]byte) (report, error) {
 		_, err := g.checks.state(ctx, label)
@@ -282,6 +286,7 @@ func (g *lane) checkNix(ctx context.Context, e entry) (d nixDone) {
 		name string
 		rep  report
 		log  []byte
+		took int
 		err  error
 	}
 	var all []*tried
@@ -302,13 +307,16 @@ func (g *lane) checkNix(ctx context.Context, e entry) (d nixDone) {
 		places <- struct{}{}
 		first.Go(func() {
 			defer func() { <-places }()
+			began := time.Now()
 			c.rep, c.err = check(c.name, e.checkLabel(c.name), c.name, &c.log)
+			c.took = int(time.Since(began).Seconds())
 		})
 	}
 	first.Wait()
 	var again []failure
 	for _, c := range all {
 		d.log = append(d.log, c.log...)
+		d.rep.Parts = append(d.rep.Parts, Part{nixWord + ":" + c.name, c.took})
 		if c.err != nil {
 			d.err = cmp.Or(d.err, fmt.Errorf("the check %s: %w", c.name, c.err))
 		}
