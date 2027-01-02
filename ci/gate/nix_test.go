@@ -147,7 +147,7 @@ esac
 // flake.
 func withFlake(h *harness) {
 	files := tableModule()
-	files["flake.nix"] = "{\n  checks.x86_64-linux.switch = 1;\n  checks.x86_64-linux.tethers = 1;\n}\n"
+	files["flake.nix"] = flakeOf(allChecks...)
 	h.commit("main", files)
 }
 
@@ -175,7 +175,31 @@ func count(marks, line string) int {
 }
 
 var allChecks = []string{"nix:attrs-refused", "nix:dev-image", "nix:fragments", "nix:nixos", "nix:profile", "nix:runsc",
-	"nix:sealab-tether-host", "nix:sealab-tether-two-machines", "nix:switch", "nix:tethers", "nix:work-env"}
+	"nix:sealab-tether-debug", "nix:sealab-tether-host", "nix:sealab-tether-two-machines", "nix:switch", "nix:tethers", "nix:work-env"}
+
+// flakeOf is a flake.nix that defines the checks, each given as nix:NAME.
+func flakeOf(checks ...string) string {
+	text := "{\n"
+	for _, c := range checks {
+		text += "  checks.x86_64-linux." + strings.TrimPrefix(c, "nix:") + " = 1;\n"
+	}
+	return text + "}\n"
+}
+
+// A gate that is newer than a commit asks it for no check that it lacks.
+func TestAWholeRunAsksForNoCheckThatTheCommitLacks(t *testing.T) {
+	h, marks := nixHarness(t, nil)
+	files := tableModule()
+	files["flake.nix"] = flakeOf("nix:switch", "nix:sealab-tether-host")
+	id := h.commit("main", files)
+	res := h.check(t, id, false)
+	if want := []string{"nix:sealab-tether-host", "nix:switch"}; res.Result != passed || !slices.Equal(res.Covers.Nix, want) {
+		t.Errorf("%+v %+v", res, res.Covers)
+	}
+	if !slices.Contains(res.Covers.LeftOut, "nix:sealab-tether-debug") || count(marks, "sealab-tether-debug") != 0 {
+		t.Errorf("left out: %q", res.Covers.LeftOut)
+	}
+}
 
 func TestAWholeRunHasEachNixCheck(t *testing.T) {
 	h, marks := nixHarness(t, nil)
@@ -214,7 +238,7 @@ func TestAWholeRunHasEachNixCheck(t *testing.T) {
 func TestAWholeRunHasTheNixChecksOnlyForWhatTheyRead(t *testing.T) {
 	h, _ := nixHarness(t, nil)
 	files := tableModule()
-	files["flake.nix"] = "{}\n"
+	files["flake.nix"] = flakeOf(allChecks...)
 	files["images/x/Containerfile"], files["images/agent/Containerfile"], files["ci/gate/gate.go"] = "FROM x\n", "FROM x\n", lib("gate")
 	files["d/d.go"], files["cmd/p/p_test.go"] = lib("d")+"\n// y\n", oneTest("main", "TestOfP", "d")
 	files["cmd/p/main.go"] = "package main\n\nimport _ \"example.test/m/b\"\n\nfunc main() {}\n"

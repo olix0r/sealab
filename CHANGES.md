@@ -14,8 +14,9 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 
 ### New
 
-The gate also runs the checks `attrs-refused`, `fragments`, `runsc`, `work-env`, `dev-image` and `sealab-tether-host` of the flake.
+The gate also runs the checks `attrs-refused`, `fragments`, `runsc`, `work-env`, `dev-image`, `sealab-tether-host` and `sealab-tether-debug` of the flake.
 A change of `nix/`, `flake.*`, `go.mod` or `go.sum` leaves no check for the host.
+A change of `tether/` leaves none either.
 A change of `docs/team/driver.md` runs `work-env`, which reads it.
 
 ### Do

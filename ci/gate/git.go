@@ -166,7 +166,7 @@ func (m *mirror) tests(ctx context.Context, commit string, names []testName) (ma
 		if name, ok := strings.CutPrefix(n.Package, nixWord+":"); ok {
 			def := name + " ="
 			if x, _ := nixNamed(name); x.check {
-				def = "checks.x86_64-linux." + def
+				def = x.def()
 			}
 			_, err := git(ctx, "-C", m.dir, "grep", "-q", "-F", "-e", def, commit, "--", "flake.nix", "nix/packages.nix")
 			var exit *exec.ExitError

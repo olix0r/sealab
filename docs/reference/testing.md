@@ -17,8 +17,8 @@ People read it, and the gate reads it from the commit that it tests (see `docs/r
 | Go that the top package reads | `internal/cli/install.go` | `.` | |
 | The program that other tests build | `cmd/sealab/` | `./internal/cli` `./release` | |
 | The version of a build | `internal/version/` | `./release` | |
-| Tether | `tether/` | `./internal/linker:^TestAnAskedRun` `./internal/runner` `./internal/host/install:^TestTheReferenceOfTheTether` `./service:^TestTheReferenceOfTheTether` `cargo:tether` `nix:sealab-tether` `nix:tethers` `nix:sealab-tether-two-machines` `nix:sealab-tether-host` | `cargo test --locked --manifest-path tether/Cargo.toml` for the tests of a debug build, `podman unshare cargo test --release --locked --manifest-path tether/Cargo.toml --test cli -- --ignored`, `cargo test --release --locked --manifest-path tether/Cargo.toml a_flow_ends_when_its_far_end -- --ignored` on a host with an IPv4 route |
-| Bridge | `bridge/` | `./internal/linker:^TestACallCrossesABridge` `cargo:bridge` `nix:sealab-bridge` | `bridge/try.sh` |
+| Tether | `tether/` | `./internal/linker:^TestAnAskedRun` `./internal/runner` `./internal/host/install:^TestTheReferenceOfTheTether` `./service:^TestTheReferenceOfTheTether` `cargo:tether` `nix:sealab-tether` `nix:tethers` `nix:sealab-tether-two-machines` `nix:sealab-tether-host` `nix:sealab-tether-debug` | |
+| Bridge | `bridge/` | `./internal/linker:^TestACallCrossesABridge` `cargo:bridge` `nix:sealab-bridge` `nix:nixos` | `bridge/try.sh` |
 | Versions of the Rust programs | `tether/Cargo.*` `bridge/Cargo.*` | `.` `cargo:tether` `cargo:bridge` | |
 | Units | `units/` | `.` `./internal/cli` `./internal/host/install` | |
 | Nix | `nix/` `flake.*` | `.` `./internal/cli` `./images/agent` `./ci/gate:^TestTheImageOf` `./ci/gate:^TestTheTableOfTheRepository$` `nix:switch` `nix:attrs-refused` `nix:fragments` `nix:runsc` `nix:work-env` `nix:dev-image` `nix:tethers` `nix:sealab-tether-two-machines` `nix:sealab-tether-host` `nix:nixos` `nix:profile` | |
@@ -30,7 +30,7 @@ People read it, and the gate reads it from the commit that it tests (see `docs/r
 The gate tests at two levels.
 The container level is the suite in containers and the machine that runs what the suite skips, for each change.
 The machine level is the build with Nix in a sandbox, in a machine of its own, and the checks of the flake, for the changes whose rows name them.
-Each run that the gate starts of `main` has both levels, with the checks `switch`, `attrs-refused`, `fragments`, `runsc`, `work-env`, `dev-image`, `tethers`, `sealab-tether-two-machines`, `sealab-tether-host`, `nixos` and `profile`.
+Each run that the gate starts of `main` has both levels, with the checks `switch`, `attrs-refused`, `fragments`, `runsc`, `work-env`, `dev-image`, `sealab-tether-debug`, `tethers`, `sealab-tether-two-machines`, `sealab-tether-host`, `nixos` and `profile`.
 
 ## Before and after the merge
 
@@ -57,7 +57,7 @@ A changed file takes each row whose paths name it, and the run has what all thes
   A pattern is a regular expression, and it has no `|`, which ends a cell.
   A pattern that names no test runs the whole package.
 - `cargo:DIR` runs the Rust tests of the crate in `DIR`, and `everything` runs those of both crates.
-- `nix:NAME` builds with Nix the check `NAME` of the flake, and runs its test driver when it has one: `switch`, `attrs-refused`, `fragments`, `runsc`, `work-env`, `dev-image`, `tethers`, `sealab-tether-two-machines`, `sealab-tether-host`, `nixos` or `profile`.
+- `nix:NAME` builds with Nix the check `NAME` of the flake, and runs its test driver when it has one: `switch`, `attrs-refused`, `fragments`, `runsc`, `work-env`, `dev-image`, `sealab-tether-debug`, `tethers`, `sealab-tether-two-machines`, `sealab-tether-host`, `nixos` or `profile`.
   `nix:sealab-tether` and `nix:sealab-bridge` build that package.
   `everything` has all these checks when the change has a file that they build or read, and else none:
   - a file below `nix/`, `tether/`, `bridge/` or `units/`, a `flake.*`, `go.mod` or `go.sum`;
@@ -68,6 +68,7 @@ A changed file takes each row whose paths name it, and the run has what all thes
   A Markdown file of the Go code does not count.
   A run that `full` asks for, and a run of a commit on `main`, has all these checks in each case.
   A commit with no `flake.nix` has none.
+  A run asks for no check that the `flake.nix` of its commit does not define.
   A fault that only a skipped check finds reaches `main`, and the next whole run of `main` files it as the item `main-fails`.
 - `users` is each package that uses the package of the changed file, in its code or in its tests, and that package itself.
   The gate asks `go list` at the commit, and also at the merge base when the change removes a file.
