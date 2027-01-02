@@ -18,7 +18,7 @@ A `Bind` no longer follows each path from the root to check the volume service.
 In a deep tree with many names of one set, that held the Linker's lock for many seconds.
 The `Bind` refuses the same calls with the same messages, but for a realm below one with more than 256 paths to one service of the system.
 Such a realm keeps the first 256.
-A path of a realm below that reaches the service through a longer bind, to a path beyond those, no longer counts, also when a shorter bind gives the same name.
+When a longer bind of a realm below leads a path beyond those, and a shorter bind of that realm gives the same name, the path no longer counts; without the shorter bind, it did not count before either.
 
 ### Do
 

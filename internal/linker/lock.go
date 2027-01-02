@@ -452,9 +452,12 @@ func (s *pathSet) add(o *pathSet) {
 	if !o.in {
 		return
 	}
-	for part, c := range s.below {
+	// o has the whole of each part that it does not name, so the union has it
+	// too, and s.in says that. A node that keeps such a part walks it again at
+	// each add.
+	for part := range s.below {
 		if o.below[part] == nil {
-			c.add(&pathSet{in: true})
+			delete(s.below, part)
 		}
 	}
 	s.in = true

@@ -133,3 +133,19 @@ func TestAChangeDeepBelowManyNamesOfTheVolumeServiceCostsLittle(t *testing.T) {
 	costs(t, d.l, d.root, `{"realm":"`+name+`","bind":{"/added":"/set"}}`)
 	costs(t, d.l, d.root, `{"realm":"`+name+`","unbind":{"bind":["/added"]}}`)
 }
+
+// A set with the whole of a subtree but for a hole of its own arrives at a node
+// that has another. The union has each part, so the node keeps no part of the
+// sets before: what an add walks does not grow with their count.
+func TestASubtreeWithAHoleLeavesNoPartOfTheSetsBefore(t *testing.T) {
+	kept := func(sets int) int {
+		s := &pathSet{}
+		for i := range sets {
+			s.add(&pathSet{in: true, below: map[string]*pathSet{fmt.Sprintf("k%d", i): {}}})
+		}
+		return len(s.below)
+	}
+	if few, many := kept(10), kept(10000); many > few {
+		t.Errorf("the node keeps %d parts after 10000 sets and %d after 10, want no more", many, few)
+	}
+}
