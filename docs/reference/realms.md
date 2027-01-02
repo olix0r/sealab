@@ -59,7 +59,7 @@ None of the intermediate realms need a bind, and `realm show` on those realms do
 On the host, `realm bind` with no realm named acts on the root (see `docs/reference/services.md`, "A name that the root binds"), and also accepts `--image`, `--network`, `--device`, and `--tether` (see "The words of the root" and "A realm's tethers").
 With `--exact` and no realm named, every inward bind that such a command created and that this one omits is removed.
 In a realm, that call is refused if a realm below has the bind, or has a path above it that no other bind keeps.
-It is also refused if moving or removing a bind causes a path in a realm at any depth below to lead to neither a server nor a set, where it led to one before.
+A call that moves or removes a bind is taken also when a path in a realm below then leads to neither a server nor a set: that path answers `unavailable`.
 On the host, `--exact` also removes every root word and tether path that the command omits.
 Without `--exact`, `realm bind` never removes a bind; use `realm unbind` to remove one (see "One thing taken away").
 `realm show` lists each left side, its protocol (or `-` when it states none), and the maker's path that it leads to under `SOURCE`.
@@ -90,6 +90,8 @@ A realm below it, `daftpunk/helper`, can bind a path from `daftpunk` (such as `-
 The Linker checks each bind when creating it, and rechecks binds for a realm below whenever the realm above changes or a restart restores the realm.
 At each ask, the Linker resolves the path one step per realm on the way up.
 A bind that leads to nothing answers `unavailable`, and a path that matches no bind answers `not_found`.
+A change of a realm can break a bind of a realm below it: such a bind leads to no server and no set, or is below a server.
+`sealab service list` in that realm does not list it, and `sealab realm show NAME` and `sealab realm explain PATH --realm NAME` show it to the maker.
 
 A source that the maker does not have returns `not_found`, the same error as a path that does not exist; the command line names the source and lists what the maker has.
 To supply a missing source in `PARENT/NAME`, bind that path in `PARENT` from a path that its maker has.
@@ -98,12 +100,13 @@ A realm binds them like any other path: under the same path, under another path 
 The prefix and the spelling of a name give it no meaning: `sealab.task` is a name like any other (`docs/realm-contract.md`, "A record from before").
 `/sys/version` reports only the build and platform of the Linker and the Runner, and whether the Runner has a path for `sealab-tether` (see `docs/realm-contract.md`, "The system's services").
 You can bind the volume service only together with the realm service: any `New` or `Bind` call whose binds lead to the volume service without the realm service returns `invalid_argument`, regardless of the paths used.
-Any `Bind` or `unbind` change to a realm that would leave a realm below with the volume service but not the realm service also returns `invalid_argument`.
+A `Bind` or `unbind` change to a realm can leave a realm below with the volume service but not the realm service: that realm makes volumes for itself, and lends them to no realm.
 A realm can have at most 128 binds in total, counting binds from its maker, inward binds, and binds for names served by its daemons and tasks.
 
 A description names a service by the path that the realm has (`docs/realm-contract.md`, "What a realm can learn about names").
 
 A task inspects its own services with `sealab realm show`, which reads `/sys/service/List`; it requires `/sys/service`, not `/sys/realm` or `/sys/task`.
+The list has no entry for a broken bind, so `sealab realm show` with no NAME does not print it in a task.
 A realm without `/sys/service` still reaches its services, but its tasks cannot list them.
 A maker inspects the services of a realm that it made with `sealab realm show NAME`.
 Neither command ever reveals a root name that the caller does not already have under that name.

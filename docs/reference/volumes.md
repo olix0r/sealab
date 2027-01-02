@@ -277,6 +277,7 @@ A volume never changes owner: write data that must outlast a realm to a volume l
 Tasks in the owning realm never receive an owned volume, so the realm's maker controls what the realm's tasks have, and the realm itself cannot change that.
 Instead, a task in a realm below loads an owned volume: one realm below can have the volume read-write to load it, while the realms that do the work have it read-only.
 You can bind `/sys/volume` only together with `/sys/realm`, because without `/sys/realm` a realm could not lend anything.
+A change of a realm above can leave a realm with `/sys/volume` alone: it then makes volumes for itself, and lends them to no realm.
 
 ```
 bin/sealab volume new main.scratch

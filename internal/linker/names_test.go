@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -235,7 +236,9 @@ func TestARestartRestoresEveryNameExactly(t *testing.T) {
 	}
 	c := socketCaller(socketOf(dir, b))
 	wantCodeOf(t, mustCall(t, c, "POST", "/anthropic/Call", `{}`), http.StatusServiceUnavailable, service.Unavailable)
-	readRoot(t, mustCall(t, c, "GET", "/", "")).wantUnavailable(t, "anthropic")
+	if got := readRoot(t, mustCall(t, c, "GET", "/", "")).names(); slices.Contains(got, "anthropic") {
+		t.Fatalf("a bind with no server has an entry: %v", got)
+	}
 	h.set(namesTable().s)
 	if got := pathSeen(t, mustCall(t, c, "POST", "/anthropic/Call", `{}`)); got != "/"+serviceA+"/Call" {
 		t.Fatalf("after the restart the service saw the path %s", got)

@@ -309,10 +309,7 @@ func (l *Linker) unbindRealm(x, b *child, in unbindInput) (*unboundOutput, error
 	if err := l.followBelow(x, b, &ch); err != nil {
 		return nil, err
 	}
-	if _, err := l.checkSetsBelowLocked(x, b, ch.held[x].bound); err != nil {
-		return nil, err
-	}
-	note, err := l.checkUsersLocked(x, b, t, had.bound, w.tethers)
+	note, err := l.checkUsersLocked(x, b, t, had.bound, w.tethers, ch.held)
 	if err != nil {
 		return nil, err
 	}
@@ -459,12 +456,9 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 			return nil, service.Errorf(service.InvalidArgument, "a realm below holds the name %s, which would lead nowhere", to)
 		}
 	}
-	if _, err := l.checkSetsBelowLocked(x, x, bound); err != nil {
-		return nil, err
-	}
 	if x == nil {
 		// The names of the root go all the same: see planOwn.
-		if note, err = l.checkUsersLocked(nil, nil, taken{images: t.images, networks: t.networks, devices: t.devices, tethers: t.tethers}, nil, w.tethers); err != nil {
+		if note, err = l.checkUsersLocked(nil, nil, taken{images: t.images, networks: t.networks, devices: t.devices, tethers: t.tethers}, nil, w.tethers, nil); err != nil {
 			return nil, err
 		}
 	}
@@ -742,11 +736,11 @@ func lostTether(r, x *child, have, next map[string]string) (string, bool) {
 // checkUsersLocked refuses a removal while something uses what it takes: a
 // daemon in any state or a task that names a word, a task that has a tether,
 // and for a bind of x what runs where the path is reached, as reachingLocked
-// finds it. had holds the binds of x before the call, and next are its
-// tethers after it. A start that has not read its tethers has each of its
-// realm's. It returns the daemons whose next task has other tethers. The caller holds
-// l.mu.
-func (l *Linker) checkUsersLocked(x, b *child, t taken, had map[string]paths.Bind, next map[string]string) (*unboundOutput, error) {
+// finds it. had holds the binds of x before the call, next are its tethers
+// after it, and sets is that of reachingLocked. A start that has not read its
+// tethers has each of its realm's. It returns the daemons whose next task has
+// other tethers. The caller holds l.mu.
+func (l *Linker) checkUsersLocked(x, b *child, t taken, had map[string]paths.Bind, next map[string]string, sets map[*child]*held) (*unboundOutput, error) {
 	in := func(d *child) string {
 		var label string
 		if d.label != "" {
@@ -794,7 +788,7 @@ func (l *Linker) checkUsersLocked(x, b *child, t taken, had map[string]paths.Bin
 		})
 	}
 	if len(t.binds) > 0 && x != nil {
-		if err := l.hindered(x, b, l.reachingLocked(x, had, t.binds), "no removal of a bind that it reaches"); err != nil {
+		if err := l.hindered(x, b, l.reachingLocked(x, had, t.binds, sets), "no removal of a bind that it reaches"); err != nil {
 			return nil, err
 		}
 	}

@@ -140,10 +140,10 @@ func TestTheHostReadsAServedNameOfARealmAndRefusesItsCall(t *testing.T) {
 	out = h.must(t, "service", "list", "--realm", "team")
 	wantLines(t, "service list --realm", out, `/inbox +x.example/inbox/v1 +Say`)
 	wantAbsent(t, "service list --realm", out, "does not answer", "not read")
-	// A name that nothing serves now does not answer.
+	// A name that nothing serves now is a broken bind, which no list holds.
 	h.must(t, "daemon", "remove", "inbox", "--realm", "team")
 	out = h.must(t, "service", "list", "--realm", "team")
-	wantLines(t, "service list --realm after the removal", out, `/inbox +does not answer: .*`)
+	wantAbsent(t, "service list --realm after the removal", out, "/inbox")
 }
 
 // A daemon's list and its JSON show what it serves.

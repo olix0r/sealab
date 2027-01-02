@@ -10,6 +10,28 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: a `Bind` can break a bind of a realm below
+
+### New
+
+A `Bind`, a `Bind` with `unbind` or `exact`, and each such call of `sealab realm apply` no longer check, in the realms below the realm that they name, that each right side leads somewhere, that no bind is below a server or below a service of the system, or that a realm with the volume service has the realm service.
+The Linker can thus take a change that breaks a bind of a realm below.
+These checks refuse nothing for it, and the answer names no such realm.
+A change that puts a bind below a server still waits for a task whose path takes that bind, and is still refused for a locked realm whose path takes it.
+A broken bind leads to no server and no set, or is below a server.
+`/sys/service/List` and `sealab service list --realm NAME` give no entry for it, and a call to its path answers `unavailable`, and never reaches a shorter bind.
+`sealab proxy` says that such a name is unavailable now, and gives no bind command for it.
+`sealab view service` opens such a name, also on the host.
+The path works again when something is there again.
+A bind to a stopped daemon is not broken.
+A realm below can now hold `/sys/volume` without `/sys/realm`: it can make volumes for itself, and can lend them to no realm.
+A `Bind` with no `realm` waits for no task, so it can now break a path that a running task of a realm below uses.
+
+### Do
+
+To find a broken bind of a realm, run `sealab realm show NAME`, which marks the name.
+To see why, run `sealab realm explain PATH --realm NAME`.
+
 ## 2027-01-01: a harness, and a command that you name, get the proxy without the Runner
 
 ### New

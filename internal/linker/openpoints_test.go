@@ -43,9 +43,10 @@ func moveFixture(t *testing.T) (*serveFixture, caller) {
 	return f, f.taskIn(t, "o")
 }
 
-// A realm that moves a bind of its own gets the refusal that it gets when it
-// takes the bind away, and a realm below reaches what it reached.
-func TestAnOwnBindMovesNoBindFromUnderARealmBelow(t *testing.T) {
+// A realm cannot take away a bind of its own that a realm below holds. It can
+// move it, and the path of the realm below then answers unavailable, while a
+// task there runs too: a Bind of a realm's own names waits for no task.
+func TestAnOwnBindThatMovesABindFromUnderARealmBelowIsTaken(t *testing.T) {
 	for name, x := range map[string]struct{ binds, below, move string }{
 		// The realm below holds the path, and its own realm below holds it too.
 		"a realm below":       {`{"/b":"./r"}`, `{"/b/q":"/b/q"}`, `{"/b":"./r/x"}`},
@@ -67,21 +68,20 @@ func TestAnOwnBindMovesNoBindFromUnderARealmBelow(t *testing.T) {
 				holder, path = "o/k/j", "/s/b/q"
 			}
 			below := f.taskIn(t, holder)
-			move := mustCall(t, o, "POST", realmSvc+"/Bind", `{"exact":true,"bind":`+x.move+`}`)
-			wantCodeOf(t, move, http.StatusBadRequest, "invalid_argument")
 			// Over a set, the removal of the one bind takes no name above the
-			// path of the realm below, so there is no refusal to compare.
+			// path of the realm below, so it is not refused.
 			if name != "a set above the two" {
-				wantIdentical(t, move, mustCall(t, o, "POST", realmSvc+"/Bind", `{"exact":true}`))
+				wantCodeOf(t, mustCall(t, o, "POST", realmSvc+"/Bind", `{"exact":true}`), http.StatusBadRequest, "invalid_argument")
 			}
-			reaches(t, below, path+"/Call", "o/r /q/Call")
+			callOK(t, o, realmSvc+"/Bind", `{"exact":true,"bind":`+x.move+`}`)
+			reaches(t, below, path+"/Call", "unavailable")
 		})
 	}
 }
 
-// The maker that moves a bind of a realm gets the refusal that it gets when the
-// bind goes. New refuses the path that the move would have left.
-func TestAMakerMovesNoBindFromUnderARealmBelow(t *testing.T) {
+// A maker cannot take away a bind of a realm that a realm below holds. It can
+// move it, and the path of the realm below then answers unavailable.
+func TestAMakerThatMovesABindFromUnderARealmBelowIsTaken(t *testing.T) {
 	f, _ := moveFixture(t)
 	root := rootCaller(f.l)
 	newNamed(t, root, `{"name":"m","bind":{"/b":"./o/r"}}`)
@@ -89,22 +89,18 @@ func TestAMakerMovesNoBindFromUnderARealmBelow(t *testing.T) {
 	stopAll(t, root, "m")
 	gone := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"m","exact":true,"images":{"img":"img"}}`)
 	wantCodeOf(t, gone, http.StatusBadRequest, "invalid_argument")
-	wantIdentical(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"m","exact":true,"images":{"img":"img"},"bind":{"/b":"./o/r/x"}}`), gone)
-	reaches(t, f.taskIn(t, "m/k"), "/b/q/Call", "o/r /q/Call")
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"m","exact":true,"images":{"img":"img"},"bind":{"/b":"./o/r/x"}}`)
+	reaches(t, f.taskIn(t, "m/k"), "/b/q/Call", "unavailable")
 
-	// A bind of the realm's own, which the maker moves. The maker cannot take
-	// it away, and gets the words of a bind that it can.
+	// A bind of the realm's own, which the maker moves.
 	stopAll(t, root, "m")
 	stopAll(t, root, "o")
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"o","bind":{"/b":"./r"}}`)
 	newNamed(t, root, `{"name":"o/k","bind":["/b/q"]}`)
-	moved := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"o","exact":true,"images":{"img":"img"},"bind":{"/sys/realm":"/sys/realm","/sys/task":"/sys/task","/b":"./r/x"}}`)
-	wantCodeOf(t, moved, http.StatusBadRequest, "invalid_argument")
-	if want := "the realm o/k below would lose what it holds through the realm above: its name /b/q is bound to /b/q, which its source does not hold"; messageOf(moved) != want {
-		t.Errorf("the refusal says %q, want %q", messageOf(moved), want)
-	}
-	if got := bindsOf(t, root, "o"); !slices.Contains(got, "/b=./r") {
-		t.Errorf("Show of o gives %v, want /b=./r", got)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"o","exact":true,"images":{"img":"img"},"bind":{"/sys/realm":"/sys/realm","/sys/task":"/sys/task","/b":"./r/x"}}`)
+	reaches(t, f.taskIn(t, "o/k"), "/b/q/Call", "unavailable")
+	if got := bindsOf(t, root, "o"); !slices.Contains(got, "/b=./r/x") {
+		t.Errorf("Show of o gives %v, want /b=./r/x", got)
 	}
 }
 
@@ -208,27 +204,28 @@ func TestALongerBindToASetBelowAServerIsNoSet(t *testing.T) {
 		if a := mustCall(t, c.from, "GET", c.path, ""); a.status != http.StatusServiceUnavailable {
 			t.Errorf("GET %s answers %d %s, want 503", c.path, a.status, a.body)
 		}
-		entryHasError(t, c.from, "/", "services", c.path)
+		hasNoEntry(t, c.from, c.path)
 	}
 }
 
 // A removal that leaves a set above a path that a realm below holds, and takes
-// the path, is refused.
-func TestARemovalThatLeavesASetStrandsNoRealmBelow(t *testing.T) {
+// the path, is taken: the source holds the set still. The path then answers
+// unavailable.
+func TestARemovalThatLeavesASetAboveAPathOfARealmBelowIsTaken(t *testing.T) {
 	f, o := moveFixture(t)
 	root := rootCaller(f.l)
 	callOK(t, o, realmSvc+"/Bind", `{"bind":{"/s/b":"./r","/s/c":"./r"}}`)
 	newNamed(t, root, `{"name":"o/k","bind":["/s"]}`)
 	newNamed(t, root, `{"name":"o/k/j","bind":["/s/b/q"]}`)
 	j := f.taskIn(t, "o/k/j")
-	wantCodeOf(t, mustCall(t, o, "POST", realmSvc+"/Bind", `{"exact":true,"bind":{"/s/c":"./r"}}`), http.StatusBadRequest, "invalid_argument")
-	reaches(t, j, "/s/b/q/Call", "o/r /q/Call")
+	callOK(t, o, realmSvc+"/Bind", `{"exact":true,"bind":{"/s/c":"./r"}}`)
+	reaches(t, j, "/s/b/q/Call", "unavailable")
 }
 
 // A Bind that makes a server of a set above the left side of a bind of a realm
-// below is refused, as New refuses the two binds, and the realm below reaches
-// what it reached. The right sides of that realm lead where they led.
-func TestABindMakesNoServerAboveALongerBindOfARealmBelow(t *testing.T) {
+// below is taken, and that bind then answers unavailable: it never reaches the
+// shorter one.
+func TestABindThatMakesAServerAboveALongerBindOfARealmBelowIsTaken(t *testing.T) {
 	const set, server = `{"/b":"./r"}`, `{"/b":"./r/q"}`
 	for name, x := range map[string]struct {
 		// binds is the Bind that binds the set, move the one that moves it, and
@@ -264,17 +261,11 @@ func TestABindMakesNoServerAboveALongerBindOfARealmBelow(t *testing.T) {
 			reaches(t, holder, "/v/y/Call", "o/z /w/Call")
 			stopAll(t, root, x.realm)
 			// A maker's Bind that moves a name waits for the daemons of o too.
-			want := "o/z /w/Call"
 			if name == "a maker's Bind" {
 				stopAll(t, root, "o")
-				want = "unavailable"
 			}
-			a := mustCall(t, by, "POST", realmSvc+"/Bind", x.move)
-			wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
-			if want := "its bind of /v/y is below /v, which leads to a server"; !strings.HasSuffix(messageOf(a), want) {
-				t.Errorf("the refusal says %q, want the end %q", messageOf(a), want)
-			}
-			reaches(t, f.taskIn(t, x.realm), "/v/y/Call", want)
+			callOK(t, by, realmSvc+"/Bind", x.move)
+			reaches(t, f.taskIn(t, x.realm), "/v/y/Call", "unavailable")
 		})
 	}
 }

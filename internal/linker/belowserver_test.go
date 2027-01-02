@@ -286,10 +286,12 @@ func TestARightSideBelowAServiceOfTheSystemIsRefused(t *testing.T) {
 		f.refused(t, "/New", `{"name":"c/d","bind":{"/x":"`+to+`"}}`, "invalid_argument", "a whole service of the system")
 		f.refused(t, "/Bind", `{"realm":"c/m","bind":{"/x":"`+to+`"}}`, "invalid_argument", "a whole service of the system")
 	}
-	// A change above that leads a bind of a realm below there is refused.
+	// A change above that leads a bind of a realm below there is taken, and
+	// the bind then answers unavailable.
 	newNamed(t, f.root, `{"name":"e","bind":{"/a":"/peers"}}`)
 	newNamed(t, f.root, `{"name":"e/k","bind":{"/x":"/a/task/Run"}}`)
-	f.refused(t, "/Bind", `{"realm":"e","bind":{"/a":"/sys"}}`, "invalid_argument", "would lose")
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"e","bind":{"/a":"/sys"}}`)
+	reaches(t, f.taskIn(t, "e/k"), "/x/Run", "unavailable")
 	// The same spelling below a server is a bind below that server.
 	newNamed(t, f.root, `{"name":"g","bind":{"/sys/task":"/peers/apple/sys/task"}}`)
 	reaches(t, f.taskIn(t, "g"), "/sys/task/Run", "/apple/sys/task/Run")

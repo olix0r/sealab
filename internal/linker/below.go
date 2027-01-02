@@ -58,6 +58,21 @@ func (l *Linker) serverAboveLocked(h *heldSet, bound map[string]paths.Bind, key 
 	return "", false
 }
 
+// makesServerAboveLocked reports whether a path above key leads to a server
+// with the held set next of a realm, when the change from now to next makes it:
+// no path above key leads to a server with now, and key does not take a bind
+// that is below one. The caller holds l.mu.
+func (l *Linker) makesServerAboveLocked(now, next *heldSet, key string) bool {
+	if _, server := l.serverAboveLocked(next, next.load().bound, key); !server {
+		return false
+	}
+	if _, before := l.serverAboveLocked(now, now.load().bound, key); before {
+		return false
+	}
+	_, _, _, hidden := l.hiddenLocked(now.tree().route(key))
+	return !hidden
+}
+
 // checkBelowLocked refuses a bind of bound, the binds that a change is to
 // give the realm id below up, that is below a path that leads to a server.
 // Only the binds that the change makes or moves are read: a set can gain a

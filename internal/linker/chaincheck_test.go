@@ -108,27 +108,21 @@ func bindCheckFixture(t *testing.T, binds ...map[string]string) (*serveFixture, 
 	return f, f.taskIn(t, "o")
 }
 
-// A path that the call leads to a server strands a realm below that holds a
-// path of the set: the realm itself, its maker and the root are refused.
-func TestABindMakesNoServerAboveAPathThatARealmBelowHoldsOfAMovedSet(t *testing.T) {
+// A Bind that makes a server of a set above a bind of a realm below is taken,
+// by a realm for itself and by a maker, and the bind then answers unavailable.
+func TestABindThatPutsABindOfARealmBelowBelowAServerIsTaken(t *testing.T) {
 	f, o := bindCheckFixture(t)
 	root := rootCaller(f.l)
 	callOK(t, o, realmSvc+"/Bind", `{"bind":{"/b":"./r"}}`)
 	newNamed(t, root, `{"name":"o/k","bind":["/b/x/s"]}`)
-	const change = `"exact":true,"bind":{"/b":"./mine"}`
-	refused := func(c caller, body string) {
-		t.Helper()
-		wantCodeOf(t, mustCall(t, c, "POST", realmSvc+"/Bind", body), http.StatusBadRequest, "invalid_argument")
-	}
-	refused(o, `{`+change+`}`)
+	callOK(t, o, realmSvc+"/Bind", `{"exact":true,"bind":{"/b":"./mine"}}`)
 	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/b":"./o/r"}}`)
 	newNamed(t, root, `{"name":"h","bind":["/b/x/s"]}`)
-	refused(root, `{"exact":true,"images":{"img":"localhost/img"},"bind":{"/b":"./o/mine"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"exact":true,"images":{"img":"localhost/img"},"bind":{"/b":"./o/mine"}}`)
 	stopAll(t, root, "o")
-	a := mustCall(t, root, "POST", realmSvc+"/Bind", makerChange(`"/b":"./mine"`))
-	wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
-	if !strings.Contains(string(a.body), "below /b, which leads to a server") {
-		t.Errorf("the refusal is %s", a.body)
+	callOK(t, root, realmSvc+"/Bind", makerChange(`"/b":"./mine"`))
+	for _, realm := range []string{"o/k", "h"} {
+		reaches(t, f.taskIn(t, realm), "/b/x/s/Call", "unavailable")
 	}
 }
 

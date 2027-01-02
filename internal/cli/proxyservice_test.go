@@ -221,3 +221,17 @@ read line; echo "got $line"; wait`)
 		t.Errorf("COMMAND wrote %q, status %#x, stderr %q", rest, ws, errs.String())
 	}
 }
+
+// The Linker answers unavailable to the read of a path whose bind is broken:
+// sealab proxy says so of the name, with no bind command.
+func TestSealabProxySaysThatABrokenNameIsUnavailableNow(t *testing.T) {
+	_, status, out, errs := proxyServiceWith(t, func(*findtest.Stand) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			service.WriteError(w, service.Errorf(service.Unavailable, "no task serves this name now"))
+		})
+	}, "/s/messages", "--", "sh", "-c", "echo ran")
+	want := "sealab proxy: the realm socket cannot describe the name /s/messages now: no task serves this name now\n"
+	if status != 1 || out != "" || errs != want {
+		t.Errorf("status %d, stdout %q, stderr %q, want %q", status, out, errs, want)
+	}
+}

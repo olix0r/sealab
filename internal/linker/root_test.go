@@ -181,9 +181,12 @@ func rootCallerOf(m *Realm) caller {
 func TestADownServiceIsAnErrorEntryAndTheOthersAreDescribed(t *testing.T) {
 	r := rootOf(t, map[string]http.Handler{
 		"a.A":    describing("a.A", ""),
-		"down.D": nil,
+		"down.D": http.NotFoundHandler(),
+		"gone.G": nil,
 		"z.Z":    describing("z.Z", ""),
 	}, nil)
+	// A server that does not answer has an entry, and a bind with no server
+	// has none.
 	if got := r.names(); !slices.Equal(got, []string{"a.A", "down.D", "z.Z"}) {
 		t.Fatalf("services %v", got)
 	}

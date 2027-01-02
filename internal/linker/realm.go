@@ -208,7 +208,13 @@ type found struct {
 	host   string
 	// message says why kind is paths.Unavailable.
 	message string
+	// stopped says that a daemon serves the path and is stopped.
+	stopped bool
 }
+
+// there reports whether a server is at the path: one that a listing has an
+// entry for, whether it answers or not.
+func (f found) there() bool { return f.kind == paths.Server || f.stopped }
 
 // find resolves the path of parts, as the realm's binds give it now.
 //
@@ -263,7 +269,7 @@ func (m *Realm) findNames(parts []string) (f found) {
 		}
 		to, at := l.leadToken(out.target)
 		if to == nil {
-			out.kind, out.used, out.below = at.kind, miss.used, miss.below
+			out.kind, out.used, out.below, out.stopped = at.kind, miss.used, miss.below, at.stopped
 			return out
 		}
 		if to.inSystem() {

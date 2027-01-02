@@ -39,13 +39,27 @@ type serviceFacts struct {
 }
 
 // factsOf reads what the lists in snap and Show of the realm say of name. A
-// realm that is removed is gone. With no realm the facts are those of the host.
+// realm that is removed is gone. With no realm the facts are those of the host,
+// and Show is asked only for a name that its list lacks.
 func (c *client) factsOf(ctx context.Context, snap *snapshot, realm, name string) (f serviceFacts, gone bool, err error) {
 	if realm == "" {
 		f.path, f.daemonWhy = "/", "d opens the task that serves a name that a realm holds"
 		for _, s := range snap.services {
 			if find.URL(s.name) == find.URL(name) {
 				f.held, f.protocol = true, s.protocol
+			}
+		}
+		if f.held {
+			return f, false, nil
+		}
+		// The list has no entry for a broken bind, and Show has.
+		var own realmShow
+		if err := c.sys(ctx, find.Realm, "Show", map[string]any{}, &own); err != nil {
+			return f, false, err
+		}
+		for _, s := range own.Services {
+			if find.URL(s.Name) == find.URL(name) {
+				f.held, f.protocol = true, s.Protocol
 			}
 		}
 		return f, false, nil

@@ -359,13 +359,6 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 			return service.Errorf(service.InvalidArgument, "a realm below holds the name %s, which would lead nowhere", to)
 		}
 	}
-	if moved, err := l.checkSetsBelowLocked(x, x, bound); err != nil {
-		// A move gets the words of the Bind that takes the name away.
-		if to, had := old.Own[moved]; had && to != own[moved] && l.heldBelow(x, moved) {
-			return l.errHeldBelow(x, moved)
-		}
-		return err
-	}
 	part := ""
 	if x != nil {
 		part = x.part
@@ -803,8 +796,9 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	if err != nil {
 		return change{}, service.Errorf(service.Internal, "a name of the realm cannot be resolved")
 	}
-	// A realm that is left with the one service and not the other, as by an
-	// earlier Linker, takes any Bind that does not make it so.
+	// A realm that is left with the one service and not the other, as by a
+	// change above or by an earlier Linker, takes any Bind that does not make
+	// it so.
 	if len(x.held.reached(VolumePath)) == 0 || len(x.held.reached(RealmPath)) > 0 {
 		if err := l.checkVolumeService(bound, x.id, x.held.up); err != nil {
 			return change{}, err
@@ -864,15 +858,11 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 			return change{}, err
 		}
 	}
-	// A path that a change only adds can make a server of a set too.
 	if ch.adds {
-		if _, err := l.checkSetsBelowLocked(x, b, ch.held[x].bound); err != nil {
-			return change{}, err
-		}
 		// An added bind above or below another changes where a path leads.
 		had := x.held.load().bound
 		if nested := nestedIn(had, rec.Services); len(nested) > 0 {
-			if err := l.hindered(x, b, l.reachingLocked(x, had, nested), waitingChange); err != nil {
+			if err := l.hindered(x, b, l.reachingLocked(x, had, nested, ch.held), waitingChange); err != nil {
 				return change{}, err
 			}
 		}
@@ -887,9 +877,6 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		return change{}, err
 	}
 	if err := l.followBelow(x, b, &ch); err != nil {
-		return change{}, err
-	}
-	if _, err := l.checkSetsBelowLocked(x, b, ch.held[x].bound); err != nil {
 		return change{}, err
 	}
 	return ch, nil
@@ -986,9 +973,11 @@ func nestedIn(had map[string]paths.Bind, next boundNames) []string {
 // path of added, the left sides that a change adds to x, which holds the binds
 // had. A realm below reaches one by a bind of a path at or above it, or by a
 // bind of a path below it. In each realm a longer bind takes its paths from a
-// shorter one. A realm that is being removed counts as one that reaches it. The
-// caller holds l.mu.
-func (l *Linker) reachingLocked(x *child, had map[string]paths.Bind, added []string) func(*child) bool {
+// shorter one. A realm that is being removed counts as one that reaches it.
+//
+// A realm reaches the change too when a path of it takes a bind that the change,
+// which makes the held sets next, puts below a server. The caller holds l.mu.
+func (l *Linker) reachingLocked(x *child, had map[string]paths.Bind, added []string, next map[*child]*held) func(*child) bool {
 	// reached holds the paths of each realm that lead to one of added.
 	reached := map[*child][]string{x: added}
 	spared := map[*child]bool{}
@@ -1020,7 +1009,25 @@ func (l *Linker) reachingLocked(x *child, had map[string]paths.Bind, added []str
 		reached[d] = out
 		spared[d] = len(out) == 0
 	}
-	return func(r *child) bool { return !spared[r] }
+	p := &proposal{l: l, changed: map[*heldSet]*held{}}
+	for c, h := range next {
+		p.changed[c.held] = h
+	}
+	// hindered asks of a realm once for each task and daemon there.
+	walked := map[*child]bool{}
+	return func(r *child) bool {
+		if !spared[r] {
+			return true
+		}
+		out, ok := walked[r]
+		if !ok {
+			out = p.hidesOnWay(r.held) && p.takes(r, func(s *heldSet, left string, was, _ paths.Bind) bool {
+				return len(was.Right.Parts()) > 0 && p.hides(s, left)
+			})
+			walked[r] = out
+		}
+		return out
+	}
 }
 
 // takenBelow reports whether a bind of bound with a left side below above takes
@@ -1141,91 +1148,6 @@ func (l *Linker) lostBelow(x *child, old, next map[string]paths.Bind) (string, b
 	return "", false
 }
 
-// checkSetsBelowLocked refuses a change that gives x, or the root for a nil x,
-// the binds next, and so leaves a bind of a realm below that leads nowhere. It
-// makes a server of a set above the left side or the right side of the bind,
-// which New would refuse, or, in a realm, moves or takes a bind from under the
-// right side. Then took is the left side of the bind of x that the path took
-// before the change. The root's names go all the same: see planOwn. A path that
-// led nowhere before the change, as below a set that gained a server, refuses no
-// change. A change that gives a realm below the volume service and not the realm
-// service is refused too: see checkVolumeService. b is the base of the caller.
-// The caller holds l.mu.
-func (l *Linker) checkSetsBelowLocked(x, b *child, next map[string]paths.Bind) (took string, err error) {
-	id, up := RootRealm, (*heldSet)(nil)
-	if x != nil {
-		id, up = x.id, x.held.up
-	}
-	// sets holds what x and each realm below are to hold, each with the one
-	// above it.
-	sets := map[*child]*heldSet{x: l.proposedSet(next, id, up)}
-	for _, d := range l.realmsBelow(x) {
-		source, ok := sets[d.parent]
-		if !ok {
-			continue
-		}
-		sets[d] = newHeldSet(d.held.load().bound, heldWords{}).of(d.id, source)
-		// A realm that is so already refuses no change.
-		if len(d.held.reached(VolumePath)) == 0 || len(d.held.reached(RealmPath)) > 0 {
-			var e *service.Error
-			if errors.As(l.checkVolumeService(d.held.load().bound, d.id, source), &e) {
-				return "", service.Errorf(e.Code, "the realm %s below: %s", d.nameFrom(b), e.Message)
-			}
-		}
-		for _, key := range d.held.load().names {
-			if above, made := l.makesServerAboveLocked(d.held, sets[d], key); made {
-				return "", wouldLose(d, b, fmt.Errorf("its bind of /%s is below /%s, which leads to a server", key, above))
-			}
-		}
-		now := l.heldSetOf(d.parent)
-		for _, name := range d.rec.Services.names() {
-			to := d.rec.Services[name]
-			if isLocal(to) {
-				continue
-			}
-			if above, made := l.makesServerAboveLocked(now, source, to); made {
-				return "", wouldLose(d, b, fmt.Errorf("its name /%s is bound to /%s, which is below /%s, which leads to a server", name, to, above))
-			}
-			if belowSystem(source, to) && !belowSystem(now, to) {
-				return "", wouldLose(d, b, fmt.Errorf("its name /%s is bound to /%s, which is below a service of the system", name, to))
-			}
-			if x != nil && l.leadsLocked(now, to) && !l.leadsLocked(source, to) {
-				if s, ok := now.tree().route(to).step(x.path.Depth()); ok {
-					took = strings.Join(s.Bind.Left.Parts(), "/")
-				}
-				return took, wouldLose(d, b, errNotHeldBySource(name, to))
-			}
-		}
-	}
-	return "", nil
-}
-
-// makesServerAboveLocked returns a path above key that leads to a server with
-// the held set next of a realm, when the change from now to next makes it: no
-// path above key leads to a server with now, and key does not take a bind that
-// is below one. The caller holds l.mu.
-func (l *Linker) makesServerAboveLocked(now, next *heldSet, key string) (string, bool) {
-	above, server := l.serverAboveLocked(next, next.load().bound, key)
-	if !server {
-		return "", false
-	}
-	if _, before := l.serverAboveLocked(now, now.load().bound, key); before {
-		return "", false
-	}
-	_, _, _, hidden := l.hiddenLocked(now.tree().route(key))
-	return above, !hidden
-}
-
-// leadsLocked reports whether the path key of the realm of h leads to a server
-// or to a set. A bind that is below a server leads to neither. It asks of the path itself: a source holds each path below a set,
-// and lends one that leads nowhere. The caller holds l.mu.
-func (l *Linker) leadsLocked(h *heldSet, key string) bool {
-	if _, _, _, hidden := l.hiddenLocked(h.tree().route(key)); hidden {
-		return false
-	}
-	return l.serverAtLocked(h, key) || l.listLocked(h, strings.Split(key, "/")).set
-}
-
 // errNotHeldBySource is why a realm cannot hold its name, whose right side to
 // its source does not hold.
 func errNotHeldBySource(name, to string) error {
@@ -1296,10 +1218,11 @@ func (l *Linker) daemonBelow(x *child, in func(realm *child) bool) *child {
 // followBelow resolves each realm below x again, parents first, against the
 // held set that the change gives its realm above, and adds the new held sets
 // to ch. It stores none. A realm that is being made is in l.launching, not in
-// l.realms, and follows as a realm that has entered does. A realm below that
-// would hold a name, an image, a network, a device or a volume that leads
-// nowhere, or a bind of its tethers that gives no path, refuses the
-// change. The caller holds l.mu.
+// l.realms, and follows as a realm that has entered does. A realm below whose
+// source would not hold the right side of a bind of it, as a restore needs,
+// or that would hold an image, a network, a device or a volume that leads
+// nowhere, or a bind of its tethers that gives no path, refuses the change. A
+// bind of it can lead nowhere after the change. The caller holds l.mu.
 func (l *Linker) followBelow(x, b *child, ch *change) error {
 	for _, d := range l.realmsBelow(x) {
 		source, ok := ch.held[d.parent]

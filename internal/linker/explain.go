@@ -21,6 +21,10 @@ const (
 	endAbove = "above"
 )
 
+// StoppedReason ends the reason of Explain for a path of a stopped daemon. A
+// bind to such a daemon is not broken.
+const StoppedReason = " is stopped"
+
 type explainInput struct {
 	Path  string `json:"path" jsonschema:"The path to explain: a given path of the realm, such as /s/messages, or a local path from it, such as ./guard/budget."`
 	Realm string `json:"realm,omitempty" jsonschema:"The realm whose path it is: a realm that the caller made, as the caller writes its name, or its id. When absent, the caller's own realm, or for the host the root."`
@@ -250,7 +254,7 @@ func (l *Linker) explainLead(out *explainOutput, b *child, at lead, to string) {
 			out.Reason = "the daemon has no task that runs"
 		}
 	case at.stopped:
-		out.End, out.Reason = endUnavailable, "the daemon at "+to+" is stopped"
+		out.End, out.Reason = endUnavailable, "the daemon at "+to+StoppedReason
 	case at.set:
 		out.End = endSet
 	case at.kind == paths.Unavailable:

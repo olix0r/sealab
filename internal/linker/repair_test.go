@@ -82,10 +82,10 @@ func TestNewReadsTheLongestBindAboveAPath(t *testing.T) {
 	}
 }
 
-// A Bind that turns a set into a server strands a realm below that holds a path
-// of the set, whether the maker of the realm or the realm itself makes it. A set
-// that gained a server with no change of a bind refuses no change.
-func TestABindMakesNoServerOfASetAboveAPathThatARealmBelowHolds(t *testing.T) {
+// A Bind that turns a set into a server is taken, above a realm below that holds
+// a path of the set, whether the maker of the realm or the realm itself makes
+// it. A set that gained a server with no change of a bind refuses no change.
+func TestABindThatMakesAServerOfASetAboveAPathThatARealmBelowHoldsIsTaken(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	f.realms(t, "svc", "svc/x")
@@ -98,32 +98,26 @@ func TestABindMakesNoServerOfASetAboveAPathThatARealmBelowHolds(t *testing.T) {
 	o := f.taskIn(t, "o")
 	callOK(t, o, realmSvc+"/Bind", `{"bind":{"/n":"./r"}}`)
 	callOK(t, o, realmSvc+"/New", `{"name":"j","bind":["/n/s"]}`)
-	refused := func(a answer, what string) {
-		t.Helper()
-		wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
-		if !strings.Contains(string(a.body), what) {
-			t.Errorf("the refusal is %s", a.body)
-		}
-	}
-	refused(mustCall(t, o, "POST", realmSvc+"/Bind", `{"bind":{"/n":"./r/s"},"exact":true}`), "below /n, which leads to a server")
+	callOK(t, o, realmSvc+"/Bind", `{"bind":{"/n":"./r/s"},"exact":true}`)
 	// A maker's change waits for the tasks and the daemons of the realm.
 	for _, d := range callOK(t, root, taskSvc+"/List", `{"realm":"o"}`)["tasks"].([]any) {
 		mustCall(t, root, "POST", taskSvc+"/Stop", `{"realm":"o","task":"`+d.(map[string]any)["id"].(string)+`"}`)
 	}
 	callOK(t, root, taskSvc+"/StopDaemon", `{"realm":"o/r","daemon":"s"}`)
-	refused(mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"o","bind":{"/m":"./svc/s"}}`), "below /m, which leads to a server")
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"o","bind":{"/m":"./svc/s"}}`)
 	// A daemon x takes the name of the realm x, so /q leads to a server now.
 	callOK(t, root, realmSvc+"/Remove", `{"realm":"svc/x"}`)
 	f.daemonIn(t, "svc", "x", "x")
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"o","bind":{`+given+`},"images":{"img":"img"},"exact":true}`)
 }
 
-// A Bind that only adds a path is refused too, when it makes a server of a set
-// above a path that a realm below holds.
-func TestAnAddedBindMakesNoServerOfASetAboveAPathThatARealmBelowHolds(t *testing.T) {
-	for _, c := range []struct{ name, held, daemon, bind, above, path string }{
-		{"a local right side", "/m/x/s", "svc/x", `"/m/x":"./r/s"`, "/m/x", "/m/x/s/Call"},
-		{"a service of the system", "/m/a/b/t", "svc/a/b", `"/m/a":"/test.A"`, "/m/a", "/m/a/b/t/Call"},
+// A Bind that only adds a path waits for a task that reaches the path, when it
+// makes a server of a set above a path that a realm below holds. With no task it
+// is taken, and the path then goes on below that server.
+func TestAnAddedBindThatMakesAServerAboveAPathOfARealmBelowWaitsForItsTasks(t *testing.T) {
+	for _, c := range []struct{ name, held, daemon, bind, path, then string }{
+		{"a local right side", "/m/x/s", "svc/x", `"/m/x":"./r/s"`, "/m/x/s/Call", "o/r /s/s/Call"},
+		{"a service of the system", "/m/a/b/t", "svc/a/b", `"/m/a":"/test.A"`, "/m/a/b/t/Call", `{"service":"test.A","path":"/test.A/b/t/Call"}`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newServeFixture(t)
@@ -144,11 +138,13 @@ func TestAnAddedBindMakesNoServerOfASetAboveAPathThatARealmBelowHolds(t *testing
 			}
 			a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"o","bind":{`+bind+`}}`)
 			wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
-			if !strings.Contains(string(a.body), "below "+c.above+", which leads to a server") {
+			if !strings.Contains(string(a.body), "is taken while a task runs") {
 				t.Errorf("the refusal is %s", a.body)
 			}
 			wantCodeOf(t, mustCall(t, k, "POST", c.path, `{}`), http.StatusOK, "")
-			newNamed(t, root, `{"name":"o/j","bind":["`+c.held+`"]}`)
+			stopAll(t, root, "o/k")
+			callOK(t, root, realmSvc+"/Bind", `{"realm":"o","bind":{`+bind+`}}`)
+			reaches(t, f.taskIn(t, "o/k"), c.path, c.then)
 		})
 	}
 }

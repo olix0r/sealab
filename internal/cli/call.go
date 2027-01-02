@@ -224,10 +224,11 @@ func (c *client) callFor(timeout time.Duration, svc, endpoint string, in, out an
 }
 
 // holds reports whether the caller, whose list is r, holds the service of the
-// system s. A path that serves s is held.
+// system s. A path that serves s is held. So is a path that answers unavailable:
+// it can be a broken bind, which has no entry in the list.
 func (c *client) holds(r *rootInfo, s find.Service) bool {
 	serves, err := c.serves(s)
-	return err == nil && serves || r.holds(s.Path)
+	return serves || isCode(err, "unavailable") || r.holds(s.Path)
 }
 
 // lacks returns the refusal of a realm that does not hold svc, one of the

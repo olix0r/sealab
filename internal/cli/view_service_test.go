@@ -2,12 +2,18 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 
+	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // view service --open opens a pane for the name, with the id of the realm that
@@ -113,5 +119,46 @@ func TestViewServiceJSONPrintsTheCalls(t *testing.T) {
 	code, out, _ = h.run("view", "service", "--json", "--realm", "team", "nothere")
 	if code != 1 || !strings.HasPrefix(errorLine(out), "sealab: not_found: ") {
 		t.Errorf("a name that the realm lacks: exit %d, stdout %q", code, out)
+	}
+}
+
+// The list of the host has no entry for a broken bind, and the view of its name
+// opens all the same.
+func TestViewServiceOpensABrokenBindOfTheRoot(t *testing.T) {
+	withProgram(t)
+	h, _ := servedHost(t)
+	h.must(t, "realm", "bind", "--bind", "/bot=./team/inbox")
+	h.must(t, "realm", "remove", "team")
+	s := rextest.New(t, "")
+	code, _, errb := inRex(h.root, s, "view", "service", "--open", "right", "/bot")
+	if code != 0 {
+		t.Errorf("view service /bot: exit %d, stderr %q", code, errb)
+	}
+}
+
+// The facts of a name of the host are those of Show too, which alone holds a
+// broken bind: the view reads its calls in place of a refusal.
+func TestViewServiceJSONAnswersForABrokenBindOfTheRoot(t *testing.T) {
+	h := startTestHost(t, true)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	go service.ServeAt(ctx, h.telemetry, service.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			io.WriteString(w, `{"service":"telemetry/read","protocol":"`+readapi.Protocol+`","description":"The read service of the tests.","endpoints":[]}`)
+			return
+		}
+		// Follow answers with lines, of which there are none, and Calls with one
+		// object.
+		if strings.HasSuffix(r.URL.Path, "/Calls") {
+			io.WriteString(w, `{}`)
+		}
+	})), linker.TelemetryWritePath, linker.TelemetryReadPath)
+	waitForSocket(t, "unixpacket", h.telemetry)
+	h.must(t, "realm", "new", "team")
+	h.must(t, "realm", "bind", "--bind", "/bot=./team")
+	h.must(t, "realm", "remove", "team")
+	want := `{"service":"bot","calls":[]}` + "\n"
+	if code, out, errb := h.sealab("view", "service", "/bot", "--json"); code != 0 || out != want || errb != "" {
+		t.Errorf("view service /bot --json: exit %d, stdout %q, want %q, stderr %q", code, out, want, errb)
 	}
 }

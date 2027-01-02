@@ -146,3 +146,47 @@ func TestRealmShowOnTheHostMarksANameThatDoesNotAnswer(t *testing.T) {
 	h.must(t, "realm", "remove", "team")
 	wantLines(t, "realm show on the host", h.must(t, "realm", "show"), `/bot +does not answer +\./team/inbox`)
 }
+
+// realm show NAME marks a broken bind that leads to no name of the caller's.
+func TestRealmShowMarksABrokenBindThatLeadsToNoNameOfTheCaller(t *testing.T) {
+	h, _ := servedHost(t)
+	h.must(t, "realm", "new", "box")
+	h.must(t, "realm", "new", "box/g")
+	h.must(t, "realm", "bind", "box", "--bind", "/svc=./g")
+	h.must(t, "realm", "new", "box/a", "--bind", "/git=/svc/git")
+	wantLines(t, "realm show box/a", h.must(t, "realm", "show", "box/a"), `/git +does not answer +\S+`)
+}
+
+// hiddenBindHost has box/a, whose bind /s/more is below /s, which leads to a
+// server since box moved /svc there.
+func hiddenBindHost(t *testing.T) *testHost {
+	t.Helper()
+	h, _ := servedHost(t)
+	h.must(t, "realm", "bind", "--bind", "/set=./team")
+	h.must(t, "realm", "new", "box", "--bind", "/svc=/set", "--bind", "/dir=/set")
+	h.must(t, "realm", "new", "box/a", "--bind", "/s=/svc", "--bind", "/s/more=/dir/inbox")
+	h.must(t, "realm", "bind", "box", "--bind", "/svc=/set/inbox")
+	return h
+}
+
+// realm show NAME marks a bind that is below a server, though the name that it
+// leads to answers.
+func TestRealmShowMarksABindThatIsBelowAServer(t *testing.T) {
+	h := hiddenBindHost(t)
+	out := h.must(t, "realm", "show", "box/a")
+	wantLines(t, "realm show box/a", out, `/s/more +does not answer +\S+`, `/s +x.example/inbox/v1 +\S+`)
+}
+
+// service list --realm has no entry for a broken bind, as List of /sys/service
+// in the realm has none. A stopped daemon keeps its entry.
+func TestServiceListOfARealmLeavesOutABrokenBind(t *testing.T) {
+	h := hiddenBindHost(t)
+	out := h.must(t, "service", "list", "--realm", "box/a")
+	wantLines(t, "service list --realm box/a", out, `/s +x.example/inbox/v1 +Say`)
+	wantAbsent(t, "service list --realm box/a", out, "/s/more")
+	wantAbsent(t, "service list --realm box/a --json", h.must(t, "service", "list", "--realm", "box/a", "--json"), "/s/more")
+	h.must(t, "daemon", "stop", "inbox", "--realm", "team")
+	out = h.must(t, "service", "list", "--realm", "box/a")
+	wantLines(t, "service list --realm box/a with a stopped daemon", out, `/s +does not answer: .*`)
+	wantAbsent(t, "service list --realm box/a with a stopped daemon", out, "/s/more")
+}

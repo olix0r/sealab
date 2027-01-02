@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"tangled.org/olix0r.net/sealab/internal/find"
+	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/printable"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 )
@@ -815,6 +816,23 @@ func realmShow(c *client, a *args) error {
 // notAnswering is the cell of show for a name whose description cannot be read.
 const notAnswering = "does not answer"
 
+// markNowhere marks in down the name that Explain says leads nowhere: of realm,
+// or with "" of the caller's own realm. A list of /sys/service has no entry for
+// such a broken bind.
+func (c *client) markNowhere(realm, name string, down map[string]string) {
+	if _, nowhere := c.nowhere(realm, name); nowhere {
+		down[name] = notAnswering
+	}
+}
+
+// nowhere reports whether Explain says that name leads nowhere, of realm, or
+// with "" of the caller's own realm, and returns the reason.
+func (c *client) nowhere(realm, name string) (reason string, ok bool) {
+	var way explainOut
+	_, err := c.call(realmService, "Explain", map[string]string{"realm": realm, "path": name}, &way)
+	return way.Reason, err == nil && (way.End == "unavailable" || way.End == "not_found")
+}
+
 // showRealm is the realmCall of show.
 func (c *client) showRealm(name string) ([]byte, func(io.Writer) error, error) {
 	var out realmOut
@@ -830,6 +848,10 @@ func (c *client) showRealm(name string) ([]byte, func(io.Writer) error, error) {
 			for _, n := range out.Services {
 				// A name that leads to no name of the caller's was not tried.
 				if n.To == "" {
+					// The source says of a served name that nothing serves it.
+					if n.Protocol == "" && n.Source != linker.NothingServes {
+						c.markNowhere(name, n.Name, down)
+					}
 					continue
 				}
 				switch e := r.entry(n.To); {
@@ -845,6 +867,11 @@ func (c *client) showRealm(name string) ([]byte, func(io.Writer) error, error) {
 					}
 				default:
 					down[n.Name] = notAnswering
+				}
+				// A bind that is below a server leads nowhere, though the
+				// name that it leads to answers.
+				if down[n.Name] == "" {
+					c.markNowhere(name, n.Name, down)
 				}
 			}
 		}
@@ -877,7 +904,14 @@ func (c *client) showOwn() error {
 		if err != nil {
 			return err
 		}
-		return c.print(answer, func(w io.Writer) error { return printRealm(w, &out, true, down) })
+		return c.print(answer, func(w io.Writer) error {
+			for _, n := range out.Services {
+				if n.Protocol == "" {
+					c.markNowhere("", n.Name, down)
+				}
+			}
+			return printRealm(w, &out, true, down)
+		})
 	}
 	out := realmOut{Name: r.Realm.Name, Task: r.Realm.Task, MemoryMax: r.Realm.MemoryMax, ProcessesMax: r.Realm.ProcessesMax, CPUMax: r.Realm.CPUMax, LiveMax: r.Realm.LiveMax, Sandbox: r.Realm.Sandbox, Services: []nameOut{}, Images: r.Images, Networks: r.Networks, Devices: r.Devices, Tethers: r.Tethers, Volumes: r.Volumes, Owned: r.Realm.Owned}
 	for _, s := range r.Services {

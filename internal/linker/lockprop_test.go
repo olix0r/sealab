@@ -15,7 +15,9 @@ import (
 // realm whose daemon is stopped, and a task above it makes random calls. After
 // each call that answers 200, every path below each name that the locked realm
 // holds ends where it did, and the realm has the volumes, images, environment,
-// networks, devices, tethers and sandbox that it had.
+// networks, devices, tethers and sandbox that it had. A path that leads to no
+// server because a bind of it is below one is no longer where it was, and a word
+// starts the image of an id: two words of the root have one name and two ids.
 
 // lockSuffixes are all the paths of up to three parts that a probe puts below
 // a held name. The parts are those that the random binds use.
@@ -46,8 +48,13 @@ func (f *lockFixture) lockedView(realm string) []string {
 	var out []string
 	for _, name := range h.names {
 		for _, s := range lockSuffixes {
-			out = append(out, fmt.Sprintf("/%s%s ends at %q", name, s, tree.route(name+s).target()))
+			way := tree.route(name + s)
+			_, _, _, hidden := f.l.hiddenLocked(way)
+			out = append(out, fmt.Sprintf("/%s%s ends at %q, below a server: %t", name, s, way.target(), hidden))
 		}
+	}
+	for _, word := range slices.Sorted(maps.Keys(c.rec.Images)) {
+		out = append(out, fmt.Sprintf("the word %s starts %s", word, f.l.rootRec.Checked[imageKey(c, word, nil, nil)].ID))
 	}
 	return append(out,
 		fmt.Sprint("volumes ", h.volumes),
@@ -83,7 +90,15 @@ func lockCase(t *testing.T, f *lockFixture, r *rand.Rand) []lockCall {
 		callOK(t, f.task, "/sys/realm/New", body)
 	}
 	giveRoot(t, f.root, `"tethers":{"/t":"out t","/o":"out o"},"networks":{"lan":"`+inet+`","wan":"pasta"},"devices":{"card":"`+gpu+`","aux":"nvidia.com/gpu=1"}`)
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"top",`+heldAbove+`}`)
+	const dev = "localhost/dev:dev"
+	giveRoot(t, f.root, `"images":{"a":"`+dev+`","same":"`+dev+`"}`)
+	f.fr.tag(dev, movedID)
+	giveRoot(t, f.root, `"images":{"b":"`+dev+`"}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"top","images":{"a":"a","b":"b","same":"same"},`+heldAbove+`}`)
+	// A server below /in, which keeps its path while its daemon is stopped.
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"top/good","images":{"img":"img"}}`)
+	callOK(t, f.root, taskSvc+"/NewDaemon", `{"name":"srv","realm":"top/good","image":"img","serve":["x"]}`)
+	callOK(t, f.root, taskSvc+"/StopDaemon", `{"daemon":"srv","realm":"top/good"}`)
 	mk(`{"name":"good/sub"}`)
 	mk(`{"name":"good/a"}`)
 	callOK(t, f.task, "/sys/realm/Bind", `{"bind":{"/in":"./good","/out":"./evil"}}`)
@@ -91,15 +106,22 @@ func lockCase(t *testing.T, f *lockFixture, r *rand.Rand) []lockCall {
 	if r.IntN(2) == 0 {
 		up[pick("/n/a", "/n/sub")] = pick("./evil", "/out")
 	}
-	mk(`{"name":"up",` + heldBelow + `,"images":{"img":"img","other":"evil"},"volumes":["data:data"],"bind":` + binds(up) + `}`)
+	mk(`{"name":"up",` + heldBelow + `,"images":{"img":"a","other":"evil","b":"b","same":"same"},"volumes":["data:data"],"bind":` + binds(up) + `}`)
 	mid := map[string]string{"/in": "/in", "/out": "/out", "/n": "/n"}
-	if r.IntN(3) == 0 {
-		mid[pick("/n/a", "/n/sub")] = pick("/in", "/out")
+	longer := ""
+	if r.IntN(2) == 0 {
+		longer = pick("/n/a", "/n/sub")
+		mid[longer] = pick("/in", "/out")
 	}
-	mk(`{"name":"up/mid",` + heldBelow + `,"images":{"img":"img","other":"other"},"volumes":["data/sub:data"],"bind":` + binds(mid) + `}`)
+	mk(`{"name":"up/mid",` + heldBelow + `,"images":{"img":"img","other":"other","b":"b","same":"same"},"volumes":["data/sub:data"],"bind":` + binds(mid) + `}`)
 	git := map[string]string{"/n": "/n"}
 	if r.IntN(3) == 0 {
 		git["/k"] = pick("/n/a", "/n/sub", "/in")
+	}
+	// A realm that takes the longer bind alone takes nothing of the bind above
+	// it, which a change can make lead to a server.
+	if longer != "" && r.IntN(2) == 0 {
+		git = map[string]string{"/k": longer}
 	}
 	mk(`{"name":"up/mid/git","tethers":{"/t":"/t"},"networks":{"net":"net"},"devices":{"card":"card"},"images":{"img":"img"},"volumes":["data:data"],"bind":` + binds(git) + `}`)
 	named := `{"daemon":"server","realm":"top/up/mid/git"}`
@@ -108,11 +130,13 @@ func lockCase(t *testing.T, f *lockFixture, r *rand.Rand) []lockCall {
 
 	realm := func() string { return pick("up", "up/mid") }
 	path := func() string { return pick("/n", "/n/a", "/n/sub", "/n/a/x", "/in", "/in/a", "/out") }
-	source := func() string { return pick("/in", "/out", "/in/a", "/out/x", "/n", "/n/sub", "./good", "./evil") }
+	source := func() string {
+		return pick("/in", "/out", "/in/a", "/in/x", "/out/x", "/n", "/n/sub", "./good", "./good/x", "./evil")
+	}
 	calls := make([]lockCall, 16)
 	for i := range calls {
 		c := lockCall{path: "/sys/realm/Bind"}
-		switch r.IntN(13) {
+		switch r.IntN(14) {
 		case 0, 1, 2:
 			c.body = fmt.Sprintf(`{"realm":%q,"bind":{%q:%q}}`, realm(), path(), source())
 		case 3, 4:
@@ -121,7 +145,7 @@ func lockCase(t *testing.T, f *lockFixture, r *rand.Rand) []lockCall {
 			// The caller's own inward names.
 			c.body = pick(`{"unbind":{"bind":["/in"]}}`, `{"bind":{"/in":"./evil"},"exact":true}`, `{"bind":{"/in":"./good","/out":"./evil"},"exact":true}`, `{"bind":{"/spare":"./evil"}}`)
 		case 6:
-			c.body = fmt.Sprintf(`{"realm":%q,"images":{%q:%q}}`, realm(), pick("img", "other", "new"), pick("img", "other"))
+			c.body = fmt.Sprintf(`{"realm":%q,"images":{%q:%q}}`, realm(), pick("img", "other", "new"), pick("img", "other", "b", "same"))
 		case 7:
 			c.body = fmt.Sprintf(`{"realm":%q,"volumes":[%q],"env":{"A":%q}}`, realm(), pick("data:data", "data/sub:data", "data/other:data", "data:data:ro"), pick("b", "c"))
 		case 8:
@@ -135,6 +159,9 @@ func lockCase(t *testing.T, f *lockFixture, r *rand.Rand) []lockCall {
 			c.body = fmt.Sprintf(`{"realm":%q,%s}`, realm(), pick(`"networks":{"net":"other"}`, `"networks":{"new":"net"}`, `"unbind":{"networks":["net"]}`, `"unbind":{"networks":["other"]}`))
 		case 12:
 			c.body = fmt.Sprintf(`{"realm":%q,%s}`, realm(), pick(`"devices":{"card":"other"}`, `"devices":{"new":"card"}`, `"unbind":{"devices":["card"]}`, `"unbind":{"devices":["other"]}`))
+		case 13:
+			// The bind above makes a path lead to the server.
+			c.body = fmt.Sprintf(`{"realm":%q,"bind":{"/n":%q}}`, realm(), pick("/in/x", "./good/x"))
 		}
 		calls[i] = c
 	}

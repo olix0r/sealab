@@ -601,28 +601,27 @@ func TestUnbindKeepsABindThatAHeldRealmBelowHolds(t *testing.T) {
 }
 
 // A change of a realm above that gives a realm below the volume service and no
-// realm service is refused: by a removal, by a Bind that replaces a source, and
-// by a Bind that only adds a name. /team is a set: the root's name for a realm.
-func TestAChangeAboveDoesNotGiveARealmBelowTheVolumeServiceAlone(t *testing.T) {
+// realm service is taken, by a removal, by a Bind that replaces a source, and by
+// a Bind that only adds a name, and a restart restores that realm. /team is a
+// set: the root's name for a realm.
+func TestAChangeAboveMayGiveARealmBelowTheVolumeServiceAlone(t *testing.T) {
 	for _, tc := range []struct{ name, top, low, members string }{
 		{"unbind", `{"/p":"/sys","/p/volume":"/` + serviceA + `"}`, `{"/v":"/p/volume"}`, `"unbind":{"bind":["/p/volume"]}`},
 		{"replace", `{"/r":"/sys/realm","/p":"/team","/p/vol":"/` + serviceA + `"}`, `{"/q":"/p"}`, `"bind":{"/p/vol":"/sys/volume"}`},
 		{"add", `{"/r":"/sys/realm","/p":"/team"}`, `{"/q":"/p"}`, `"bind":{"/p/vol":"/sys/volume"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			l, _ := newTestLinker(t, newFakeRunner(), nil)
+			fr := newFakeRunner()
+			l, _ := newTestLinker(t, fr, nil)
 			root := rootCaller(l)
 			newNamed(t, root, `{"name":"team"}`)
 			callOK(t, root, realmSvc+"/Bind", `{"bind":{"/team":"./team"}}`)
-			top := newNamed(t, root, `{"name":"top","bind":`+tc.top+`}`)
+			newNamed(t, root, `{"name":"top","bind":`+tc.top+`}`)
 			newNamed(t, root, `{"name":"top/low","bind":`+tc.low+`}`)
-			kept := readRecordMap(t, l, top)
-			a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top",`+tc.members+`}`)
-			wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
-			wantSays(t, messageOf(a), "top/low", "volume service")
-			if got := readRecordMap(t, l, top); !jsonEqual(got, kept) {
-				t.Errorf("a refused call left the record %v, want %v", got, kept)
-			}
+			callOK(t, root, realmSvc+"/Bind", `{"realm":"top",`+tc.members+`}`)
+			l2 := relink(t, fr, l, nil)
+			wantNoneHeld(t, l2)
+			callOK(t, rootCaller(l2), realmSvc+"/Show", `{"realm":"top/low"}`)
 		})
 	}
 }

@@ -929,6 +929,7 @@ On a host where the Runner has `--sealab-image` set and provides a bundle, the p
 Because the daemon starts a new task whenever the task ends, a service whose key does not exist yet serves at a later start.
 Run `sealab daemon stop --realm anthropic anthropic` to stop the service, and `sealab daemon start --realm anthropic anthropic` to start it.
 A realm with a stopped service gets `unavailable` from the Linker for each ask, and `/sys/service/List` lists the service with an error.
+A realm whose bind leads to no service at all gets `unavailable` too, and the list has no entry for it.
 
 To change a flag, remove the daemon and create it again.
 To point the service at a credential of another kind or at a stand-in provider on the host, pass the flags after `--`.

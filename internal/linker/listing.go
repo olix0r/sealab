@@ -150,16 +150,17 @@ func (s lister) list(key string) set {
 }
 
 // serverPaths returns the paths of a listing of the realm: each server that the
-// binds keys reach, and each bind that leads to nothing, sorted, at most
-// maxListed, and whether the list is cut.
+// binds keys reach, a stopped daemon included, sorted, at most maxListed, and
+// whether the list is cut. A broken bind, which leads to no server and no set
+// or is below a server, has no entry.
 func (s lister) serverPaths(keys []string) ([]string, bool) {
 	held := map[string]bool{}
 	for _, key := range keys {
 		held[key] = true
 	}
 	found := map[string]bool{}
-	var expand func(key string, bind bool)
-	expand = func(key string, bind bool) {
+	var expand func(key string)
+	expand = func(key string) {
 		if len(found) > maxListed || found[key] {
 			return
 		}
@@ -170,20 +171,18 @@ func (s lister) serverPaths(keys []string) ([]string, bool) {
 				for _, part := range in.parts {
 					// A bind below is an entry of its own.
 					if p := key + "/" + part; !held[p] {
-						expand(p, false)
+						expand(p)
 					}
 				}
 				return
 			}
 		}
-		// A path that goes on below a server is a bind of a lender, which
-		// the answer for the set lists too.
-		if bind || f.kind != paths.NotFound {
+		if f.there() {
 			found[key] = true
 		}
 	}
 	for _, key := range keys {
-		expand(key, true)
+		expand(key)
 	}
 	out := slices.Sorted(maps.Keys(found))
 	if len(out) > maxListed {
@@ -224,7 +223,7 @@ func (m *Realm) serveSet(w http.ResponseWriter, r *http.Request, s lister, key s
 		case s.list(p).set:
 			entries = append(entries, setEntry{Service: "/" + p, Set: true})
 			continue
-		case f.kind == paths.NotFound:
+		case !f.there():
 			continue
 		}
 		servers, at = append(servers, p), append(at, len(entries))

@@ -594,7 +594,14 @@ func viewService(c *client, a *args) error {
 		case err != nil:
 			return err
 		case !held(root.names()):
-			return failf("not_found", "the host holds no service %s; it holds %s", v.ID, orNothing(root.names()))
+			// The list has no entry for a broken bind, and Show has.
+			var own realmOut
+			if _, err := c.call(realmService, "Show", struct{}{}, &own); err != nil {
+				return err
+			}
+			if !held(namesOf(own.Services)) {
+				return failf("not_found", "the host holds no service %s; it holds %s", v.ID, orNothing(root.names()))
+			}
 		}
 		return showView(c, v, p)
 	}

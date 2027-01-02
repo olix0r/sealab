@@ -376,9 +376,9 @@ func (b boundNames) targets() boundNames {
 // checkVolumeService refuses the binds bound of the realm id below up when
 // they lead to VolumeService and none leads to RealmService: a realm owns its
 // volumes, and lends them to the realms that it makes. It reads where the
-// binds lead, by any path. A New and a change of the realm or of a realm above
-// run it, and a restore does not: a record from an earlier Linker can hold the
-// one and not the other, and that realm keeps its record.
+// binds lead, by any path. A New and a change of the realm run it. A change of
+// a realm above does not, and neither does a restore: a realm can hold the one
+// and not the other after either, and keeps its record.
 func (l *Linker) checkVolumeService(bound map[string]paths.Bind, id string, up *heldSet) error {
 	h := l.proposedSet(bound, id, up)
 	if at := h.reached(VolumePath); len(at) > 0 && len(h.reached(RealmPath)) == 0 {

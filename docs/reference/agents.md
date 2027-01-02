@@ -824,6 +824,7 @@ A kind whose client does not send a warm-up has no warm-up path.
      For an absent path, the line gives `sealab realm bind REALM --bind PATH=SOURCE`, where PATH is the kind's path.
      A bind of a held path to another server is refused while a task runs (and the proxy runs in a task of the realm), so when a service of another protocol holds the path, the line states that the path is held by a service of another protocol and instructs the maker to bind a service of the kind's protocol under another path and set the variable to it.
      When the read of the path gets an error of sealab's own, the line says that the proxy does not know what the realm holds there, with the Linker's message, and gives no bind command.
+     A path whose bind is broken gets such an error, `unavailable`: the line says that the proxy cannot describe the name now, and gives no bind command.
      Command lines always use `REALM` rather than the realm's actual name: `List` gives either the name from the host's root or only its last part, and a maker running as a task in the parent realm knows its child by that last part.
      The line describes the realm in words, adding "of the root" only when the realm name contains a `/`.
    - The kind is not required and its path is absent: the kind is not served, and the proxy prints nothing.

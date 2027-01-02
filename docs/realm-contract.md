@@ -293,6 +293,7 @@ A source lends a path below a set or a server that it holds whether something is
 So a bind with a wrong spelling is made, and a call answers `unavailable` below a set and the server's own answer below a server.
 The realm `sys` is the exception: it gains no name while the Linker runs, so a right side that leads into it and to no server and no set, such as `/sys/nope`, gets `not_found` at the bind, in each realm that holds the set.
 When the right side leads nowhere above the maker's own realm, `/sys/realm/Explain` of the path says that it leads to nothing or that the server gives no description of it, and `realm show` marks the name.
+`realm show NAME` marks a broken bind that ends below the maker too: such a name has no `to`, and the command asks `Explain` of it.
 When the right side leads above the maker, `Explain` ends at `above`, and `realm show` gives no reason: `--json` gives the right side in `given`.
 A path that it holds in none of these ways gets `not_found` at the bind.
 A local path on the right is read from the maker in `New`, and in a `Bind` that names a realm whose maker bound the left side to a local path.
@@ -311,15 +312,27 @@ A name that a daemon or a task serves with `local` is no bind, and does not coun
 A call that gives more, or that would give the realm more, gets `invalid_argument`.
 A realm whose record holds more is held.
 
-The Linker refuses a set of binds that breaks one of these rules:
+The Linker refuses a set of binds that breaks one of these rules.
+The rules hold for the realm that a call names; of them, rule 1 alone holds for each realm below it too ("A change of a realm").
 
 1. The source must hold each right side. One that it does not hold gets `not_found`, the same answer as a path that does not exist.
 2. Each left side is a path, and each right side that has a `/` is a path.
    Only a record can hold a right side with no `/`: a client that gives one is refused.
 3. A bind below a bind that leads to a server, or that goes on below one, is refused with `invalid_argument`.
 4. A set of binds that leads to the volume service of the root and not to the realm service of the root is refused with `invalid_argument`, by whatever paths it leads there ("The system's paths").
-   A change of a realm that would give a realm below it the volume service without the realm service is refused too.
-   A realm that is so already, as an earlier Linker could leave one, refuses no change of itself or of a realm above it for that.
+   A change of a realm above can leave a realm below with the volume service and without the realm service: such a realm makes volumes for itself, and lends them to no realm.
+   A realm that is so already, by such a change or as an earlier Linker could leave one, refuses no change of itself for that.
+
+A change of a realm can break a bind of a realm below it.
+A broken bind leads to no server and no set, or is below a server.
+A bind to a stopped daemon is not broken: the daemon is there.
+`/sys/service/List` gives a broken bind no entry, and neither does `/sys/service/Describe` of a set ("Requests").
+A call to its path answers `unavailable`.
+The bind keeps its path, so a call never goes to a shorter bind instead.
+A path that no bind names, below a set that lacks it, answers `not_found`.
+The path works again when something is there again, with no change of a bind.
+`/sys/realm/Show` by the maker gives the bind, and `/sys/realm/Explain` of the path gives the steps and the reason.
+A right side of a realm below that is then below a server is not broken: the ask reaches that server with the rest of the path.
 
 A part that starts with `sealab` is a part like any other, on either side.
 
@@ -344,7 +357,7 @@ An inward bind is a path of the realm bound to a local path that is read from th
 The path can go on below a served name.
 With no `REALM`, the last realm is the realm itself.
 A local path reads no bind, so a bind whose local path lands on a bind, where no daemon, task or realm of that name is, leads to nothing.
-The bind stays as it is written, an ask of it answers `unavailable`, the listing gives its entry an `error`, and each restore logs one line with the realm, the left side and the bind that the path met.
+The bind stays as it is written, an ask of it answers `unavailable`, the listing has no entry for it, and each restore logs one line with the realm, the left side and the bind that the path met.
 A record can hold an inward bind written `REALM/.../NAME`, and it restores as `./REALM/.../NAME`.
 A record also holds an inward bind with the empty target: a served name that nothing serves now ("A daemon").
 A restore checks the form of a target alone: it refuses one that is neither empty nor a path, and holds the realm.
@@ -893,18 +906,18 @@ A change does not end a connection that the Linker handed to a server: the clien
   A call that adds one is refused while a task runs or starts in the realm, or in a realm below that reaches the path.
   A realm below reaches the path by a bind of a path at, above or below it, through the binds of each realm between.
   In each of these realms a longer bind takes its paths from a shorter one, so a realm behind such a longer bind does not reach them.
+  A realm whose path takes a longer bind that the call puts below a server reaches the path too.
   The refusal and its message are those of the next point.
 - Any other call without `unbind` is refused with `invalid_argument` when a task runs or starts in the realm or in a realm below it.
   A task runs when it has not ended, or when it has ended in the Linker and the Runner's stop has not landed. A task starts while its `Run` or `Spawn` is in flight.
   The message names one such task by its id, by its label when it has one, and its realm as the caller writes it, or the daemon that it is a task of by its name. Nothing changes.
   A daemon with no task, as one that waits, does not hold the call, and a call that is taken reaches the next task of a daemon that starts after it.
 - A realm below follows. The Linker resolves the binds, the images, the networks, the devices, the tethers and the volumes of the realm, and then of each realm below it, parents first, against the set of its source after the change.
-  A realm below that would hold a bind, an image, a network, a device or a volume that leads nowhere, a bind of tethers that gives no path or more than 64 rules of tethers, or more parts than a realm holds, refuses the call with `invalid_argument`. The message names the realm below, as the caller writes it, and the reason. Nothing changes.
+  A realm below whose source would no longer hold the right side of a bind, or that would hold an image, a network, a device or a volume that leads nowhere, a bind of tethers that gives no path or more than 64 rules of tethers, or more parts than a realm holds, refuses the call with `invalid_argument`. The message names the realm below, as the caller writes it, and the reason. Nothing changes.
   The record of a realm below holds its binds, the words of images, networks and devices, the paths of the tethers and the volume names of its source, and is not written.
-  A change that makes a server of a set, above a path that a realm below holds, is refused in the same way, also a `Bind` with no `realm` that only replaces a bind.
-  A set that gained a server with no change of a bind refuses no change.
-  A change that moves a bind, or takes one away, is refused too when a path that a realm below holds leads to a server or a set before it, and to neither after it.
-  A source can lend a path below a set that leads to neither: such a path refuses no change.
+  The check of a bind reads the binds alone, as a restore needs: a change can break a bind of a realm below ("A realm's services").
+  This check refuses nothing for that, and the answer names no such realm.
+  The wait for tasks and the lock of a realm with a secret read such a bind when the change puts it below a server.
   A realm below that a `New` is making follows too.
   A realm directly below that is held does not follow. A change that takes away a volume, a word, a tether or a bind that it takes is refused with `invalid_argument`, but for a held realm whose record does not parse or holds the intent to remove, which refuses no change.
   A daemon or a task that is held keeps each word of an image, a network and a device that it names, but for one whose record says that the task ended, or holds the intent to remove, or does not parse, and for a task below a daemon or a task whose record is missing or does not parse.
@@ -915,6 +928,7 @@ A change does not end a connection that the Linker handed to a server: the clien
 - A `Bind` with no `realm` acts on the caller's own realm, or on the host on the root, and takes only `bind` and `exact`, and on the host `images`, `networks`, `devices` and `tethers` too ("The words of the root", "A realm's tethers").
   A call with `unbind` takes no other member ("A removal from a realm").
   A call from a task that does not hold `/sys/realm` answers `not_found`.
+  Such a call waits for no task, so it can break a path that a running task of a realm below uses.
   A call that gives another member answers `invalid_argument`, and the message names the member.
 - Each bind of such a `Bind` has the form `/PATH=./REALM/.../NAME2`.
   With no `REALM`, as in `./NAME2`, the last realm is the caller's own.
@@ -935,7 +949,7 @@ A change does not end a connection that the Linker handed to a server: the clien
   A name that the call gives as the realm holds it stays, whether or not a daemon or a task serves its target now, and one that it gives with another target is bound to that target, which is checked as for a new name.
   An inward name of a realm with the empty target stays; one in a held record of the root goes.
   In a realm, a call that would take away a name that a realm directly below holds, or the last bind below a path that such a realm holds, answers `invalid_argument`, and nothing changes.
-  A call that moves a bind or takes one away gets the same answer when a path that a realm at any depth below holds then leads to no server and no set, where it led to one before.
+  A call that moves a bind is taken also when a path of a realm below then leads nowhere.
   A name of the root moves or goes also when a realm holds it: that realm keeps the name, which then answers `unavailable` until the root binds it again.
 - Such a `Bind` checks each source and writes `own` of the realm's record under one lock, as a maker's `Bind` writes its record, so a removal of the realm below or of its daemon, or the end of its task, comes wholly before or wholly after it.
   Each task of the realm holds the name at once, and a realm below holds it only when its maker lends it.
@@ -995,7 +1009,8 @@ A removal does not end a connection that the Linker handed to a server: the clie
   A held realm whose record does not parse refuses no call.
   A held realm whose record holds the intent to remove refuses no call either: the operator asked for its removal.
   A held daemon or task keeps the words that it names, and a held task the tethers that it started with, as "A change of a realm" says.
-- The other rules of a change of a realm hold too: a realm at any depth below that would lose something, the volume service without the realm service, and more than 64 rules of tethers in a realm refuse the call.
+- The other rules of a change of a realm hold too: a realm at any depth below that would lose something, and more than 64 rules of tethers in a realm refuse the call.
+  The volume service without the realm service refuses it for the realm that the call names.
 
 The call is refused with `invalid_argument` while something uses what it takes away, and the message names one user.
 
@@ -1427,7 +1442,7 @@ Each of these calls of a task gets `permission_denied`:
 - `Run`, `Spawn`, `NewDaemon` and `StartDaemon` in a locked realm;
 - `New` of a volume that a locked realm would own;
 - `New` or `Bind` of any realm that would lend it a volume that a locked realm has or owns, or a part of it, or a part around it;
-- `Bind` of a realm above a locked realm that changes what the locked realm holds, such as an image word, or which image a task of one of its words runs, or that adds, changes or takes away a bind that one of its names, or a path below one, takes on the way up, or that takes it out of `sandbox` or puts it under it.
+- `Bind` of a realm above a locked realm that changes what the locked realm holds, such as an image word, or which image a task of one of its words runs, or that adds, changes or takes away a bind that one of its names, or a path below one, takes on the way up, or that puts such a bind below a server, or that takes it out of `sandbox` or puts it under it.
 
 A realm that held a volume before the secret came keeps it, and can be bound again with the same volume.
 What a task made in the realm before the secret came stays: a daemon, a task, a realm below, a variable or an image word.
@@ -1619,7 +1634,7 @@ An earlier Linker read five names as paths of the system, and a record that it w
   A held realm counts, and the message marks it `(held)`, but one whose record does not parse or holds the intent to remove does not count.
   It gets `not_found` for a volume name that the host does not offer, or that the realm does not own, before it looks at the realms.
   For a volume that a realm owns, the Linker writes the record without the name first, in the step that checks the holders, and then the Runner removes the volume; a volume that it no longer holds counts as removed. A Runner that fails leaves the volume in podman with no name in the record, and the removal of the owner removes it.
-- The prose of `/sys/volume` names no service other than `/sys/realm`, which a realm holds with it, and gives no size and no content of a volume.
+- The prose of `/sys/volume` names no service other than `/sys/realm`, which a `New` or a `Bind` gives a realm with it ("A realm's services"), and gives no size and no content of a volume.
 - `/sys/version/Get` takes no input, and says which build runs.
   It changes nothing.
   It gives `version`, `commit`, `date`, `modified`, `platform` and `built_by` of the Linker, as `sealab version --json` gives those of a command: a version, commit or date that the build does not hold is absent.
@@ -1681,8 +1696,8 @@ The answer of `/sys/service/List` explains the realm in one call. It is a JSON o
 - `realm`: on the socket of a task, where the task is: `name`, the name of the realm that it is in, from the host down, such as `daftpunk/helper`, so that a task learns the name of each realm above its own and no id above its own realm; `task`, its own id; `memory_max`, `processes_max`, `cpu_max` and `live_max`, the limits that bind it, the least of every realm above it; `owned`, the names of the volumes that the realm that the task is in owns, sorted, absent when the realm owns none; `sandbox`, `true` when the realm is under `sandbox`, absent otherwise ("A realm under `sandbox`"). `processes_max`, `cpu_max` and `live_max` are absent when no realm above the task sets them. The host's socket has no `realm`.
 - `services`: a list with one entry for each server that the realm reaches, under the path that reaches it, sorted by path, byte for byte.
   A server that takes each path below its name is one entry.
-  A bind that leads to nothing gives an entry with an `error`.
-  So does a longer bind that is below a server, and `Show` gives no `protocol` for such a path.
+  A broken bind has no entry ("A realm's services"), and `Show` gives no `protocol` for its path.
+  A stopped daemon, and a server that does not answer, keep their entry with an `error`.
   For a bind that goes on below a server, the Linker asks the server for the description of the path that the bind leads to.
   A description gives the entry, with its `protocol`.
   A set gives an entry with `set`, and its entries come from the server alone.

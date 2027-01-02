@@ -418,6 +418,24 @@ func TestApplyChangesNothingWhenASourceIsMissing(t *testing.T) {
 	}
 }
 
+// A service of the system that the caller holds with a broken bind is no service
+// that the realm lacks: the call that needs it gives its own answer.
+func TestApplyLacksNoServiceThatItHoldsWithABrokenBind(t *testing.T) {
+	t.Parallel()
+	h := newTestHost(t)
+	h.must(t, "realm", "new", "top", "--bind", "/sys/service", "--bind", "/sys/realm", "--bind", "/t=/sys/task", "--bind", "/v=/sys/volume", "--image", "runs")
+	h.must(t, "realm", "new", "top/x", "--bind", "/sys/service", "--bind", "/sys/realm", "--bind", "/sys/task=/t", "--bind", "/sys/volume=/v", "--image", "runs")
+	h.must(t, "realm", "new", "g", "--image", "runs")
+	h.must(t, "daemon", "new", "gone", "--realm", "g", "--serve", "gone", "runs")
+	h.must(t, "realm", "bind", "--bind", "/gone=./g/gone")
+	h.must(t, "realm", "bind", "top", "--bind", "/t=/gone", "--bind", "/v=/gone")
+	h.must(t, "daemon", "remove", "gone", "--realm", "g")
+	w := front(t, h, h.task(t, "top/x"), "")
+	const text = `{` + protocolOf + `,"volumes":["vv"],"realms":{"a":{"images":{"base":"runs"},"daemons":{"d":{"image":"base"}}}}}`
+	w.wantApply(t, "broken /sys/task and /sys/volume", text, 3, "realm a: made\nvolume vv: missing\ndaemon a/d: missing\n",
+		"volume vv: unavailable: no task serves this name now", "daemon a/d: unavailable: no task serves this name now")
+}
+
 // An inward name whose path leads nowhere yet is reported, and so is the name
 // lent from it. The apply after the lower text makes both.
 func TestApplyOfANameTwoLevelsDown(t *testing.T) {

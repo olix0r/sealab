@@ -924,10 +924,15 @@ func rootCallerWith(l *Linker, h http.Header) caller {
 func socketOf(dir, id string) string { return filepath.Join(dir, id, "sealab.sock") }
 
 func socketCaller(socket string) caller {
+	return socketCallerWithin(socket, 10*time.Second)
+}
+
+// socketCallerWithin is socketCaller with the time limit of a call.
+func socketCallerWithin(socket string, limit time.Duration) caller {
 	return func(method, path, body string) (answer, error) {
 		// A realm that accepts and never answers fails a test, and does
 		// not hang it.
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
 		defer cancel()
 		if method != http.MethodGet {
 			return roundTrip(ctx, dialAt(socket), method, path, body, nil)

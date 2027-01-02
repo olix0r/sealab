@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"tangled.org/olix0r.net/sealab/internal/find"
+	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/printable"
 )
 
@@ -119,6 +120,13 @@ func serviceList(c *client, a *args) error {
 	held, _, err := c.heldBy(a.realm)
 	if err != nil {
 		return err
+	}
+	if a.realm != "" {
+		// As List of /sys/service in the realm: no entry for a broken bind.
+		held = slices.DeleteFunc(held, func(d *description) bool {
+			reason, nowhere := c.nowhere(a.realm, d.Service)
+			return nowhere && !strings.HasSuffix(reason, linker.StoppedReason)
+		})
 	}
 	if c.json {
 		if a.realm == "" {

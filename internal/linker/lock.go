@@ -165,31 +165,171 @@ func (l *Linker) checkLockedChangeLocked(caller *child, next map[*child]*held) e
 			changed[c.held] = h
 		}
 	}
+	p := &proposal{l: l, changed: changed}
 	for x := range l.secretRealmsLocked() {
-		if altersHeld(x, changed) {
+		if p.alters(x) {
 			return errLockedBelow
 		}
 	}
 	return nil
 }
 
-// altersHeld reports whether the held sets changed alter what the realm x
-// holds, or where one of its names, or a path below one, leads.
-//
-// It walks up from x, and keeps the set of paths that arrive at each realm from
-// the names of x. A change of a bind there alters x only when such a path takes
-// that bind. The set grows with the binds on the way, and a list of the paths
-// of x would grow with their product: many paths of x arrive as one path above.
-func altersHeld(x *child, changed map[*heldSet]*held) bool {
+// proposal reads what a change that is not stored does to the paths of a
+// realm. changed holds the new version of each held set that the change makes.
+type proposal struct {
+	l       *Linker
+	changed map[*heldSet]*held
+	// sets, firsts, hidden and onWay keep what set, moved, hides and
+	// hidesOnWay have found: many realms walk up through the same ones.
+	sets   map[*heldSet]*heldSet
+	firsts map[*heldSet]map[string]bool
+	hidden map[takenBind]bool
+	onWay  map[*heldSet]bool
+}
+
+// takenBind is the bind with the left side left in the realm of set.
+type takenBind struct {
+	set  *heldSet
+	left string
+}
+
+// set returns the held set of the realm of s after the change.
+func (p *proposal) set(s *heldSet) *heldSet {
+	if s == nil {
+		return nil
+	}
+	if next, ok := p.sets[s]; ok {
+		return next
+	}
+	up := p.set(s.up)
+	next := s
+	if h, ok := p.changed[s]; ok || up != s.up {
+		if !ok {
+			h = s.load()
+		}
+		next = (&heldSet{}).of(s.id, up)
+		next.p.Store(h)
+	}
+	if p.sets == nil {
+		p.sets = map[*heldSet]*heldSet{}
+	}
+	p.sets[s] = next
+	return next
+}
+
+// moved returns the first part of each path of the realm of s whose way the
+// change can alter: of the left side of each bind that it alters there, and of
+// each bind there that leads up to such a path of the realm above. A path that
+// starts with another part leads where it led. It reads the binds alone, so it
+// is cheap beside the question of where a path leads.
+func (p *proposal) moved(s *heldSet) map[string]bool {
+	if s == nil {
+		return nil
+	}
+	if out, ok := p.firsts[s]; ok {
+		return out
+	}
+	above, out := p.moved(s.up), map[string]bool{}
+	add := func(left string) {
+		first, _, _ := strings.Cut(left, "/")
+		out[first] = true
+	}
+	was := s.load().bound
+	if h, ok := p.changed[s]; ok {
+		for left, b := range was {
+			if is, ok := h.bound[left]; !ok || !reflect.DeepEqual(b, is) {
+				add(left)
+			}
+		}
+		for left := range h.bound {
+			if _, ok := was[left]; !ok {
+				add(left)
+			}
+		}
+	}
+	for left, b := range was {
+		if right := b.Right.Parts(); len(right) > 0 && !b.Right.Local() && !b.Own && above[right[0]] {
+			add(left)
+		}
+	}
+	if p.firsts == nil {
+		p.firsts = map[*heldSet]map[string]bool{}
+	}
+	p.firsts[s] = out
+	return out
+}
+
+// hides reports whether the change puts the bind of left, in the realm of s,
+// below a server. A bind that is unavailable before the change does not count.
+// The caller holds l.mu.
+func (p *proposal) hides(s *heldSet, left string) bool {
+	// A left side of one part is below no path. A path above it that leads
+	// where it led is a server only when it was one.
+	first, _, below := strings.Cut(left, "/")
+	if !below || !p.moved(s)[first] {
+		return false
+	}
+	key := takenBind{s, left}
+	out, ok := p.hidden[key]
+	if !ok {
+		out = p.l.makesServerAboveLocked(s, p.set(s), left)
+		if p.hidden == nil {
+			p.hidden = map[takenBind]bool{}
+		}
+		p.hidden[key] = out
+	}
+	return out
+}
+
+// hidesOnWay reports whether the change puts a bind of the realm of s, or of a
+// realm above it, below a server, whether a path takes the bind or not. Many
+// realms share the realms above them, and walk only when this is so.
+func (p *proposal) hidesOnWay(s *heldSet) bool {
+	if s == nil {
+		return false
+	}
+	out, ok := p.onWay[s]
+	if !ok {
+		out = p.hidesOnWay(s.up)
+		for left, b := range s.load().bound {
+			out = out || len(b.Right.Parts()) > 0 && p.hides(s, left)
+		}
+		if p.onWay == nil {
+			p.onWay = map[*heldSet]bool{}
+		}
+		p.onWay[s] = out
+	}
+	return out
+}
+
+// alters reports whether the change alters what the realm x holds, or where one
+// of its names, or a path below one, leads: to another end, or to none, because
+// a bind on the way is then below a server. The caller holds l.mu.
+func (p *proposal) alters(x *child) bool {
 	had := x.held.load()
-	if h, ok := changed[x.held]; ok && !(reflect.DeepEqual(had.bound, h.bound) && slices.Equal(had.volumes, h.volumes) &&
+	if h, ok := p.changed[x.held]; ok && !(reflect.DeepEqual(had.bound, h.bound) && slices.Equal(had.volumes, h.volumes) &&
 		maps.Equal(had.images, h.images) && maps.Equal(had.networks, h.networks) && maps.Equal(had.devices, h.devices) && maps.Equal(had.tethers, h.tethers)) {
 		return true
 	}
-	// top is the highest realm above x whose binds change.
+	return p.takes(x, func(s *heldSet, left string, was, is paths.Bind) bool {
+		return !reflect.DeepEqual(was, is) || p.hides(s, left)
+	})
+}
+
+// takes calls f for each bind that a path of the realm x takes on the way up,
+// as far as the highest realm whose binds change, until f returns true, and
+// reports whether it did. was is the bind before the change, and is the one
+// after it; one of them is zero for a bind that the change adds or removes.
+//
+// It walks up from x, and keeps the set of paths that arrive at each realm from
+// the names of x. The set grows with the binds on the way, and a list of the
+// paths of x would grow with their product: many paths of x arrive as one path
+// above.
+func (p *proposal) takes(x *child, f func(s *heldSet, left string, was, is paths.Bind) bool) bool {
+	// top is the highest realm at or above x whose binds change.
 	var top *heldSet
-	for s := x.held.up; s != nil; s = s.up {
-		if h, ok := changed[s]; ok && !reflect.DeepEqual(s.load().bound, h.bound) {
+	for s := x.held; s != nil; s = s.up {
+		if h, ok := p.changed[s]; ok && !reflect.DeepEqual(s.load().bound, h.bound) {
 			top = s
 		}
 	}
@@ -197,13 +337,13 @@ func altersHeld(x *child, changed map[*heldSet]*held) bool {
 		return false
 	}
 	arrive := &pathSet{}
-	for _, name := range had.names {
+	for _, name := range x.held.load().names {
 		arrive.at(strings.Split(name, "/")).add(&pathSet{in: true})
 	}
 	for s := x.held; ; s = s.up {
 		was := s.load().bound
 		is := was
-		if h, ok := changed[s]; ok {
+		if h, ok := p.changed[s]; ok {
 			is = h.bound
 		}
 		// A bind with no right side is no bind.
@@ -219,7 +359,7 @@ func altersHeld(x *child, changed map[*heldSet]*held) bool {
 		took := map[string]*pathSet{}
 		arrive.split("", lefts, took)
 		for left, set := range took {
-			if !reflect.DeepEqual(was[left], is[left]) && !set.empty() {
+			if !set.empty() && f(s, left, was[left], is[left]) {
 				return true
 			}
 		}

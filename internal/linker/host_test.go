@@ -69,7 +69,9 @@ func TestARestartKeepsARealmWhoseServiceIsGone(t *testing.T) {
 	for _, id := range []string{a, b} {
 		wantOpen(t, dir, id)
 		c := socketCaller(socketOf(dir, id))
-		readRoot(t, mustCall(t, c, "GET", "/", "")).wantUnavailable(t, serviceA)
+		if got := readRoot(t, mustCall(t, c, "GET", "/", "")).names(); slices.Contains(got, serviceA) {
+			t.Fatalf("a bind with no server has an entry: %v", got)
+		}
 		wantCodeOf(t, mustCall(t, c, "POST", "/"+serviceA+"/Call", `{}`), http.StatusServiceUnavailable, service.Unavailable)
 	}
 	if got := fr.stopped(); len(got) != 0 {
@@ -153,9 +155,8 @@ func TestTheListingCarriesTheProtocolThatAServiceOfTheHostStates(t *testing.T) {
 		t.Fatalf("the child's entry has the protocol %q", got)
 	}
 	h.set(nil)
-	e := readRoot(t, mustCall(t, child, "GET", "/", "")).entry(t, "anthropic")
-	if _, ok := e["protocol"]; ok {
-		t.Fatalf("the entry of a name whose service is gone has a protocol: %v", e)
+	if got := readRoot(t, mustCall(t, child, "GET", "/", "")).names(); slices.Contains(got, "anthropic") {
+		t.Fatalf("a name whose service is gone has an entry: %v", got)
 	}
 }
 

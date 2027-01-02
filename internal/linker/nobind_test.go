@@ -422,14 +422,14 @@ func TestAPathThatReachesNoServerHasNoDescription(t *testing.T) {
 	} {
 		reaches(t, x.c, x.path+"/Read", x.call)
 		if x.path != "/v" {
-			entryHasError(t, x.c, "/", "services", x.path)
+			hasNoEntry(t, x.c, x.path)
 		}
 	}
 	// /b/a is a bind below the server /b: it is no set, though it leads to a
 	// realm.
 	wantCodeOf(t, mustCall(t, o, "GET", "/b/a", ""), http.StatusServiceUnavailable, "unavailable")
 	for _, path := range []string{"/b/a", "/b/a/z"} {
-		entryHasError(t, o, "/", "services", path)
+		hasNoEntry(t, o, path)
 	}
 }
 

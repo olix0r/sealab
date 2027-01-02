@@ -58,8 +58,8 @@ func TestARestoreFollowsNoChain(t *testing.T) {
 	} {
 		reaches(t, f.taskIn(t, c.realm), c.path, c.want)
 	}
-	entryHasError(t, f.taskIn(t, "o"), "/", "services", "/e")
-	entryHasError(t, f.taskIn(t, "o/k"), "/", "services", "/e")
+	hasNoEntry(t, f.taskIn(t, "o"), "/e")
+	hasNoEntry(t, f.taskIn(t, "o/k"), "/e")
 	var got []string
 	for _, line := range logLines(t, f.log, metMessage) {
 		got = append(got, line["realm"].(string)+" "+line["left"].(string)+" "+line["met_realm"].(string)+" "+line["met"].(string))

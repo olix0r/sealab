@@ -284,10 +284,7 @@ func TestARecordOfABindBelowTheVersionServiceReachesNothing(t *testing.T) {
 		below: {"services": map[string]string{"/u": "/w"}},
 	})
 	wantCodeOf(t, mustCall(t, f.taskIn(t, "old"), "POST", "/w", `{}`), 503, "unavailable")
-	// GET / says of the bind what it says of one below another service of the
-	// system.
-	if got := string(mustCall(t, f.taskIn(t, "old"), "GET", "/", "").body); !strings.Contains(got, `{"service":"/w","error":{"code":"unavailable","message":"`+noDescription+`"}}`) {
-		t.Errorf("GET / of old gives %s", got)
-	}
+	// The bind leads to no server, and GET / has no entry for it.
+	hasNoEntry(t, f.taskIn(t, "old"), "/w")
 	wantCodeOf(t, mustCall(t, f.taskIn(t, "old/below"), "POST", "/u", `{}`), 503, "unavailable")
 }
