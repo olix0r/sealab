@@ -5,6 +5,7 @@
 #
 # - a boot makes the description, its unit says the build of the Linker, and
 #   the log of a task comes back from its file;
+# - podman finds the init that its flag `--init` gives a container;
 # - a switch is refused, and starts nothing again, when the new Linker cannot
 #   start on the host;
 # - telemetry, the third unit of the system, answers with a span of the Linker;

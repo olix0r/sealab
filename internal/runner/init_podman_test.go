@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,18 +17,24 @@ import (
 // Runner's runs as it is.
 
 // initShim runs the podman at @PODMAN@ with its own arguments, and with --init
-// after the command "run". The words before "run" are podman's own options,
-// each one word that starts with "-".
+// after the command "run". The words before "run" are podman's own options.
+// Each is one word that starts with "-", but --conmon, whose value can be the
+// next word.
 const initShim = `#!/bin/sh
-n=$# found=
+n=$# found= value=
 while [ "$n" -gt 0 ]; do
 	a=$1
 	shift
 	n=$((n-1))
 	set -- "$@" "$a"
 	[ -z "$found" ] || continue
+	if [ -n "$value" ]; then
+		value=
+		continue
+	fi
 	case $a in
 	run) set -- "$@" --init; found=1 ;;
+	--conmon) value=1 ;;
 	-*) ;;
 	*) found=1 ;;
 	esac
@@ -47,11 +54,65 @@ func podmanWithInit(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	writeInitShim(t, dir, podman)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// writeInitShim writes initShim for the podman at podman as the file podman in
+// dir, and returns its path.
+func writeInitShim(t *testing.T, dir, podman string) string {
+	t.Helper()
+	shim := filepath.Join(dir, "podman")
 	script := strings.Replace(initShim, "@PODMAN@", "'"+podman+"'", 1)
-	if err := os.WriteFile(filepath.Join(dir, "podman"), []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return shim
+}
+
+// The line that the Runner gives the unit of each kind of start reaches podman
+// with --init directly after "run". A stand-in in place of podman prints its
+// arguments, and for "unshare" runs the command, so this test needs no podman.
+// Without it, a start that the shim misses looks like a fault of podman.
+func TestThePodmanInitShimGivesEachKindOfStartTheFlag(t *testing.T) {
+	const src = "/host/volumes/sealab-vol-src/_data"
+	for name, members := range map[string]string{
+		"plain":   ``,
+		"tethers": `,"tethers":["out tls to api.example.com:443"]`,
+		"listen":  `,"listen":true`,
+		"part":    `,"volumes":[{"name":"team.src","path":"/vol/p","part":"a"}]`,
+		"sandbox": `,"sandbox":true`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			printer := filepath.Join(dir, "printer")
+			if err := os.WriteFile(printer, []byte("#!/bin/sh\n[ \"$1\" != unshare ] || { shift; exec \"$@\"; }\nprintf '%s ' \"$@\"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			r, f := sandboxRunner(t)
+			r.Podman = writeInitShim(t, dir, printer)
+			f.asked = listed
+			f.dirs[src], f.dirs[src+"/a"] = true, true
+			e, argv := startUnder(t, r, f, members)
+			if e.Code != "" {
+				t.Fatalf("Start answered %+v", e)
+			}
+			// The script of the parts opens each part, so this one is a
+			// directory of the test.
+			if i := slices.Index(argv, src+"/a"); i >= 0 {
+				argv[i] = dir
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput()
+			if err != nil || !strings.Contains(string(out), " run --init ") {
+				t.Errorf("%q: podman gets %q (%v), want --init after run", argv, out, err)
+			}
+		})
+	}
 }
 
 // initCommandLine is the start of the command line of process 1 of a task that
