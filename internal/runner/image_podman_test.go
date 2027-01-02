@@ -202,7 +202,7 @@ func TestAnOrdinaryImageStartsInItsWorkingDirectory(t *testing.T) {
 // With real podman: podman mounts in a task nothing but what the check of the
 // image looks at, also for a program that is an init and a user that the image
 // does not know. A new podman with one more mount fails here.
-func TestPodmanMountsNoMoreThanTheCheckLooksAt(t *testing.T) {
+func TestCorePodmanMountsNoMoreThanTheCheckLooksAt(t *testing.T) {
 	e := testPodman(t)
 	src, _ := partVolume(t, e)
 	image := e.buildImage(t,

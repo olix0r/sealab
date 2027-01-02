@@ -225,7 +225,7 @@ func TestTheContainerWithTethersIsWhatSealabTetherNeeds(t *testing.T) {
 
 // An end of the task itself ends its network, and no line says that the network
 // ended the task.
-func TestATaskWithTethersThatExitsLeavesNothing(t *testing.T) {
+func TestCoreATaskWithTethersThatExitsLeavesNothing(t *testing.T) {
 	t.Parallel()
 	e := testPodman(t)
 	e.takes(t, quietTether)
@@ -292,7 +292,7 @@ func TestARemoveOfARealmWithATaskWithTethersLeavesNothing(t *testing.T) {
 
 // A task with a tether has its own status, and its file of the facts holds the
 // line "ready" of the network, which is no part of the stream tether.
-func TestATaskWithATetherExitsWithItsStatus(t *testing.T) {
+func TestCoreATaskWithATetherExitsWithItsStatus(t *testing.T) {
 	t.Parallel()
 	e := testPodman(t)
 	e.takes(t, quietTether)
@@ -317,7 +317,7 @@ func TestATaskWithATetherExitsWithItsStatus(t *testing.T) {
 // the task runs, fails the task for the reason tether, with no status. The
 // unit keeps no process, and podman no record. A network that ends says so in
 // the log.
-func TestAKillOfTheTetherOrOfItsNetworkEndsTheTask(t *testing.T) {
+func TestCoreAKillOfTheTetherOrOfItsNetworkEndsTheTask(t *testing.T) {
 	t.Parallel()
 	systemctl, err := exec.LookPath("systemctl")
 	if err != nil {

@@ -630,7 +630,7 @@ func TestAStopLeavesOnlyWhatTheRunPrintedInItsOutput(t *testing.T) {
 
 // The script exits with 42 only when every check passes, so that a status of
 // 0 cannot hide a script that did not run.
-func TestARunSeesItsRealmDirectoryReadOnlyAndHasNoNetwork(t *testing.T) {
+func TestCoreARunSeesItsRealmDirectoryReadOnlyAndHasNoNetwork(t *testing.T) {
 	t.Parallel()
 	e := testPodman(t)
 	id := e.newRun(t)
@@ -1143,7 +1143,7 @@ func TestARunWhoseUserIsNotRootEndsAndStopsAsARunOfRootDoes(t *testing.T) {
 // The end of a task reaches a held Wait with the container's status, for a
 // failure and for a clean exit, which systemd unloads at once. The event stays
 // readable from an earlier cursor after the stop has removed every unit.
-func TestWaitGivesTheEndOfAContainerWithItsStatusAndKeepsItAfterTheStop(t *testing.T) {
+func TestCoreWaitGivesTheEndOfAContainerWithItsStatusAndKeepsItAfterTheStop(t *testing.T) {
 	t.Parallel()
 	e := testPodman(t)
 	for _, c := range []struct {
@@ -1171,7 +1171,7 @@ func TestWaitGivesTheEndOfAContainerWithItsStatusAndKeepsItAfterTheStop(t *testi
 // The script's exit status names the first check that fails. The test runs as
 // root of podman's user namespace, because the Runner reads the output of a
 // run whose user is not root only there.
-func TestARunHasAReadOnlyRootAWritableTmpAndNoCapabilities(t *testing.T) {
+func TestCoreARunHasAReadOnlyRootAWritableTmpAndNoCapabilities(t *testing.T) {
 	t.Parallel()
 	if !unshared(t) {
 		return
@@ -1460,7 +1460,7 @@ func TestATaskRunsNo32BitProgram(t *testing.T) {
 // No task makes a user namespace: unshare and clone with CLONE_NEWUSER (0x10000000)
 // give EPERM (1), and clone3 (435) gives ENOSYS (38). The child of a clone that
 // the kernel takes exits at once.
-func TestATaskMakesNoUserNamespace(t *testing.T) {
+func TestCoreATaskMakesNoUserNamespace(t *testing.T) {
 	t.Parallel()
 	e := testPodman(t)
 	clone, ok := map[string]string{"amd64": "56", "arm64": "220"}[runtime.GOARCH]
