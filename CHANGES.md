@@ -10,6 +10,17 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: the gate tests a merge before the checks of teams
+
+### New
+
+`Check` of the gate takes `first=true`, which puts a commit ahead of the calls that wait without it.
+The merge queue gives it with each call, so a merge waits for at most the one run that is under way.
+
+### Do
+
+Build the gate anew and start it again, and only then do the same with the merge queue: an older gate refuses `first`.
+
 ## 2027-01-02: `sealab realm unbind NAME` takes an inward name that still serves
 
 ### New

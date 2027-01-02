@@ -295,7 +295,7 @@ It serves one name with four endpoints. Run `sealab service describe` on the nam
 
 | Endpoint | What it does |
 |---|---|
-| `Check` | Returns the result for the commit `commit`, a full or short ID. It joins the run for that commit, or starts one, and keeps the call open until the result is ready. `again=true` reruns a commit that already has a result. `full=true` asks for the whole suite |
+| `Check` | Returns the result for the commit `commit`, a full or short ID. It joins the run for that commit, or starts one, and keeps the call open until the result is ready. `again=true` reruns a commit that already has a result. `full=true` asks for the whole suite. `first=true` is for the merge queue: it puts the commit ahead of the waiting calls without it |
 | `List` | Returns the current run of `Check`, the waiting commits in order, and the latest results; also `main_run`, `tested` and `main_failed` (see "The two lanes") |
 | `Log` | Returns the output of the last run of a commit: the builds, then the checks and the tests, then each skipped test and its reason, then what the machine said and each test that ran in neither place, with its reason, then what the Nix build and each test driver said. The middle is removed if the output exceeds 4 MiB |
 | `Flakes` | Returns each flaky test: how often it flaked, the number of runs, when it last flaked, on which commits, and its output |
@@ -309,7 +309,7 @@ sealab service call /gate/Flakes
 ```
 
 A commit must be on a branch or a tag of the remote.
-The gate runs the commits of `Check` one at a time, in the order requested. Callers that request the same commit share its run, also a run of `main` that the gate started itself.
+The gate runs the commits of `Check` one at a time, in the order requested, but a commit of the merge queue goes ahead of the others that wait. It ends no run that is under way. Callers that request the same commit share its run, also a run of `main` that the gate started itself.
 Ending a call does not stop the run.
 If the gate cannot fetch at the start of a run, it uses the commit and `main` from its own copy of the repository. If the copy lacks either one, the commit stays in the queue, and the gate retries after a delay that grows to at most 1 minute.
 

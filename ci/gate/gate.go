@@ -85,6 +85,8 @@ type entry struct {
 	// the run itself.
 	Full  bool `json:"full,omitempty"`
 	Daily bool `json:"daily,omitempty"`
+	// First says that the entry goes ahead of those in its line without it.
+	First bool `json:"first,omitempty"`
 	// Own says that the entry is in the line of the runs of main.
 	Own bool `json:"own,omitempty"`
 	// Choice is what the run runs, and nil until it is known.
@@ -290,7 +292,7 @@ func (g *gate) check(ctx context.Context, in checkInput) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	c, r, err := g.join(full, in.Again, in.Full)
+	c, r, err := g.join(checkInput{full, in.Again, in.Full, in.First})
 	if c == nil {
 		return r, err
 	}
@@ -310,24 +312,38 @@ func answers(r Result, again, full bool) bool {
 }
 
 // join returns the run of the commit, which it puts in the queue when it is
-// not there, or no run and the result that there is. With full it joins no run
-// that may be of a part.
-func (g *gate) join(commit string, again, full bool) (*call, Result, error) {
+// not there, or no run and the result that there is. With Full it joins no run
+// that may be of a part. With First the run goes ahead of those that wait
+// without it. in.Commit is a full id.
+func (g *gate) join(in checkInput) (*call, Result, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if r, ok := g.result(commit); ok && answers(r, again, full) {
+	if r, ok := g.result(in.Commit); ok && answers(r, in.Again, in.Full) {
 		return nil, r, nil
 	}
 	// The run of main that is under way answers the call too.
-	for _, e := range slices.Concat(g.st.Queue, g.st.Main) {
-		if e.Commit == commit && (e.Full || !full) {
-			return g.calls[e.key()], Result{}, nil
+	joins := func(e entry) bool { return e.Commit == in.Commit && (e.Full || !in.Full) }
+	before := g.st.Queue
+	if i := slices.IndexFunc(before, joins); i >= 0 {
+		e := before[i]
+		if i > 0 && in.First && !e.First {
+			e.First = true
+			g.st.Queue = enqueue(slices.Delete(slices.Clone(before), i, i+1), e)
+			if err := g.save(); err != nil {
+				// The run is in the line all the same.
+				g.st.Queue = before
+				g.logger.Error("the gate cannot write its state", slog.Any("error", err))
+			}
 		}
+		return g.calls[e.key()], Result{}, nil
 	}
-	e := entry{Commit: commit, Full: full}
-	g.st.Queue = append(g.st.Queue, e)
+	if i := slices.IndexFunc(g.st.Main, joins); i >= 0 {
+		return g.calls[g.st.Main[i].key()], Result{}, nil
+	}
+	e := entry{Commit: in.Commit, Full: in.Full, First: in.First}
+	g.st.Queue = enqueue(slices.Clone(before), e)
 	if err := g.save(); err != nil {
-		g.st.Queue = g.st.Queue[:len(g.st.Queue)-1]
+		g.st.Queue = before
 		return nil, Result{}, service.Errorf(service.Unavailable, "the gate cannot write its state: %v", err)
 	}
 	c := &call{done: make(chan struct{})}
@@ -337,6 +353,18 @@ func (g *gate) join(commit string, again, full bool) (*call, Result, error) {
 	default:
 	}
 	return c, Result{}, nil
+}
+
+// enqueue puts e in line: at the end, or with First after the last entry that
+// has it. The entry at the start runs, so e never goes ahead of it.
+func enqueue(line []entry, e entry) []entry {
+	at := len(line)
+	if e.First {
+		for at > 1 && !line[at-1].First {
+			at--
+		}
+	}
+	return slices.Insert(line, at, e)
 }
 
 // work runs the two lanes until ctx ends.

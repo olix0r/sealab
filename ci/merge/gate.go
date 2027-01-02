@@ -56,10 +56,11 @@ func (q *queue) mainFailed(ctx context.Context) *failedMain {
 }
 
 // check calls Check of the gate, which holds the call until the result of the
-// commit is there.
+// commit is there. With first it goes ahead of the calls of teams, for a merge
+// holds each branch behind it.
 func (q *queue) check(ctx context.Context, commit string) (gateAnswer, error) {
 	var a gateAnswer
-	return a, q.call(ctx, "/Check", map[string]string{"commit": commit}, &a)
+	return a, q.call(ctx, "/Check", map[string]any{"commit": commit, "first": true}, &a)
 }
 
 // call calls an endpoint of the gate, and reads its answer into out.

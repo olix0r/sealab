@@ -570,7 +570,7 @@ func TestARunThatWasAskedForGoesFirst(t *testing.T) {
 	h := newTableHarness(t)
 	h.stop()
 	id := h.change(t, map[string]string{"docs/note.md": "new\n"})
-	if _, _, err := h.g.join(id, false, false); err != nil {
+	if _, _, err := h.g.join(checkInput{Commit: id}); err != nil {
 		t.Fatal(err)
 	}
 	h.cfg.Daily = time.Hour

@@ -684,6 +684,45 @@ func TestCallersShareARunAndRunsAreInTurn(t *testing.T) {
 	}
 }
 
+// A commit of the merge queue goes ahead of the calls that wait, and not of the
+// run that is under way. One that waits already moves up, and keeps its caller.
+func TestACallWithFirstGoesAheadOfThoseThatWait(t *testing.T) {
+	h := newHarness(t)
+	h.tasks.hold = make(chan struct{})
+	ids := []string{h.git("rev-parse", "main")}
+	for _, name := range []string{"team1", "team2", "merge1", "merge2"} {
+		ids = append(ids, h.commit(name, map[string]string{name: name}))
+	}
+	running, team1, team2, merge1, merge2 := ids[0], ids[1], ids[2], ids[3], ids[4]
+	var all sync.WaitGroup
+	waiting := func() []string { l, _ := h.g.list(t.Context(), none{}); return l.Waiting }
+	ask := func(id string, first bool, want ...string) {
+		t.Helper()
+		all.Go(func() {
+			if r, err := h.g.check(t.Context(), checkInput{Commit: id, First: first}); err != nil || r.Commit != id {
+				t.Errorf("the result of %s: %+v, %v", id, r, err)
+			}
+		})
+		await(t, "the line", func() bool { return slices.Equal(waiting(), want) })
+	}
+	ask(running, false)
+	await(t, "task", func() bool { return h.tasks.started() == 1 })
+	ask(team1, false, team1)
+	ask(team2, false, team1, team2)
+	ask(merge1, true, merge1, team1, team2)
+	ask(merge2, true, merge1, merge2, team1, team2)
+	ask(team2, true, merge1, merge2, team2, team1)
+	// A call for the run under way, and one for a commit that is first already,
+	// move nothing.
+	ask(running, true, merge1, merge2, team2, team1)
+	ask(merge1, true, merge1, merge2, team2, team1)
+	close(h.tasks.hold)
+	all.Wait()
+	if want := []string{running, merge1, merge2, team2, team1}; !slices.Equal(h.tasks.order, want) {
+		t.Errorf("the order %v, not %v", h.tasks.order, want)
+	}
+}
+
 func TestANewStartJoinsTheTaskThatIsUnderWay(t *testing.T) {
 	h := newHarness(t)
 	h.tasks.hold = make(chan struct{})
@@ -852,7 +891,7 @@ func TestACommitWaitsForARemoteThatDoesNotAnswer(t *testing.T) {
 	h.stop()
 	id := h.git("rev-parse", "main")
 	// The queue holds the commit, and the copy of the gate does not.
-	if _, _, err := h.g.join(id, false, false); err != nil {
+	if _, _, err := h.g.join(checkInput{Commit: id}); err != nil {
 		t.Fatal(err)
 	}
 	away := h.repo.dir + ".away"

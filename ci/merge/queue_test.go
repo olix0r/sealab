@@ -51,7 +51,10 @@ func pass(w http.ResponseWriter, commit string) {
 }
 
 func (s *standin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Commit string }
+	var in struct {
+		Commit string
+		First  bool
+	}
 	body, _ := io.ReadAll(r.Body)
 	json.Unmarshal(body, &in)
 	if r.URL.Path == "/List" {
@@ -63,7 +66,8 @@ func (s *standin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if r.URL.Path != "/Check" || len(in.Commit) != 40 {
+	// Each call of the queue goes ahead of the calls of teams.
+	if r.URL.Path != "/Check" || len(in.Commit) != 40 || !in.First {
 		service.WriteError(w, service.Errorf(service.InvalidArgument, "%s %s", r.URL.Path, body))
 		return
 	}

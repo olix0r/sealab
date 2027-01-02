@@ -19,6 +19,7 @@ type checkInput struct {
 	Commit string `json:"commit" jsonschema:"The id of a commit, full or short."`
 	Again  bool   `json:"again,omitempty" jsonschema:"Runs a commit that has a result once more."`
 	Full   bool   `json:"full,omitempty" jsonschema:"Asks for the whole suite. A kept result of a part does not answer such a call."`
+	First  bool   `json:"first,omitempty" jsonschema:"Puts the commit ahead of the waiting calls without it. It is for the merge queue, and it ends no run."`
 }
 
 type commitInput struct {
@@ -142,7 +143,7 @@ func (g *gate) services() []service.Service {
 			"The gate itself runs the whole suite on a tip of main with no whole result, and once a day on a main that moved with -race, which no other run has. List says the newest commit of main that passed a whole run, and the newest whole run of main when it failed. " +
 			"A gate with a realm for a virtual machine runs there the Go tests that the suite skipped. " +
 			"A gate with the realms for Nix builds and runs the checks of the flake that the change needs. A run of main, and one that full asks for, has each of them. " +
-			"Calls of Check run one at a time, first come, first served. The runs of main have a lane of their own, with at most one run, and a part of a run waits for the other lane where the two cannot share it.",
+			"Calls of Check run one at a time, first come, first served, but those with first go ahead of the others that wait. The runs of main have a lane of their own, with at most one run, and a part of a run waits for the other lane where the two cannot share it.",
 		Endpoints: []service.Endpoint{
 			{
 				Name: "Check",
