@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
@@ -308,6 +309,23 @@ func TestNoTaskBindsAboveARealmThatALaterCheckHolds(t *testing.T) {
 	holdByReconcile(t, f.fr, f.l, realmID(t, f.l, "top/mid/git"))
 	for _, body := range []string{`{"bind":{"/y":"./good"}}`, `{"realm":"mid","env":{"A":"b"}}`} {
 		refusedWith(t, f.task, "/sys/realm/Bind", body, "permission_denied")
+	}
+}
+
+// A later check can hold a realm with a secret while the Runner sets the limits
+// of a Bind above it. The Bind checks the lock again, is refused, and sets the
+// old limits back.
+func TestNoTaskBindsAboveARealmThatALaterCheckHoldsWhileTheBindSetsLimits(t *testing.T) {
+	f := newLockFixture(t, daemonStopped)
+	setStopErr(f.fr, errDown)
+	git := realmID(t, f.l, "top/mid/git")
+	var once sync.Once
+	f.fr.onLimit = func(runner.LimitInput) {
+		once.Do(func() { holdByReconcile(t, f.fr, f.l, git) })
+	}
+	refusedWith(t, f.task, "/sys/realm/Bind", `{"realm":"mid","cpu_max":2500}`, "permission_denied")
+	if got := f.fr.limited(); len(got) != 2 || got[1].CPUMax != 0 {
+		t.Errorf("the Runner got %+v, want the Limit of the Bind and the one that sets it back", got)
 	}
 }
 
