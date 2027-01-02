@@ -51,7 +51,7 @@ pkgs.testers.runNixOSTest {
     quadlet = "/home/alice/.config/containers/systemd"
 
     with subtest("a profile installs sealab"):
-        host.succeed("for program in podman systemd-cat mkdir; do test ! -e /usr/bin/$program || exit 1; done")
+        host.succeed("for program in podman systemd-cat mkdir rm timeout systemd-creds; do test ! -e /usr/bin/$program || exit 1; done")
         host.succeed(user("nix profile add ${package}"))
         host.succeed(user("loginctl enable-linger"))
         host.wait_for_unit("user@1000.service")

@@ -24,6 +24,9 @@
 # paragraph on Nix. On the second, a switch while the unit runs is not lost,
 # and another user who lingers has no Linker and no Runner.
 #
+# On the second machine also, which has a TPM of the emulator, a secret that
+# the host stores reaches a task after a start of the Linker.
+#
 # On the second machine also, the module gives no `runsc` at first, and sealab
 # refuses `sandbox`. After a switch to a configuration with `runscPackage` and
 # the image sealab, a task of a realm under `sandbox` runs on gVisor's kernel,
@@ -278,6 +281,8 @@ pkgs.testers.runNixOSTest {
       machine
       self.nixosModules.default
     ];
+    # A TPM of the emulator, which seals the key of the store of secrets.
+    virtualisation.tpm.enable = true;
     services.sealab = description;
     specialisation.realm.configuration.services.sealab = next.realm;
     specialisation.text.configuration.services.sealab = next.text;
@@ -429,7 +434,7 @@ pkgs.testers.runNixOSTest {
             made()
 
         with subtest(f"{account}: a boot makes the description"):
-            machine.succeed("for program in podman systemctl journalctl systemd-cat cat mkdir; do test ! -e /usr/bin/$program || exit 1; done")
+            machine.succeed("for program in podman systemctl journalctl systemd-cat cat mkdir rm timeout systemd-creds; do test ! -e /usr/bin/$program || exit 1; done")
             made()
             until("journalctl --user -b | grep -q \"the Linker that runs has the build\"")
             assert "hello" in machine.succeed(user("sealab task run --realm first base -- echo hello"))
@@ -617,6 +622,15 @@ pkgs.testers.runNixOSTest {
         system.fail(bob + "systemctl --user is-active sealab-apply.service'")
 
     sealab = "su - sealab -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); "
+
+    # The step before the start of the Linker finds its programs in the
+    # PATH of no user unit, and opens the store all the same. The value is
+    # made up.
+    with subtest("a task reads a secret of the store after a start of the Linker"):
+        system.succeed(sealab + "printf %s MADE-UP-SECRET-nixos | sealab secret set nixos/test'")
+        system.succeed(sealab + "systemctl --user restart sealab-linker.service'")
+        value = system.succeed(sealab + "sealab task run --realm first --secret key=nixos/test base -- cat /secrets/key'")
+        assert "MADE-UP-SECRET-nixos" in value, value
 
     with subtest("a task under sandbox runs under the runsc of the module"):
         refused = system.fail(sealab + "sealab realm new box --sandbox --image base 2>&1'")

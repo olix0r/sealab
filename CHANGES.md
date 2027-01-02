@@ -10,6 +10,21 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: a held realm with a secret stays locked, and the store of secrets opens on NixOS
+
+### New
+
+A realm that the Linker holds, at a restore or at a later check, and that has a secret in it or below it, stays locked.
+A task cannot get a loan of a volume that the held realm owns or has, cannot call `Bind` of a realm above it, whatever the call changes, and cannot make a realm with its name beside it.
+The host can do all three.
+A realm also stays locked while a task with its secret can still run: until the Runner says that the task ended, or that its stop or removal landed.
+The store of secrets opens on a NixOS host after a start of the Linker.
+
+### Do
+
+Install.
+On NixOS, rebuild the host with the module.
+
 ## 2027-01-02: the gate's machine serves the names that two tests of the Runner need
 
 ### New

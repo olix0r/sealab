@@ -202,8 +202,8 @@ in
       example = "/run/current-system/sw/bin";
       description = ''
         The directory of the host that holds `podman`, `systemctl`,
-        `systemd-cat` and `mkdir`. The units name each
-        program there by its full path. Rootless podman needs `newuidmap` of the host, so
+        `systemd-cat`, `mkdir`, `rm`, `timeout` and `systemd-creds`. The units
+        name each program there by its full path. Rootless podman needs `newuidmap` of the host, so
         podman is a program of the host and no package of this module.
       '';
     };

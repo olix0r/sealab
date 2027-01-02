@@ -508,7 +508,8 @@ const oldFactsName = "sealab.telemetry.facts"
 //
 // A task that the Runner does not list restores ended and lost (see
 // lostRun): it stays, with its record, until a Remove, and nothing starts it
-// again. So after a reboot every realm comes back, and no task does.
+// again. So after a reboot every realm comes back, and no task does. One with a
+// secret is stopped too, and locks its realm until that stop lands.
 //
 // A task restores ended when its record or the Runner says so, or when its
 // parent is a task that ended: it stays, with no socket, until a Remove, and
@@ -536,7 +537,8 @@ const oldFactsName = "sealab.telemetry.facts"
 // than the record names (see Linker.hold), and a record that fails a check
 // above. None of them is served, nothing of them is stopped or removed in the
 // Runner, each record stays, and the journal says why. The next start holds
-// them again, and the operator decides. A start that holds a record removes
+// them again, and the operator decides. What is held that has a secret stays
+// locked: see holdSecretLocked. A start that holds a record removes
 // nothing that no record names, and the journal says so: see sweep.
 //
 // An error of I/O, as of a record that cannot be read or of a realm directory
@@ -590,6 +592,9 @@ func (l *Linker) restore() error {
 	}
 	decided := map[string]bool{}
 	held := false
+	// resumed are the removals that the records state. Each starts when the
+	// lock has what it takes: see holdSecretLocked.
+	var resumed []*closeJob
 	// keeps are the records that hold holds: a removal takes none of them.
 	keeps := map[string]bool{}
 	var (
@@ -684,7 +689,7 @@ func (l *Linker) restore() error {
 		l.mu.Lock()
 		l.countClosingLocked(job.parent, job.counted)
 		l.mu.Unlock()
-		l.retry(job, 0)
+		resumed = append(resumed, job)
 	}
 
 	for _, id := range unreadable {
@@ -781,6 +786,7 @@ func (l *Linker) restore() error {
 	// and the tethers.
 	l.mu.Lock()
 	for _, r := range recs {
+		l.holdSecretLocked(recs, runs, r)
 		if r.IsRealm || r.Closing || r.Ended || l.realms[r.ID] != nil {
 			continue
 		}
@@ -803,6 +809,11 @@ func (l *Linker) restore() error {
 		}
 		l.holdWords(l.realms[above], r)
 	}
+	l.mu.Unlock()
+	for _, job := range resumed {
+		l.retry(job, 0)
+	}
+	l.mu.Lock()
 	// A realm was restored with the names of a task that ended while no Linker
 	// ran. Its names go now, when everything that serves in the realm is here.
 	for _, c := range l.realms {
@@ -1222,9 +1233,12 @@ func (l *Linker) restoreTask(r record, parent *child, run runner.Task) (*child, 
 		// between the record and the removal of the directory leaves it.
 		err = removeDir(c.dir)
 		l.realms[r.ID] = c
-		if !runner.Ended(run.State) {
-			// The end is recorded, and the Runner still runs the task:
-			// a stop began and did not land, or the parent ended.
+		// A list can lack a task that runs, so one with a secret that the
+		// list does not give is stopped too.
+		if !runner.Ended(run.State) || len(r.Secrets) > 0 && run.Reason == reasonLost {
+			// The end is recorded, and the Runner may still run the task:
+			// a stop began and did not land, the parent ended, or the
+			// list does not give it.
 			job = &stopJob{c: c, pending: []*child{c}}
 			c.stopPending = true
 		}

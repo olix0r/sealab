@@ -6,9 +6,9 @@
   `uname -r` shows the kernel version.
   The Runner does not start on an older kernel.
 - A range of sub-ids for your user in `/etc/subuid` and `/etc/subgid`, which rootless podman needs.
-- `/usr/bin/podman`, `/usr/bin/systemd-cat`, `/usr/bin/mkdir`, and `/bin/sh` at those paths except on NixOS, plus `ip` for a service or a task with a network.
+- `/usr/bin/podman`, `/usr/bin/systemd-cat`, `/usr/bin/mkdir`, `/usr/bin/rm`, `/usr/bin/timeout`, and `/bin/sh` at those paths except on NixOS, plus `ip` for a service or a task with a network.
   The first two paths are the defaults for the `sealab runner` flags `--podman` and `--systemd-cat`.
-  NixOS places the first three in `/run/current-system/sw/bin` and requires `virtualisation.podman.enable = true`.
+  NixOS places those of `/usr/bin` in `/run/current-system/sw/bin` and requires `virtualisation.podman.enable = true`.
   When `/usr/bin` does not contain `podman` and `/run/current-system/sw/bin` does, `sealab host install` uses `/run/current-system/sw/bin` and passes both flags to the Runner.
   The unit files in `units/` that "Install" copies reference `/usr/bin/mkdir`, and the Runner unit file does not pass either flag, so on NixOS use the module or the profile ("Install with Nix").
 - Go 1.27 (the version listed in `go.mod`) or later, and `git` for the repository.

@@ -13,14 +13,18 @@ import (
 
 // The lock of a realm that has a secret.
 //
-// A realm is locked when a daemon of it, in any state, or a task of it that
-// has not ended has a secret, and so is each realm below it. No task holds a
+// A realm is locked when a daemon of it, in any state, has a secret, or a task
+// of it that has one: until the Runner says that the task ended, or that a stop
+// or a removal of it landed. Each realm below it is locked too. No task holds a
 // secret, so the lock holds for every task, and the host passes it. A task can
 // look at a locked realm, read output, and stop and remove what is in it. It
 // cannot change the realm, start a task or a daemon in it, or make a realm
 // below it, and it cannot lend any realm a volume that a locked realm has:
 // each of these reaches the next task that has the secret. A change of a realm
 // above is refused when it reaches the locked realm.
+//
+// What a change of a bind above a held realm reaches is not worked out, and
+// each such change is refused: see heldlock.go.
 //
 // A new call that changes a realm, or that starts something in one, checks the
 // lock under l.mu, in the step that makes the change.
@@ -30,8 +34,8 @@ var errLockedRealm = service.Errorf(service.PermissionDenied, "the realm is lock
 // errLockedBelow refuses a change of a realm that is not locked itself.
 var errLockedBelow = service.Errorf(service.PermissionDenied, "the change reaches a realm below that is locked, because a daemon or a task there has a secret: the host alone can make this change")
 
-// secretRealmsLocked returns each realm that has a daemon, or a task that has
-// not ended, that has a secret. The caller holds l.mu.
+// secretRealmsLocked returns each realm with a child that has a daemon, or a
+// task that can run, that has a secret. The caller holds l.mu.
 func (l *Linker) secretRealmsLocked() map[*child]bool {
 	out := map[*child]bool{}
 	add := func(c *child) {
@@ -48,8 +52,8 @@ func (l *Linker) secretRealmsLocked() map[*child]bool {
 	for c := range l.removing {
 		add(c)
 	}
-	for _, h := range l.heldServers {
-		if len(h.rec.Secrets) > 0 && !h.rec.Ended {
+	for _, h := range l.secretHolders {
+		if len(h.gap) == 0 && h.realm != nil {
 			out[h.realm] = true
 		}
 	}
@@ -118,8 +122,10 @@ func (l *Linker) checkLoanLocked(caller *child, old, next []runner.Volume) error
 	if caller == nil {
 		return nil
 	}
-	var locked []runner.Volume
-	for x := range l.secretRealmsLocked() {
+	locked := l.heldVolumesLocked()
+	realms := l.secretRealmsLocked()
+	maps.Copy(realms, l.heldAboveLocked())
+	for x := range realms {
 		locked = append(locked, x.held.load().volumes...)
 		for _, name := range x.rec.Owned {
 			locked = append(locked, runner.Volume{Realm: x.id, Name: name})

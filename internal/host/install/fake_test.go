@@ -110,7 +110,7 @@ func newFake(t *testing.T) *fake {
 		tether: "conmon version 2.1.13\nserve: SEALAB_TETHER_SERVE\n"}
 	root := filepath.Join(dir, "root")
 	put(t, filepath.Join(root, "proc/sys/kernel/osrelease"), "6.12.1-amd64\n", 0o644)
-	for _, p := range []string{"usr/bin/podman", "usr/bin/systemd-cat", "usr/bin/mkdir", "bin/sh", "usr/lib/systemd/user-generators/podman-user-generator"} {
+	for _, p := range []string{"usr/bin/podman", "usr/bin/systemd-cat", "usr/bin/mkdir", "usr/bin/rm", "usr/bin/timeout", "bin/sh", "usr/lib/systemd/user-generators/podman-user-generator"} {
 		put(t, filepath.Join(root, p), "", 0o755)
 	}
 	for _, p := range []string{"etc/subuid", "etc/subgid"} {

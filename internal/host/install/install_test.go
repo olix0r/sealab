@@ -109,7 +109,7 @@ func TestEveryFailedCheckIsReportedAtOnce(t *testing.T) {
 	f := newFake(t)
 	root := f.h.Root
 	put(t, filepath.Join(root, "proc/sys/kernel/osrelease"), "6.11.9\n", 0o644)
-	for _, p := range []string{"usr/bin/podman", "usr/bin/systemd-cat", "usr/bin/mkdir", "bin/sh", "usr/lib/systemd/user-generators/podman-user-generator"} {
+	for _, p := range []string{"usr/bin/podman", "usr/bin/systemd-cat", "usr/bin/mkdir", "usr/bin/rm", "usr/bin/timeout", "bin/sh", "usr/lib/systemd/user-generators/podman-user-generator"} {
 		os.Remove(filepath.Join(root, p))
 	}
 	put(t, filepath.Join(root, "etc/subuid"), "other:1:1\n", 0o644)
@@ -117,7 +117,7 @@ func TestEveryFailedCheckIsReportedAtOnce(t *testing.T) {
 	os.Remove(filepath.Join(filepath.Dir(f.h.Exe), "sealab-tether"))
 	os.Remove(filepath.Join(filepath.Dir(f.h.Exe), "../share/sealab/v0.1.0/sealab.oci.tar"))
 	got := f.refused(Options{})
-	for _, want := range []string{"6.12", "/usr/bin/podman", "/usr/bin/systemd-cat", "/usr/bin/mkdir", "/bin/sh", "Quadlet", "/etc/subuid", "/etc/subgid", "sealab-tether", "sealab.oci.tar"} {
+	for _, want := range []string{"6.12", "/usr/bin/podman", "/usr/bin/systemd-cat", "/usr/bin/mkdir", "/usr/bin/rm", "/usr/bin/timeout", "/bin/sh", "Quadlet", "/etc/subuid", "/etc/subgid", "sealab-tether", "sealab.oci.tar"} {
 		if !slices.ContainsFunc(got, func(p string) bool { return strings.Contains(p, want) }) {
 			t.Errorf("no problem names %s: %q", want, got)
 		}
