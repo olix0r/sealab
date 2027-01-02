@@ -10,6 +10,29 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: each track of work runs below one realm, `sealab/team`
+
+### New
+
+`nix run .#work-env -- TRACK` makes or changes the realm `sealab/team/TRACK`, and not `sealab/TRACK`.
+It first makes or changes the realm `sealab/team`, which lends each track what it needs.
+No work runs in `sealab/team`: the command runs one short task of `sealab realm apply` there.
+`sealab realm list` and `sealab top` then show the project's services apart from its work.
+The volume `src.TRACK` of such a track belongs to `sealab/team`, so its clone and its caches start new.
+Its records are in `trace/team/TRACK`.
+
+### Do
+
+If you keep a track with the name `team`, remove it first, as below: its realm is now the one above all tracks.
+Run `nix run .#work-env -- TRACK` for each track that you keep, and start its next team in `sealab/team/TRACK`.
+The command leaves an old `sealab/TRACK` and its volume as they are: it neither moves nor removes them.
+When you need an old track no more, run `sealab realm remove sealab/TRACK`, and then `sealab volume remove --realm sealab src.TRACK`.
+
+### Going back
+
+Run `nix run .#work-env -- TRACK` in a checkout of the older version: it makes or changes `sealab/TRACK`.
+The realm `sealab/team` and its tracks stay until you remove them.
+
 ## 2027-01-02: a change runs the tests near it before the merge
 
 ### New
