@@ -84,7 +84,7 @@ jq -n --arg used "$used" --arg env "$env" --arg files "$files" --arg dir "$dir" 
 // The service uses the secret, and the task gets the answer and cannot find the
 // secret. This is why sealab has services: a task acts with a key that it never
 // holds.
-func TestATaskUsesAServiceAndNeverHoldsItsSecret(t *testing.T) {
+func TestCoreATaskUsesAServiceAndNeverHoldsItsSecret(t *testing.T) {
 	key := bytes.Repeat([]byte{7}, secrets.KeySize)
 	keyFile := filepath.Join(t.TempDir(), "store")
 	if err := os.WriteFile(keyFile, key, 0o600); err != nil {

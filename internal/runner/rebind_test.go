@@ -15,7 +15,7 @@ import (
 )
 
 // rebindHost is a real Linker over a real Runner, as in
-// TestATaskLivesOnceThroughTheLinkerOverTheRunner, with the two
+// TestCoreATaskLivesOnceThroughTheLinkerOverTheRunner, with the two
 // stand-ins of newStandIns. Each test of a change of a realm calls
 // /sys/realm/Bind on the root's socket.
 type rebindHost struct {
@@ -107,7 +107,7 @@ func TestAFileInAnOwnedVolumeIsThereAfterABindWithExact(t *testing.T) {
 
 // A realm below reaches the new source of a name after the realm above binds
 // the name again.
-func TestARealmBelowReachesTheNewSourceOfANameAfterABindAgain(t *testing.T) {
+func TestCoreARealmBelowReachesTheNewSourceOfANameAfterABindAgain(t *testing.T) {
 	h := newRebindHost(t)
 	h.root.call(t, "New of the realm above", "/sys/realm/New", fmt.Sprintf(`{"name":"up","bind":{"/via":%q},"images":{"base":"base"}}`, "/"+heldService), &struct{}{})
 	h.root.call(t, "New of the realm below", "/sys/realm/New", `{"name":"up/down","bind":{"/n":"/via"},"images":{"base":"base"}}`, &struct{}{})

@@ -31,7 +31,7 @@ func testSandbox(t *testing.T) *podmanEnv {
 
 // With real podman and runsc: a task under sandbox prints, reads the release
 // of gVisor's kernel and not the host's, and ends with its own status.
-func TestATaskUnderSandboxPrintsAndEndsWithItsOwnStatus(t *testing.T) {
+func TestCoreATaskUnderSandboxPrintsAndEndsWithItsOwnStatus(t *testing.T) {
 	e := testSandbox(t)
 	ev, out := e.runForOutput(t, StartInput{Image: testImage, Sandbox: true, Args: []string{"sh", "-c", "uname -r; exit 3"}})
 	if ev.State != StateFailed || ev.ExitCode == nil || *ev.ExitCode != 3 || out != "4.19.0-gvisor\n" {
@@ -107,7 +107,7 @@ func TestATaskUnderSandboxHasALoopback(t *testing.T) {
 
 // With real podman and runsc: a task under sandbox connects to the socket of
 // its realm directory, which a process of the host holds.
-func TestATaskUnderSandboxConnectsToItsSocket(t *testing.T) {
+func TestCoreATaskUnderSandboxConnectsToItsSocket(t *testing.T) {
 	e := testSandbox(t)
 	cursor := e.cursor(t)
 	id := e.newRun(t)

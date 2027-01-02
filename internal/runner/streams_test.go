@@ -18,11 +18,11 @@ import (
 // A task's result is its standard output, and its log is its standard error.
 // This test runs one task that prints one line on each stream, through the
 // command line, a real Linker and a real Runner, over the real systemd user
-// manager and podman, as TestATaskLivesOnceThroughTheLinkerOverTheRunner
+// manager and podman, as TestCoreATaskLivesOnceThroughTheLinkerOverTheRunner
 // does. The parent reads the result alone on its own standard output and the
 // log alone on its own standard error, from "task run" and from "task
 // output"; and Output gives each stream by itself.
-func TestATaskResultIsItsStandardOutputAndItsLogItsStandardError(t *testing.T) {
+func TestCoreATaskResultIsItsStandardOutputAndItsLogItsStandardError(t *testing.T) {
 	realms := shortDir(t)
 	sockets := shortDir(t)
 	runnerSocket := filepath.Join(sockets, "runner.sock")

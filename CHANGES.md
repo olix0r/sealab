@@ -10,6 +10,19 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: a change runs the tests near it before the merge
+
+### New
+
+A change of Go code runs the tests of its package, those of the packages that import it, and the core set: the tests of `internal/runner` whose names start with `TestCore` (`docs/reference/testing.md`, "Before and after the merge").
+A change of the Linker, its paths, the Runner or the host still runs each package that uses it.
+A change of the gate runs the tests of the gate and of the merge queue.
+The gate runs everything after the merge, so `main` can hold a fault until that run ends.
+
+### Do
+
+Install, release and publish the commit that `tested` of the gate's `List` names, and not the tip of `main`.
+
 ## 2027-01-01: the gate tests `main` whole after each merge
 
 ### New

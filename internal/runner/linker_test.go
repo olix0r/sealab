@@ -92,7 +92,7 @@ type shownTask struct {
 // that the task makes, its end, its output, a stop and the
 // removal of the realm. It does not hold what the container can reach beyond
 // the sockets that the task looks for: the tests of the podman line hold that.
-func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
+func TestCoreATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 	realms := shortDir(t)
 	sockets := shortDir(t)
 	runnerSocket := filepath.Join(sockets, "runner.sock")
