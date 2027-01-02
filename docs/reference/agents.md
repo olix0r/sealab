@@ -298,7 +298,7 @@ The front gives the harness each address:
 
 - `claude`: the unix socket `/tmp/sealab-proxy/anthropic-PID.sock`, where PID is the front's process id, in `ANTHROPIC_UNIX_SOCKET`.
 - `codex`: a port of `127.0.0.1` that the system picks.
-  Codex reads no variable for the address of a provider, so the front names it in the setting `model_providers.sealab.base_url` of Codex's arguments.
+  Codex reads no variable for the address of a provider that its settings define, so the front names it in the setting `model_providers.sealab.base_url` of Codex's arguments.
   With arguments that are no task, the front puts the four settings that define the provider `sealab` before them, each as `-c KEY=VALUE`.
   It does not choose the provider: `-c model_provider="sealab"` or the same line in `config.toml` does.
   These settings win over those of `config.toml`, and a later `-c` of the caller wins over them.

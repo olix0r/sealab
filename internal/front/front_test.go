@@ -369,6 +369,25 @@ func TestWithNoServiceOfItsKindTheFrontStartsNoHarness(t *testing.T) {
 	}
 }
 
+// A directory of the addresses that is a link gives claude no socket, and the
+// front says so in one line. A task then starts no harness. Other arguments
+// start the program all the same.
+func TestAFrontWhoseAddressCannotBeMadeSaysSo(t *testing.T) {
+	for arg, status := range map[string]int{"task": 1, "--version": 0} {
+		f := standIn(t, recorder)
+		link := filepath.Join(shortDir(t), "link")
+		if err := os.Symlink(f.dir, link); err != nil {
+			t.Fatal(err)
+		}
+		f.dir = link
+		r := f.run(t, "claude", goodEnv, arg)
+		want := "claude: the directory of the addresses " + link + " is a link or no directory\n"
+		if r.status != status || r.stderr != want || f.ran() != (status == 0) {
+			t.Errorf("%s: status %d, stderr %q, harness ran %v", arg, r.status, r.stderr, f.ran())
+		}
+	}
+}
+
 // Each signal reaches the harness, and the front ends with its status.
 func TestEachSignalForAFrontReachesItsHarness(t *testing.T) {
 	for _, name := range frontNames {

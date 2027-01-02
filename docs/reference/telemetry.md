@@ -41,7 +41,7 @@ It sends a span for each prompt, model call, and tool call, a log record for eac
 `CLAUDE_CODE_OTEL_CONTENT_MAX_LENGTH=4096` truncates each tool output at 4,096 characters.
 Set this variable whenever you enable tool content: untruncated outputs can make an export larger than the service accepts, causing the service to reject the entire export.
 
-The Antigravity CLI `agy` sends telemetry to the same address when `ANTIGRAVITY_OTEL_ENABLED=true` is set in the realm's environment (see `agents.md`, "The Antigravity CLI").
+The Antigravity CLI `agy` sends telemetry when `ANTIGRAVITY_OTEL_ENABLED=true` is set in the realm's environment, to the address in `ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT`, which its front sets to its own port (see `agents.md`, "The Antigravity CLI").
 `agy` does not read trace context, and each of its spans starts its own trace.
 The intake moves those spans into the task's trace (see "The intake") with a link back to where each span came from.
 
