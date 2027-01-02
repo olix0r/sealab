@@ -111,6 +111,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	fs.StringVar(&cfg.Tools, "tools", "/vol/nix", "the volume that holds qemu, at this path in the realm of the Nix build")
 	fs.StringVar(&cfg.Remote, "remote", "sealab::s/git", "the git remote of the commits")
 	fs.DurationVar(&cfg.Daily, "daily", 24*time.Hour, "how often the gate runs the whole suite on a main that moved; 0 for never")
+	fs.BoolVar(&cfg.AfterMerge, "after-merge", true, "runs the whole suite on a main that moved, after each merge")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

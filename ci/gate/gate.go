@@ -36,6 +36,9 @@ const (
 	maxCommits = 20
 )
 
+// mergePoll is how often the gate looks for a merge. A test sets a shorter one.
+var mergePoll = time.Minute
+
 // recent is how long a flake counts for the item.
 const recent = 7 * 24 * time.Hour
 
@@ -45,6 +48,8 @@ type config struct {
 	// Daily is how often the gate runs the whole suite on a main that moved,
 	// or 0 for never.
 	Daily time.Duration
+	// AfterMerge runs the whole suite on a main that moved, after each merge.
+	AfterMerge bool
 	// Fetch is the realm of the fetch of the crates, and Crates the volume
 	// that holds them.
 	Fetch, Crates string
@@ -63,7 +68,7 @@ type config struct {
 	CheckClosure string
 }
 
-// entry is a commit in the queue. The first one runs.
+// entry is a commit in the queue of a lane. The first one runs.
 type entry struct {
 	Commit string `json:"commit"`
 	// ID names the task of the run, and Main is main at its start. Both and
@@ -80,17 +85,19 @@ type entry struct {
 	// the run itself.
 	Full  bool `json:"full,omitempty"`
 	Daily bool `json:"daily,omitempty"`
+	// Own says that the entry is in the line of the runs of main.
+	Own bool `json:"own,omitempty"`
 	// Choice is what the run runs, and nil until it is known.
 	Choice *choice `json:"choice,omitempty"`
 }
 
 // key names the run of e: a run that must be whole is not one that may not be.
 type key struct {
-	commit string
-	full   bool
+	commit    string
+	full, own bool
 }
 
-func (e entry) key() key { return key{e.Commit, e.Full} }
+func (e entry) key() key { return key{e.Commit, e.Full, e.Own} }
 
 // whole is the last whole run of main with -race.
 type whole struct {
@@ -113,7 +120,9 @@ type flake struct {
 
 // state is what the file state.json holds.
 type state struct {
+	// Queue is the line of the calls, and Main that of the runs of main.
 	Queue []entry `json:"queue"`
+	Main  []entry `json:"main_queue,omitempty"`
 	// Results and Logs have the oldest first.
 	Results []Result `json:"results"`
 	Flakes  []*flake `json:"flakes"`
@@ -125,6 +134,11 @@ type state struct {
 	Since []Covers `json:"since,omitempty"`
 	// Tried is when the gate last asked for a run of main itself.
 	Tried time.Time `json:"tried,omitzero"`
+	// Tested is the newest commit of main that passed a whole run, and MainRun
+	// the newest whole run of main.
+	Tested  *testedMain `json:"tested,omitempty"`
+	MainRun *mainRun    `json:"main_run,omitempty"`
+	Asked   *askedMain  `json:"asked,omitempty"`
 }
 
 // call is a run that callers wait for.
@@ -138,12 +152,17 @@ type gate struct {
 	cfg    config
 	logger *slog.Logger
 	git    *mirror
-	// tasks runs the suites, fetches the fetches of the crates, machines the
-	// machines, nixes the builds with Nix, and checks the test drivers.
-	tasks, fetches, machines, nixes, checks *taskClient
+	// tasks calls the services of the gate's realm. Each lane has its own
+	// clients for its tasks.
+	tasks *taskClient
 
-	// wake holds one value when the queue may have a new entry.
-	wake chan struct{}
+	// wake holds one value for a lane when its line may have a new entry.
+	wake [2]chan struct{}
+
+	// parts holds the realms that the lanes hold.
+	parts *parts
+	// noting and filing hold the two lanes one after the other.
+	noting, filing sync.Mutex
 
 	// mu guards st and calls, and holds each write of the state beside the
 	// others.
@@ -154,13 +173,8 @@ type gate struct {
 
 // newGate reads the state of the directory cfg.State.
 func newGate(cfg config, logger *slog.Logger) (*gate, error) {
-	g := &gate{cfg: cfg, logger: logger, wake: make(chan struct{}, 1), calls: map[key]*call{},
-		tasks: newTaskClient(cfg, cfg.Realm), fetches: newTaskClient(cfg, cfg.Fetch), machines: newTaskClient(cfg, cfg.Machine)}
-	g.machines.image, g.machines.devices = cfg.MachineImage, []string{"kvm"}
-	g.nixes, g.checks = newTaskClient(cfg, cfg.Nix), newTaskClient(cfg, cfg.Check)
-	for _, c := range []*taskClient{g.nixes, g.checks} {
-		c.image, c.devices = cfg.NixImage, []string{"kvm"}
-	}
+	g := &gate{cfg: cfg, logger: logger, calls: map[key]*call{}, parts: newParts(), tasks: newTaskClient(cfg, cfg.Realm),
+		wake: [2]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1)}}
 	if err := os.MkdirAll(filepath.Join(cfg.State, "logs"), 0o700); err != nil {
 		return nil, err
 	}
@@ -186,7 +200,17 @@ func newGate(cfg config, logger *slog.Logger) (*gate, error) {
 			g.st.Results[i].Covers = &covers
 		}
 	}
-	for _, e := range g.st.Queue {
+	// A gate with one line ran the run of the day in it. One that has not
+	// started goes to its own.
+	g.st.Queue = slices.DeleteFunc(g.st.Queue, func(e entry) bool {
+		if !e.Daily || e.ID != "" || e.Own {
+			return false
+		}
+		e.Own = true
+		g.st.Main = []entry{e}
+		return true
+	})
+	for _, e := range slices.Concat(g.st.Queue, g.st.Main) {
 		g.calls[e.key()] = &call{done: make(chan struct{})}
 	}
 	return g, nil
@@ -294,7 +318,8 @@ func (g *gate) join(commit string, again, full bool) (*call, Result, error) {
 	if r, ok := g.result(commit); ok && answers(r, again, full) {
 		return nil, r, nil
 	}
-	for _, e := range g.st.Queue {
+	// The run of main that is under way answers the call too.
+	for _, e := range slices.Concat(g.st.Queue, g.st.Main) {
 		if e.Commit == commit && (e.Full || !full) {
 			return g.calls[e.key()], Result{}, nil
 		}
@@ -308,126 +333,61 @@ func (g *gate) join(commit string, again, full bool) (*call, Result, error) {
 	c := &call{done: make(chan struct{})}
 	g.calls[e.key()] = c
 	select {
-	case g.wake <- struct{}{}:
+	case g.wakeOf(false) <- struct{}{}:
 	default:
 	}
 	return c, Result{}, nil
 }
 
-// work runs the queue, one commit at a time, until ctx ends. The end of ctx
-// ends no task: a new start joins it.
+// work runs the two lanes until ctx ends.
 func (g *gate) work(ctx context.Context) {
-	for ctx.Err() == nil {
-		g.mu.Lock()
-		var e entry
-		if len(g.st.Queue) > 0 {
-			e = g.st.Queue[0]
-		}
-		g.mu.Unlock()
-		if e.Commit == "" {
-			if g.daily(ctx) {
-				continue
-			}
-			var tick <-chan time.Time
-			if g.cfg.Daily > 0 {
-				tick = time.After(g.cfg.Daily / 24)
-			}
-			select {
-			case <-g.wake:
-			case <-tick:
-			case <-ctx.Done():
-			}
-			continue
-		}
-		res, rep, err := g.runOne(ctx, &e)
-		if ctx.Err() != nil {
-			return
-		}
-		if err != nil {
-			g.logger.Error("the run broke", slog.String("commit", e.Commit), slog.Any("error", err))
-			err = service.Errorf(service.Unavailable, "the run of %s broke: %v", e.Commit, err)
-		}
-		since := g.finish(e, res, rep, err)
-		// A run that broke can leave its machine under way.
-		if e.Machine {
-			if err := g.machines.end(ctx, e.machineLabel()); err != nil {
-				g.logger.Warn("the task stays", slog.String("task", e.machineLabel()), slog.Any("error", err))
-			}
-		}
-		// A run that broke can leave its suite under way too, and the next
-		// run takes the directory in which it writes.
-		drop := g.tasks.remove
-		if err != nil {
-			drop = g.tasks.end
-		}
-		if err := drop(ctx, e.label()); err != nil {
-			g.logger.Warn("the task stays", slog.String("task", e.label()), slog.Any("error", err))
-		}
-		g.nixTasks(e, func(c *taskClient, label string) {
-			drop := c.remove
-			if err != nil {
-				drop = c.end
-			}
-			if err := drop(ctx, label); err != nil {
-				g.logger.Warn("the task stays", slog.String("task", label), slog.Any("error", err))
-			}
-		})
-		if err == nil {
-			g.fileItem(ctx)
-			// A run with no -race can say that main fails, and not that the
-			// fault that a run with -race found is gone.
-			if res.Covers.Whole && (e.Daily || e.Commit == e.Main && (res.Covers.Race || res.Result == failed)) {
-				g.fileMain(ctx, *res, since)
-			}
-		}
-	}
+	calls, main := g.lane(false), g.lane(true)
+	// A new start claims what each run under way holds, before a lane starts
+	// a part.
+	calls.rejoin(ctx)
+	main.rejoin(ctx)
+	var both sync.WaitGroup
+	both.Go(func() { calls.run(ctx) })
+	both.Go(func() { main.run(ctx) })
+	both.Wait()
 }
 
-func (e entry) label() string { return "gate-" + e.ID }
-
-// daily puts main in the queue, to run whole and with -race, when the last such
-// run is a day old and main has moved since. It runs when the queue is empty, so
-// a run that somebody asked for goes first. It says whether it put it there.
-func (g *gate) daily(ctx context.Context) bool {
-	g.mu.Lock()
-	last, tried := g.st.Whole, g.st.Tried
-	g.mu.Unlock()
-	if g.cfg.Daily == 0 || time.Since(last.At) < g.cfg.Daily || time.Since(tried) < g.cfg.Daily {
-		return false
+// line is the queue of a lane: that of the calls, or that of the runs of main.
+func (s *state) line(own bool) *[]entry {
+	if own {
+		return &s.Main
 	}
-	if err := g.git.fetch(ctx); err != nil {
-		g.logger.Warn("the gate cannot fetch", slog.Any("error", err))
-		return false
-	}
-	main, err := g.git.resolve(ctx, "refs/heads/main")
-	if err != nil || main == last.Commit {
-		return false
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if len(g.st.Queue) > 0 {
-		return false
-	}
-	e := entry{Commit: main, Full: true, Daily: true}
-	g.st.Queue, g.st.Tried = []entry{e}, time.Now().UTC()
-	g.calls[e.key()] = &call{done: make(chan struct{})}
-	if err := g.save(); err != nil {
-		g.logger.Error("the gate cannot write its state", slog.Any("error", err))
-	}
-	return true
+	return &s.Queue
 }
 
-// setHead writes e, the first entry of the queue.
-func (g *gate) setHead(e entry) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.st.Queue[0] = e
-	return g.save()
+// head gives the first entry of the line of the lane, which runs.
+func (l *lane) head() (entry, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if line := *l.st.line(l.own); len(line) > 0 {
+		return line[0], true
+	}
+	return entry{}, false
+}
+
+func (g *gate) wakeOf(own bool) chan struct{} {
+	if own {
+		return g.wake[1]
+	}
+	return g.wake[0]
+}
+
+// setHead writes e, the first entry of the line of the lane.
+func (l *lane) setHead(e entry) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	(*l.st.line(l.own))[0] = e
+	return l.save()
 }
 
 // runOne runs the suite on the commit of e, the first of the queue, and
 // judges what it said. An error says that the gate could not tell.
-func (g *gate) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
+func (g *lane) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
 	if e.ID == "" {
 		e.ID, e.Started = strings.ToLower(rand.Text()[:8]), time.Now().UTC()
 		if err := g.setHead(*e); err != nil {
@@ -445,6 +405,9 @@ func (g *gate) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
 			return nil, nil, err
 		}
 		if err := g.fetchCrates(ctx, e, dir); err != nil {
+			return nil, nil, err
+		}
+		if _, err := g.take(ctx, e.label(), g.cfg.Realm, true); err != nil {
 			return nil, nil, err
 		}
 		has, herr := g.hasMachine(ctx)
@@ -468,7 +431,7 @@ func (g *gate) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
 	// With the memory for both, the machine runs beside the suite, and else
 	// after it.
 	if e.Machine {
-		both, err := g.fits(ctx, g.cfg.Realm, g.cfg.Machine)
+		both, err := g.take(ctx, e.machineLabel(), g.cfg.Machine, false)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -494,8 +457,8 @@ func (g *gate) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
 		if nix != nil || e.Choice == nil || len(e.Choice.Nix) == 0 {
 			return nil
 		}
-		if len(beside) > 0 {
-			if ok, err := g.fits(ctx, append(beside, g.cfg.Nix)...); err != nil || !ok {
+		if _, done := g.nixKept(*e); !done && len(beside) > 0 {
+			if ok, err := g.take(ctx, e.buildLabel(), g.cfg.Nix, false, beside...); err != nil || !ok {
 				return err
 			}
 		}
@@ -514,6 +477,7 @@ func (g *gate) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	g.release(e.label())
 
 	// A test of the commit can write the volume of the runs, so the gate
 	// follows no link out of it. It opens the volume and not the directory of
@@ -584,7 +548,7 @@ func (e entry) fetchLabel() string { return e.label() + "-fetch" }
 // pause, so that the commit stays in the queue. A fetch that meets its limit
 // with no such answer is tried fetchTries times in all, and then is an error. A
 // source with no crate needs no task.
-func (g *gate) fetchCrates(ctx context.Context, e *entry, dir string) error {
+func (g *lane) fetchCrates(ctx context.Context, e *entry, dir string) error {
 	c, err := readChoice(dir)
 	if err != nil {
 		return err
@@ -689,8 +653,24 @@ func readBounded(root *os.Root, name string, limit int64) ([]byte, error) {
 
 func cutNote(n int64) string { return fmt.Sprintf("\n… %d bytes cut …\n", n) }
 
+// realDir makes the directory at path. A test of the other lane writes the
+// volume that holds it, and can have put a link in its place.
+func realDir(path string) error {
+	if info, err := os.Lstat(path); err == nil && !info.IsDir() {
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+	}
+	return os.MkdirAll(path, 0o700)
+}
+
 // prepare puts the source of the commit and the program of the suite in dir.
-func (g *gate) prepare(ctx context.Context, e *entry, dir string) error {
+func (g *lane) prepare(ctx context.Context, e *entry, dir string) error {
+	if g.own {
+		if err := cmp.Or(realDir(g.cfg.Work), realDir(g.cfg.Crates)); err != nil {
+			return err
+		}
+	}
 	if err := removeAll(dir); err != nil {
 		return err
 	}
@@ -896,7 +876,8 @@ func (g *gate) judge(ctx context.Context, e entry, rep *report) (*Result, error)
 func (g *gate) finish(e entry, res *Result, rep *report, err error) (since []Covers) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.st.Queue = slices.DeleteFunc(g.st.Queue, func(q entry) bool { return q.key() == e.key() })
+	line := g.st.line(e.Own)
+	*line = slices.DeleteFunc(*line, func(q entry) bool { return q.key() == e.key() })
 	since = slices.Clone(g.st.Since)
 	var kept Result
 	if err == nil {

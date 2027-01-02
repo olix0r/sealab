@@ -458,7 +458,7 @@ func (c *taskClient) show(ctx context.Context, realm string) (realmShow, error) 
 }
 
 // hasMachine says whether the gate has the realm of the machine.
-func (g *gate) hasMachine(ctx context.Context) (bool, error) {
+func (g *lane) hasMachine(ctx context.Context) (bool, error) {
 	_, err := g.tasks.show(ctx, g.cfg.Machine)
 	if isCode(err, service.NotFound) {
 		return false, nil
@@ -470,7 +470,7 @@ func (g *gate) hasMachine(ctx context.Context) (bool, error) {
 // realms at once. The Nix part runs one task at a time, so the realm of its
 // build stands for the larger of its two. A realm with no limit of its own
 // gives no figure.
-func (g *gate) fits(ctx context.Context, realms ...string) (bool, error) {
+func (g *lane) fits(ctx context.Context, realms ...string) (bool, error) {
 	limit := func(realm string) (uint64, error) {
 		r, err := g.tasks.show(ctx, realm)
 		return r.MemoryMax, err
@@ -499,17 +499,34 @@ func (g *gate) fits(ctx context.Context, realms ...string) (bool, error) {
 func (e entry) machineLabel() string { return e.label() + "-machine" }
 
 // machineOut is the directory of the machine of the run of e.
-func (g *gate) machineOut(e *entry) string { return filepath.Join(g.cfg.VM, e.ID) }
+func (g *lane) machineOut(e *entry) string { return filepath.Join(g.cfg.VM, e.ID) }
 
 // startMachine starts the task of the machine of e, or joins the one that
 // there is.
-func (g *gate) startMachine(ctx context.Context, e *entry, dir string) error {
+func (g *lane) startMachine(ctx context.Context, e *entry, dir string) error {
 	_, err := g.machines.state(ctx, e.machineLabel())
 	if !isCode(err, service.NotFound) {
 		return err
 	}
+	// A machine that waited for the other lane keeps its whole time.
+	began := time.Now()
+	if _, err := g.take(ctx, e.machineLabel(), g.cfg.Machine, true); err != nil {
+		return err
+	}
+	if waited := time.Since(began).Truncate(time.Second); waited > 0 {
+		e.Deadline = e.Deadline.Add(waited)
+		if err := g.setHead(*e); err != nil {
+			return err
+		}
+	}
 	// Nothing of an earlier run must stand for what this one does not write.
-	if err := emptyDir(g.cfg.VM); err != nil {
+	// The directory of the other lane is not of this one.
+	if g.own {
+		if err := realDir(g.cfg.VM); err != nil {
+			return err
+		}
+	}
+	if err := emptyDir(g.cfg.VM, mainDir); err != nil {
 		return err
 	}
 	out := g.machineOut(e)
@@ -522,7 +539,7 @@ func (g *gate) startMachine(ctx context.Context, e *entry, dir string) error {
 
 // joinMachine waits for the machine of e, and adds its report to rep. It
 // returns the log of the machine.
-func (g *gate) joinMachine(ctx context.Context, e *entry, dir string, rep *report) ([]byte, error) {
+func (g *lane) joinMachine(ctx context.Context, e *entry, dir string, rep *report) ([]byte, error) {
 	if err := g.startMachine(ctx, e, dir); err != nil {
 		return nil, err
 	}
@@ -530,6 +547,7 @@ func (g *gate) joinMachine(ctx context.Context, e *entry, dir string, rep *repor
 	if err != nil {
 		return nil, err
 	}
+	g.release(e.machineLabel())
 	// A test can write the volume of the machine, so the gate follows no link
 	// out of it.
 	root, err := os.OpenRoot(g.cfg.VM)
