@@ -39,8 +39,13 @@ var shards = []struct {
 	{"ci/gate", []string{"TestAC", "TestA"}},
 }
 
-// timeout is the time limit of each run of tests.
-const timeout = "25m"
+// timeout is the time limit of each run of tests, and raceTimeout that in a run
+// of the suite with -race. The dearest tests of the Linker take over 20 minutes of a
+// processor with -race, and all shards share the few processors of the realm.
+const (
+	timeout     = "25m"
+	raceTimeout = "75m"
+)
 
 // The test of the trees also runs with no -race and with 60 cases, in each run
 // that has its package whole.
@@ -52,13 +57,21 @@ const (
 
 var listed = regexp.MustCompile(`^(Test|Example|Fuzz)\S*$`)
 
+// timeout is the time limit of each run of tests of s.
+func (s *suite) timeout() string {
+	if s.choice.Race {
+		return raceTimeout
+	}
+	return timeout
+}
+
 // goTest is the start of each run of tests.
 func (s *suite) goTest(more ...string) []string {
 	args := []string{"go", "test"}
 	if s.choice.Race {
 		args = append(args, "-race")
 	}
-	return slices.Concat(args, []string{"-count=1", "-v", "-json", "-timeout", timeout}, more)
+	return slices.Concat(args, []string{"-count=1", "-v", "-json", "-timeout", s.timeout()}, more)
 }
 
 // event is a line of go test -json.
@@ -776,7 +789,7 @@ func (s *suite) trees() (done, error) {
 			// The package has no test file.
 			return d, nil
 		}
-		d, err = s.command(dir, []string{"SEALAB_PROP_CASES=60"}, bin, "-test.v", "-test.timeout", timeout, "-test.run", treesTest+"$")
+		d, err = s.command(dir, []string{"SEALAB_PROP_CASES=60"}, bin, "-test.v", "-test.timeout", s.timeout(), "-test.run", treesTest+"$")
 	}
 	if err == nil {
 		s.logJob("trees", d, false)

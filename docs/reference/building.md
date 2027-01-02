@@ -408,7 +408,7 @@ The release build of `tether/` leaves out the tests under `cfg(debug_assertions)
 The suite has no interface but loopback, so some tests of `tether/` leave out their check of an address of another interface of the host, and count as passed.
 
 Then the suite runs `gofmt -l .`, `go vet ./...`, and `go test -count=1 -v -timeout 25m` on every package, all in parallel.
-Only the daily run of `main` adds `-race`, which makes some tests over 20 times dearer, and `covers.race` of its result is true.
+Only the daily run of `main` adds `-race`, which makes some tests over 20 times dearer, so it has `-timeout 75m`, and `covers.race` of its result is true.
 A data race can therefore reach `main`, and the daily run finds it: run `go test -race` on the packages that you change when they share memory between goroutines.
 A run of a part runs the packages and the crates of its choice, and `gofmt` and `go vet` only when the change has a Go file.
 `internal/linker`, `internal/cli`, `internal/top`, and `ci/gate` are split into shards, and each test runs exactly once (`ci/gate/suite.go`, `shards`).
