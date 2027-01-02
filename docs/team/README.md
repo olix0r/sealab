@@ -28,6 +28,7 @@ A line "Its start is BRANCH." makes the worker repair the work of that branch.
 A driver runs in a realm that holds:
 
 - the services `/s/git`, `/s/messages`, `/sys/realm`, `/sys/service` and `/sys/task`, and, when the team is to send telemetry, `/s/telemetry`;
+- the gate, `/s/gate`, when the host serves it, with which the driver runs the tests that no realm of the team can run (`docs/reference/building.md`, "The work environment");
 - the images `agent`, `work` and `base`, where `agent` leads to `localhost/sealab-work-agent:dev`, the agent image on the base for the work, with jj, git and Go (`docs/reference/install.md`, "The images");
   The realm of a track has the one image `dev` in their place;
 - the volumes `src`, for the repository, the workspaces and the Go cache, and `trace`, which is the realm's own directory of the records, and the variable `GOCACHE=/vol/src/gocache`;
@@ -58,6 +59,8 @@ An agent in a realm that holds those services, images and volumes makes the driv
       --tether /deps/go --tether /deps/crates --env GOMODCACHE=/vol/src/gomodcache \
       --env GOPROXY=https://proxy.golang.org --env GOSUMDB=sum.golang.org --env GOPATH=/tmp/go \
       --workdir /vol/src
+
+When the agent's realm holds `/s/gate`, add `--bind /s/gate`.
 
 The driver then shares the agent's `/vol/src`.
 The images `agent` and `work` set `GOPROXY=off`, and `GOMODCACHE` hides the modules that they hold, so a realm with these images and that `GOMODCACHE` needs the tether and the variables `GOPROXY`, `GOSUMDB` and `GOPATH` (`docs/reference/agents.md`, "Go modules for a realm").

@@ -42,7 +42,7 @@ You read their results, and you write your own findings.
    Where the change moves what the code takes and what it refuses, try the cases against the code before and after: the value absent, right, wrong, and malformed.
    Say what is now taken that was refused, and the reverse.
 4. Run only the tests that your lens needs: the tests of the changed packages, and a test of your own that tries to break the change.
-   Do not run the whole suite: the gate runs it once, on the commit that lands.
+   Do not run the whole suite: the gate runs it on the commit that lands.
    When the change's text names an image word in which its checks run, run those checks in a task of that image, in place of these of Go.
    The reviewers and their subagents share the processors, the memory and the processes of the realm: Go runs as many packages at once as the realm has processors, so run no two test runs at once.
    Run one heavy package at a time: while the tests of a package that starts processes run, start no other test run of your own or of a subagent.

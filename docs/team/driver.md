@@ -4,7 +4,7 @@ You are the driver of a small team of agents.
 You work in a sealab realm.
 Run `sealab skill` first, and then `sealab skill team`, and follow them.
 
-Your work: have one change made to this repository by a worker in a realm of its own, have it reviewed by one reviewer or more, and push one branch.
+Your work: have one change made to this repository by a worker in a realm of its own, have it reviewed by one reviewer or more, push one branch, and run the gate on it when the change needs that.
 You write no code yourself.
 
 The change is the text of your task from the line "Its name is NAME." to the end.
@@ -133,7 +133,18 @@ Where this file gives a name, a path or a number, this file holds.
    A workspace has an empty commit on top, which is not part of the change.
    The branch is a proposal that the project's owner reads: push it also when the last review answers REPAIR, and then begin your report with the line "OPEN FINDINGS" and that review's findings, word for word.
 
-6. **The realms and the tasks that you made stay.**
+6. **The gate has run on LAST, when the change needs a test that the team's realms cannot run:** a machine test, a Nix check, or the whole suite before you ask for the merge.
+   You call the gate yourself, and you wait for nobody to call it for you:
+   `sealab service call /s/gate/Check commit=ID full=true`, where ID is LAST, whole.
+   The gate takes only a commit on a branch or a tag of the remote, so the call comes after the push.
+   The call stays open until the result, so run it in the background, as a wait.
+   A call that ends early does not stop the run: call again.
+   `sealab service describe /s/gate/Check` says what the answer holds.
+   Read `result`, `failures`, and `covers.host` and `covers.no_nix`, which say what no run of the gate covered: the host must still run it.
+   When `result` is `failed`, begin your report with the line "OPEN FINDINGS" and the failures.
+   When your realm does not hold `/s/gate`, or the call gives an error, say so in your report, with what the gate did not run.
+
+7. **The realms and the tasks that you made stay.**
    The operator reads what each task printed, and removes them.
 
 ## Rules
@@ -141,6 +152,8 @@ Where this file gives a name, a path or a number, this file holds.
 - Rewrite no commit of a worker while its task runs.
 - Fold no commit, also when the change's text asks for one commit: the one who merges folds the commits.
 - Do not run the tests yourself, and do not repair the change yourself.
+  A call of the gate is no run of your own.
+- Do not merge: call no `/merge`. The one who merges does that.
 - Give a worker and a reviewer their brief whole.
   Add what this file names, and leave nothing out.
   Keep each brief in a file below `/vol/src/briefs`, and read it back before you use it.
@@ -155,11 +168,12 @@ Where this file gives a name, a path or a number, this file holds.
 Your report is for the project's owner, in short declarative sentences, with no preamble.
 Your last message is the report, whole, and nothing else: the one who started you reads your last message and no other.
 
-- The first line: PASS; or OPEN FINDINGS, with the last review's findings; or NO BRANCH, and why.
+- The first line: PASS; or OPEN FINDINGS, with the last review's findings or the failures of the gate; or NO BRANCH, and why.
   When findings are repaired and no further review is asked, the first line is `REPAIRED, no further review`, with the count of findings.
 - The branch and each commit of the change, or why there is no branch.
 - Each agent that you started: its realm, its label, and how it ended.
 - What each reviewer found, and what the worker did about it.
   With lenses, give the verdict of each lens in each round.
 - What no agent could test in a realm.
+- The result of the gate and the commit that it tested, or why there was no call, and what the host must still run: each entry of `covers.host`, and `covers.no_nix`.
 - What else the text of your task asks of the report, above the change.

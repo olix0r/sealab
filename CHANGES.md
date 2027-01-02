@@ -10,6 +10,27 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: a team calls the gate itself
+
+### New
+
+The realm `sealab/team` and each track of work hold `/s/gate`, the gate.
+The driver of a team calls `/s/gate/Check` on the commit that it pushed, when the change needs a test that its realm cannot run.
+A team does not call `/merge`.
+
+### Do
+
+On the host, while `sealab/merge` serves the gate, bind it in `sealab`:
+
+    sealab realm bind sealab --bind /s/gate=./merge/gate/gate
+
+Then run `nix run .#work-env -- TRACK` for each track.
+Without that bind, the command cannot give the name to a track.
+
+### Going back
+
+Run `sealab realm unbind sealab/team/TRACK --bind /s/gate` for each track, and then `sealab realm unbind sealab/team --bind /s/gate`.
+
 ## 2027-01-02: a `Bind` can break a bind of a realm below
 
 ### New

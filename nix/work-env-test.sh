@@ -79,7 +79,7 @@ jq -e . "$dir/out" >/dev/null || fail "the text does not parse"
 holds() { jq -e "$1" "$dir/out" >/dev/null || fail "the text lacks: $1"; }
 holds 'keys == ["sealab", "sealab/team"]'
 holds 'all(.[]; .protocol == "sealab.olix0r.net/realm/v1")'
-names='["/git", "/s/agy", "/s/antigravity", "/s/git", "/s/messages", "/s/telemetry", "/sys/realm", "/sys/service", "/sys/task", "/telemetry/write"]'
+names='["/git", "/s/agy", "/s/antigravity", "/s/gate", "/s/git", "/s/messages", "/s/telemetry", "/sys/realm", "/sys/service", "/sys/task", "/telemetry/write"]'
 # The realm `sealab/team` holds what a track takes, and states no daemon.
 holds '.sealab | keys == ["protocol", "realms"]'
 holds '.sealab.realms | keys == ["team"]'

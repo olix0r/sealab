@@ -586,6 +586,7 @@ sealab realm new sealab/merge/run --image dev --bind /gate --bind /sys/service
 - If `sealab` has the git service at a different path, give it to `sealab/merge` with an option such as `--bind /s/git=/git/sealab`.
 - To file the item, give `sealab/merge` an item list, for example with `--bind /s/items=/items/atrt`, and then give it to `sealab/merge/gate` with `--bind /s/items`.
 - To give a realm below `sealab` access to the gate, run `sealab realm bind sealab --bind /gate=./merge/gate/gate`, and then `sealab realm bind sealab/REALM --bind /gate`.
+- The tracks of work take the gate as `/s/gate`: run `sealab realm bind sealab --bind /s/gate=./merge/gate/gate` (see "The work environment").
 
 A gate with no `fetch` realm needs the realm, the `crates` volume and the tethers.
 Wait until `List` shows no run, and run these commands:
@@ -1067,10 +1068,20 @@ The longer realm path does not change this, because each segment of a realm's na
 
 The root already has:
 
-- The `sealab` realm, with `/s/agy`, `/s/git`, `/s/messages`, `/s/telemetry`, `/sys/realm`, `/sys/service`, and `/sys/task`.
+- The `sealab` realm, with `/s/agy`, `/s/gate`, `/s/git`, `/s/messages`, `/s/telemetry`, `/sys/realm`, `/sys/service`, and `/sys/task`.
 - The names from before, `/git`, `/s/antigravity`, and `/telemetry/write`, in that realm too.
   The texts of `sealab/team` and of a track state them, because `realm apply` removes a bind that its text omits.
 - The `/deps/go` and `/deps/crates` tethers and the `trace` volume in that realm.
+
+`/s/gate` is the gate (see "The gate").
+The host binds it in `sealab`, while `sealab/merge` serves the gate:
+
+```
+sealab realm bind sealab --bind /s/gate=./merge/gate/gate
+```
+
+Without that bind, the command cannot give the name to a track.
+Each task of a track can call `/s/gate/Check` and `/s/gate/List`, so the driver of a team runs the tests that its realm cannot run (`docs/team/driver.md`).
 
 These commands on the host make the tethers, and give them to `sealab`:
 
