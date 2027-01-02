@@ -164,6 +164,8 @@ func TestACommandOfAProxyHasNoBlockedStop(t *testing.T) {
 // the name of the binary, and Go gives its command the mask that it started
 // with. The realm then holds no such service, so the run makes none of the fixed
 // addresses, which another program of the host can hold.
+// The command is sh, because "sealab proxy" looks for its command before it asks
+// the realm, and the sandbox of a Nix build has no other program on this PATH.
 func TestSealabProxyHasNoBlockedStop(t *testing.T) {
 	pid, mask := make(chan int, 1), make(chan string, 1)
 	var once sync.Once
@@ -172,7 +174,7 @@ func TestSealabProxyHasNoBlockedStop(t *testing.T) {
 		once.Do(func() { mask <- blockedOf(<-pid) })
 		service.WriteError(w, service.Errorf(service.NotFound, "the stand-in holds no such name"))
 	}))
-	cmd := exec.Command(linked(t, "blocked"), linked(t, otherName), otherName, "proxy", "/s/messages", "--", "true")
+	cmd := exec.Command(linked(t, "blocked"), linked(t, otherName), otherName, "proxy", "/s/messages", "--", "sh", "-c", ":")
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "SEALAB_SOCKET=" + realm.Socket}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
