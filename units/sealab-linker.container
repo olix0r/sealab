@@ -31,8 +31,9 @@ ExecStartPre=/usr/bin/mkdir -p -m 0700 %t/sealab/key
 # fail: the Linker starts all the same, and a start that names a secret fails.
 # LoadCredentialEncrypted keeps the unit down then, so do not use it. A
 # systemd-creds that hangs is bounded: the time limit of the unit's start fails
-# the whole unit.
-ExecStartPre=-/bin/sh -c 'rm -f "$$1"; test ! -e "$$0" || exec timeout 20 systemd-creds decrypt --user --name=sealab-store "$$0" "$$1"' %S/sealab/state/secrets/key %t/sealab/key/store
+# the whole unit. Each program is named by its path, which an install for NixOS
+# rewrites: the PATH of a user unit there has none of them.
+ExecStartPre=-/bin/sh -c '/usr/bin/rm -f "$$1"; test ! -e "$$0" || exec /usr/bin/timeout 20 /usr/bin/systemd-creds decrypt --user --name=sealab-store "$$0" "$$1"' %S/sealab/state/secrets/key %t/sealab/key/store
 # The key, and the secrets of the tasks, are memory of this unit's, which does
 # not go to swap.
 MemorySwapMax=0

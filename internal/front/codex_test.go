@@ -3,15 +3,14 @@ package front
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
-
-	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
 // codexArgs is the argument list of Codex for a task with a home of its own.
-func codexArgs(f *fixture, model, retries, task string) []string {
+func codexArgs(base, model, retries, task string) []string {
 	p := "model_providers.sealab."
 	args := []string{
 		"exec",
@@ -31,7 +30,7 @@ func codexArgs(f *fixture, model, retries, task string) []string {
 		{"developer_instructions", `"` + systemPrompt + `"`},
 		{"model_provider", `"sealab"`},
 		{p + "name", `"sealab"`},
-		{p + "base_url", `"http://` + f.tcp + `/v1"`},
+		{p + "base_url", `"` + base + `"`},
 		{p + "wire_api", `"responses"`},
 		{p + "env_key", `"SEALAB_KEY"`},
 		{p + "request_max_retries", "0"},
@@ -50,13 +49,43 @@ stat -c %a "$CODEX_HOME" > "$REC/mode"
 `)
 }
 
-// The address of the kind openai, which codex speaks to, is the proxy's.
-func TestTheCodexFrontGivesCodexTheAddressOfItsKind(t *testing.T) {
-	f := codexStandIn(t)
-	f.run(t, "codex", goodEnv, "a task")
-	k, _ := proxy.Lookup("openai")
-	if k.Address != "127.0.0.1:11811" || !slices.Contains(f.args(t), `model_providers.sealab.base_url="http://`+f.tcp+`/v1"`) {
-		t.Errorf("the address %s, arguments %q", k.Address, f.args(t))
+// baseURL is the address that the settings of Codex's arguments name.
+func baseURL(args []string) string {
+	for _, a := range args {
+		if v, ok := strings.CutPrefix(a, `model_providers.sealab.base_url="`); ok {
+			return strings.TrimSuffix(v, `"`)
+		}
+	}
+	return ""
+}
+
+// Codex gets the front's own port in its settings. With arguments that are no
+// task, the front puts the provider before them and does not choose it.
+func TestTheCodexFrontGivesCodexItsOwnAddress(t *testing.T) {
+	own := regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]+/v1$`)
+	for _, args := range [][]string{{"a task"}, {"resume", "--last"}} {
+		f := standIn(t, recorder)
+		if r := f.run(t, "codex", goodEnv, args...); r.status != 0 || r.stderr != "" {
+			t.Fatalf("%q: status %d, stderr %q", args, r.status, r.stderr)
+		}
+		got := f.args(t)
+		base := baseURL(got)
+		if !own.MatchString(base) || base == "http://127.0.0.1:11811/v1" {
+			t.Errorf("%q: the address %q is not the front's own, arguments %q", args, base, got)
+		}
+		if args[0] != "resume" {
+			continue
+		}
+		want := []string{
+			"-c", `model_providers.sealab.name="sealab"`,
+			"-c", `model_providers.sealab.base_url="` + base + `"`,
+			"-c", `model_providers.sealab.wire_api="responses"`,
+			"-c", `model_providers.sealab.env_key="SEALAB_KEY"`,
+			"resume", "--last",
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("arguments %q, want %q", got, want)
+		}
 	}
 }
 
@@ -77,7 +106,7 @@ func TestTheCodexFrontStartsTheHarnessWithTheFlagsAndTheSettingsOfAHeadlessRun(t
 		if r := finish(t, cmd); r.status != 0 || r.stderr != "" {
 			t.Fatalf("status %d, stderr %q", r.status, r.stderr)
 		}
-		if got, want := f.args(t), codexArgs(f, c.model, "2", c.task); !slices.Equal(got, want) {
+		if got, want := f.args(t), codexArgs(baseURL(f.args(t)), c.model, "2", c.task); !slices.Equal(got, want) {
 			t.Errorf("arguments:\n%q\nwant\n%q", got, want)
 		}
 		if got := f.read(t, "stdin"); got != "end\n" {
@@ -179,7 +208,7 @@ func TestTheCodexFrontGivesTheEffortAndTheAccessProgramOnlyWhenSet(t *testing.T)
 		if r := f.run(t, "codex", env, "a task"); r.status != 0 || r.stderr != "" {
 			t.Fatalf("%q: status %d, stderr %q", c.env, r.status, r.stderr)
 		}
-		want := codexArgs(f, "gpt-6.2-astra", "2", "a task")
+		want := codexArgs(baseURL(f.args(t)), "gpt-6.2-astra", "2", "a task")
 		want = slices.Insert(want, len(want)-2, c.more...)
 		if got := f.args(t); !slices.Equal(got, want) {
 			t.Errorf("%q: arguments:\n%q\nwant\n%q", c.env, got, want)
@@ -227,7 +256,7 @@ func TestTheCodexFrontKeepsAHomeOfTheCallerAndItsSession(t *testing.T) {
 		if got := f.read(t, "home"); got != home {
 			t.Errorf("the home is %q, want %q", got, home)
 		}
-		if got, want := f.args(t), without(codexArgs(f, "gpt-6.2-astra", "2", "a task"), "--ephemeral"); !slices.Equal(got, want) {
+		if got, want := f.args(t), without(codexArgs(baseURL(f.args(t)), "gpt-6.2-astra", "2", "a task"), "--ephemeral"); !slices.Equal(got, want) {
 			t.Errorf("arguments:\n%q\nwant\n%q", got, want)
 		}
 	}

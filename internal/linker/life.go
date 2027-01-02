@@ -189,6 +189,9 @@ func (l *Linker) beginStart(caller, c *child) error {
 		return err
 	}
 	if c.isRealm() {
+		if err := l.checkHeldNameLocked(caller, c); err != nil {
+			return err
+		}
 		if err := l.checkLoanLocked(caller, nil, c.held.load().volumes); err != nil {
 			return err
 		}
@@ -485,7 +488,9 @@ type stopJob struct {
 // reads the end from there.
 //
 // The stop of the job is one Stop of c in the Runner: it ends c, when stop is
-// true, and every task below it that still runs.
+// true, and every task below it that still runs. It ends too a c that the Runner
+// does not list, which end says with reasonLost: a list can lack a task that
+// runs, so c is pending until that stop lands.
 //
 // end is the end that the span of c's life states: the Runner's report of it,
 // or the Linker's own answer about a task that the Runner lost, or nil for an
@@ -540,7 +545,7 @@ func (l *Linker) endTask(c *child, reason string, run *runner.Task, stop bool, e
 		lives = append(lives, lifeOf(d, rec, now, nil))
 	}
 	pending := tasks
-	if stop {
+	if stop || end != nil && end.Reason == reasonLost {
 		pending = append(pending, c)
 	}
 	var job *stopJob
@@ -1043,6 +1048,7 @@ func (l *Linker) dropRecords(job *closeJob) {
 	}
 	l.dropRecord(job.id)
 	l.mu.Lock()
+	l.secretRemovedLocked(job.id)
 	l.countClosingLocked(job.parent, -job.counted)
 	job.counted = 0
 	for _, d := range job.live {

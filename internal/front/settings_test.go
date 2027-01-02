@@ -4,14 +4,20 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
-// added are the variables that the harness got and the front did not.
+// picked is a port that the system picked.
+var picked = regexp.MustCompile(`127\.0\.0\.1:[0-9]+`)
+
+// added are the variables that the harness got and the front did not, with
+// each port of the system's written as PORT.
 func (f *fixture) added(t *testing.T, given []string) map[string]string {
 	t.Helper()
 	got := map[string]string{}
@@ -19,23 +25,30 @@ func (f *fixture) added(t *testing.T, given []string) map[string]string {
 		k, v, _ := strings.Cut(e, "=")
 		// The shell of the stand-in sets these three, and the front of agy HOME.
 		if k != "PWD" && k != "SHLVL" && k != "_" && k != "HOME" && !slices.Contains(given, e) {
-			got[k] = v
+			got[k] = picked.ReplaceAllStringFunc(v, func(a string) string {
+				// A fixed address stays as it is, and fails the test.
+				if a == "127.0.0.1:11812" || a == proxy.OTLPAddress {
+					return a
+				}
+				return "127.0.0.1:PORT"
+			})
 		}
 	}
 	return got
 }
 
 // wantSettings are the settings of each harness, by name and value, in an
-// environment that has none. The addresses are those of the kinds, which the
-// proxy serves in every task; the harness of Codex gets its address as a
-// setting of its arguments.
-func wantSettings(f *fixture, name string) map[string]string {
-	anthropic, _ := proxy.Lookup("anthropic")
+// environment that has none. The addresses are the front's own; the socket has
+// the front's process id, and the harness of Codex gets the address of its kind
+// as a setting of its arguments.
+func wantSettings(f *fixture, name string, pid int) map[string]string {
+	const otlp = "http://127.0.0.1:PORT"
 	switch name {
 	case "claude":
 		return map[string]string{
 			"ANTHROPIC_BASE_URL":                       "http://localhost",
-			"ANTHROPIC_UNIX_SOCKET":                    f.dir + "/" + anthropic.Address,
+			"ANTHROPIC_UNIX_SOCKET":                    f.dir + "/anthropic-" + strconv.Itoa(pid) + ".sock",
+			"OTEL_EXPORTER_OTLP_ENDPOINT":              otlp,
 			"ANTHROPIC_API_KEY":                        "sealab-placeholder-not-a-key",
 			"CLAUDE_CODE_MAX_RETRIES":                  "4",
 			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
@@ -50,21 +63,39 @@ func wantSettings(f *fixture, name string) map[string]string {
 			"DISABLE_COST_WARNINGS":                    "1",
 		}
 	case "codex":
-		return map[string]string{"SEALAB_KEY": "sealab-placeholder-not-a-key", "CODEX_MAX_RETRIES": "4"}
+		return map[string]string{"SEALAB_KEY": "sealab-placeholder-not-a-key", "CODEX_MAX_RETRIES": "4", "OTEL_EXPORTER_OTLP_ENDPOINT": otlp}
 	}
 	return map[string]string{
-		"CLOUD_CODE_URL":                "http://" + f.tcp,
+		"CLOUD_CODE_URL":                "http://127.0.0.1:PORT",
+		"OTEL_EXPORTER_OTLP_ENDPOINT":   otlp,
 		"AGY_CLI_DISABLE_AUTO_UPDATE":   "true",
 		"AGY_CLI_MODEL_API_MAX_RETRIES": "4",
 		// The switch ANTIGRAVITY_OTEL_ENABLED is not set: a realm or a task
 		// turns it on.
-		"ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT": "http://" + proxy.OTLPAddress,
+		"ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT": otlp,
 	}
 }
 
-func TestTheAddressOfAgyIsThatOfItsKind(t *testing.T) {
-	if k, _ := proxy.Lookup("antigravity"); k.Address != "127.0.0.1:11812" {
-		t.Errorf("the address of the kind antigravity is %q", k.Address)
+// With no service of its kind, a front has no address of its own: it names the
+// kind's fixed address, so that agy does not call Google, and gives Codex no
+// setting.
+func TestAFrontThatServesNoAddressNamesTheFixedOne(t *testing.T) {
+	for name, want := range map[string]string{
+		"claude": "ANTHROPIC_UNIX_SOCKET=DIR/anthropic.sock",
+		"agy":    "CLOUD_CODE_URL=http://127.0.0.1:11812",
+		"codex":  "",
+	} {
+		f := standIn(t, recorder)
+		f.socket = filepath.Join(f.dir, "no.sock")
+		if r := f.run(t, name, nil, "--version"); r.status != 0 || r.stderr != "" {
+			t.Fatalf("%s: status %d, stderr %q", name, r.status, r.stderr)
+		}
+		if got := f.args(t); !slices.Equal(got, []string{"--version"}) {
+			t.Errorf("%s: arguments %q", name, got)
+		}
+		if want = strings.Replace(want, "DIR", f.dir, 1); want != "" && !slices.Contains(f.env(t), want) {
+			t.Errorf("%s: the program lacks %q: %q", name, want, f.env(t))
+		}
 	}
 }
 
@@ -81,7 +112,7 @@ func TestTheFrontSetsTheSettingsOfItsHarness(t *testing.T) {
 			}
 			got := f.added(t, cmd.Env)
 			delete(got, "CLAUDE_ENV_FILE")
-			if want := wantSettings(f, name); !maps.Equal(got, want) {
+			if want := wantSettings(f, name, cmd.Process.Pid); !maps.Equal(got, want) {
 				t.Errorf("%s %q: the front added %q, want %q", name, args, got, want)
 			}
 		}
@@ -93,7 +124,7 @@ func TestAVariableThatIsThereWinsOverTheSettingOfTheFront(t *testing.T) {
 	for _, name := range frontNames {
 		f := standIn(t, recorder)
 		var env []string
-		for k := range wantSettings(f, name) {
+		for k := range wantSettings(f, name, 0) {
 			env = append(env, k+"=7")
 		}
 		slices.Sort(env)

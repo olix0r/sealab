@@ -57,7 +57,7 @@ func TestTheClaudeFrontStartsTheHarnessWithTheFlagsOfAHeadlessRun(t *testing.T) 
 		// The front adds each setting that is not there, but no socket,
 		// because the address is another.
 		want := slices.Clone(env)
-		for k, v := range wantSettings(f, "claude") {
+		for k, v := range wantSettings(f, "claude", 0) {
 			if (strings.HasPrefix(k, "ANTHROPIC_") || strings.HasPrefix(k, "CLAUDE_")) &&
 				k != "ANTHROPIC_UNIX_SOCKET" && !slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, k+"=") }) {
 				want = append(want, k+"="+v)

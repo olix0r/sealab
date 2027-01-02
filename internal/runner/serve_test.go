@@ -88,7 +88,7 @@ func TestStartWithServeRefusesWhatIsNoDirectory(t *testing.T) {
 // A task of uid 1000 binds a socket at /run/sealab/serve, opens it to every
 // user, and a client on the host reaches it by the host's path of the task's
 // serve directory. The task's own /run/sealab stays read-only.
-func TestAServeDirectoryHoldsASocketThatTheHostReaches(t *testing.T) {
+func TestCoreAServeDirectoryHoldsASocketThatTheHostReaches(t *testing.T) {
 	t.Parallel()
 	if !unshared(t) {
 		return

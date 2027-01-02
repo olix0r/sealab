@@ -39,7 +39,7 @@ One realm serves one team at a time, because the driver names the two realms bel
 It serves one team after another: see "The next team".
 Teams that run side by side have a realm each.
 The realm has the name of a line of work, and not of one change, so that the next change of that line uses it again.
-From the host, in the checkout, this makes the realm of a track below the realm `sealab`, with its volume, its directory of the records and its clone (`docs/reference/building.md`, "The work environment"):
+From the host, in the checkout, this makes the realm of a track, `sealab/team/TRACK`, with its volume, its directory of the records and its clone (`docs/reference/building.md`, "The work environment"):
 
     nix run .#work-env -- TRACK
 
@@ -83,7 +83,7 @@ An agent whose `/vol/src` holds no clone makes it there with the same three comm
 A team starts as one agent does.
 The task's text is `start.md` and then the change:
 
-    sealab task run --detach --label driver --realm sealab/TRACK \
+    sealab task run --detach --label driver --realm sealab/team/TRACK \
       --workdir /vol/src/sealab --env CLAUDE_CONFIG_DIR=/vol/trace/NAME-driver \
       dev -- claude "$(cat docs/team/start.md change.md)"
 
@@ -95,8 +95,8 @@ A start while the volume holds no clone is refused, with a message that names th
 
 Watch the team, and read the driver's report when it has ended:
 
-    sealab task list --follow --realm sealab/TRACK
-    sealab task output driver --realm sealab/TRACK
+    sealab task list --follow --realm sealab/team/TRACK
+    sealab task output driver --realm sealab/team/TRACK
 
 The report begins with PASS, OPEN FINDINGS or NO BRANCH.
 The branch is a proposal: the owner fetches it, runs the tests on the host, reads it, and merges it.
@@ -107,15 +107,15 @@ A realm is for use again: the next team of the same line of work gets a clone an
 This is so also when a team was stopped early and its change starts again.
 The labels and the two realms of the last team are in the way, so remove them first, when no task runs there and the report is read:
 
-    sealab realm remove sealab/TRACK/work
-    sealab realm remove sealab/TRACK/review
-    sealab task remove driver --realm sealab/TRACK
+    sealab realm remove sealab/team/TRACK/work
+    sealab realm remove sealab/team/TRACK/review
+    sealab task remove driver --realm sealab/team/TRACK
 
 The workspaces of the last team stay in `/vol/src/ws`, each with the name of its change.
 They are in the way only when the same change starts again.
 `jj st` in a workspace takes its files into a commit, and then the workspace can go:
 
-    sealab task run --realm sealab/TRACK dev -- sh -c \
+    sealab task run --realm sealab/team/TRACK dev -- sh -c \
       'for w in NAME NAME-review; do
          (cd /vol/src/ws/$w && jj st) && (cd /vol/src/sealab && jj workspace forget $w) && rm -r /vol/src/ws/$w
        done'
@@ -127,4 +127,4 @@ The bookmark of the change stays, and the next driver moves it.
 ## The end
 
 The realms and the tasks of a team stay until somebody removes them.
-When the line of work is done, `sealab realm remove sealab/TRACK` removes all of it, and `sealab volume remove --realm sealab src.TRACK` its volume.
+When the line of work is done, `sealab realm remove sealab/team/TRACK` removes all of it, and `sealab volume remove --realm sealab/team src.TRACK` its volume.

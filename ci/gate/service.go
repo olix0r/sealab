@@ -46,9 +46,13 @@ type summary struct {
 }
 
 type listOutput struct {
-	Running *running  `json:"running,omitempty" jsonschema:"The run that is under way."`
+	Running *running  `json:"running,omitempty" jsonschema:"The run of a call of Check that is under way."`
 	Waiting []string  `json:"waiting" jsonschema:"The commits that wait, in the order in which they run."`
 	Results []summary `json:"results" jsonschema:"The last results, the newest first."`
+	// MainRun is the run of the second lane.
+	MainRun    *running    `json:"main_run,omitempty" jsonschema:"The whole run of main that the gate started itself and that is under way, beside running."`
+	Tested     *testedMain `json:"tested,omitempty" jsonschema:"The newest commit of main that passed a whole run."`
+	MainFailed *mainRun    `json:"main_failed,omitempty" jsonschema:"The newest whole run of main, when it failed."`
 }
 
 type flakeInfo struct {
@@ -70,6 +74,13 @@ func (g *gate) list(context.Context, none) (listOutput, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	out := listOutput{Waiting: []string{}, Results: []summary{}}
+	if len(g.st.Main) > 0 {
+		out.MainRun = &running{g.st.Main[0].Commit, g.st.Main[0].Started}
+	}
+	out.Tested = g.st.Tested
+	if r := g.st.MainRun; r != nil && len(r.Failures) > 0 {
+		out.MainFailed = r
+	}
 	for i, e := range g.st.Queue {
 		if i == 0 {
 			out.Running = &running{e.Commit, e.Started}
@@ -128,10 +139,10 @@ func (g *gate) services() []service.Service {
 		Name: g.cfg.Name,
 		Description: "Runs on a commit the tests of sealab that its change needs, by the table of docs/reference/testing.md: the builds and the Rust tests of sealab-tether and sealab-bridge, gofmt, go vet and each Go test, or the part of these that the change needs. " +
 			"A commit on main, a change that the table does not cover, and full get the whole suite, and covers of a result says what ran. " +
-			"Once a day the gate itself runs the whole suite on a main that moved, with -race, which no other run has. " +
+			"The gate itself runs the whole suite on a tip of main with no whole result, and once a day on a main that moved with -race, which no other run has. List says the newest commit of main that passed a whole run, and the newest whole run of main when it failed. " +
 			"A gate with a realm for a virtual machine runs there the Go tests that the suite skipped. " +
 			"A gate with the realms for Nix builds and runs the checks of the flake that the change needs. A run of main, and one that full asks for, has all five. " +
-			"One run is under way at a time, first come, first served.",
+			"Calls of Check run one at a time, first come, first served. The runs of main have a lane of their own, with at most one run, and a part of a run waits for the other lane where the two cannot share it.",
 		Endpoints: []service.Endpoint{
 			{
 				Name: "Check",
@@ -145,9 +156,11 @@ func (g *gate) services() []service.Service {
 			},
 			{
 				Name:        "List",
-				Description: "Gives the run that is under way, the commits that wait, in order, and the last results.",
-				Examples:    []service.Example{{Input: `{}`, Output: `{"running":{"commit":"` + commit + `","started":"2026-12-30T10:00:00Z"},"waiting":[],"results":[]}`}},
-				Call:        service.Typed(g.list),
+				Description: "Gives the run of a call that is under way, the commits that wait, in order, and the last results. main_run is the run of main that the gate started itself, tested the newest commit of main that passed a whole run, and main_failed the newest whole run of main when it failed.",
+				Examples: []service.Example{{Input: `{}`, Output: `{"running":{"commit":"` + commit + `","started":"2026-12-30T10:00:00Z"},"waiting":[],"results":[],` +
+					`"main_run":{"commit":"` + commit + `","started":"2026-12-30T10:01:00Z"},"tested":{"commit":"` + commit + `","at":"2026-12-30T09:00:00Z"},` +
+					`"main_failed":{"commit":"` + commit + `","at":"2026-12-30T09:30:00Z","failures":[{"package":"tangled.org/olix0r.net/sealab/internal/cli","test":"TestA"}]}}`}},
+				Call: service.Typed(g.list),
 			},
 			{
 				Name:        "Log",

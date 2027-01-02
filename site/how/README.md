@@ -42,7 +42,7 @@ On this host, `/svc/anthropic` is itself a bind to a daemon (a standing order to
 The path `/s/messages` says what the agent needs: a service that speaks the Messages API.
 The bind says which service that is.
 Only the service `/svc/anthropic` knows the provider and has its key, so you can bind the same path to [another service](#one-path-another-provider) and the task does not change.
-`sealab-proxy`, which passes the harness's calls to the realm ([Credentials](#credentials)), looks for the model at `/s/messages` by convention.
+The harness's front, which passes its calls to the realm ([Credentials](#credentials)), looks for the model at `/s/messages` by convention.
 
 **Each task uses its own Unix socket as its identity.**
 A task calls every service over its own Unix socket, and sealab identifies the caller by that socket and not by a credential in the request.
@@ -103,7 +103,7 @@ env | grep ^ANTHROPIC_
 echo "variables with a key: $(env | grep -c sk-ant-)"
 echo "files with a key: $(grep -rIlE "sk-ant-[a-z0-9]" / --exclude-dir=proc --exclude-dir=sys 2>/dev/null | wc -l)"' 2>/dev/null
 ANTHROPIC_API_KEY=sealab-placeholder-not-a-key
-ANTHROPIC_UNIX_SOCKET=/tmp/sealab-proxy/anthropic.sock
+ANTHROPIC_UNIX_SOCKET=/tmp/sealab-proxy/anthropic-13.sock
 ANTHROPIC_BASE_URL=http://localhost
 variables with a key: 0
 files with a key: 0
@@ -111,8 +111,8 @@ files with a key: 0
 
 The model answers even though the agent has only a placeholder key.
 The script searches environment variables and readable text files for `sk-ant-` (an Anthropic key or token prefix) and finds zero matches.
-`sealab-proxy` is the task's first process.
-The harness sends the provider's HTTP API to the local socket `anthropic.sock`, and `sealab-proxy` passes each call on, over the task's own socket, to `/s/messages`.
+The program `claude` of the image is the harness's front, a part of sealab.
+The harness sends the provider's HTTP API to a local socket of its front, and the front passes each call on, over the task's own socket, to `/s/messages`.
 
 **Real credentials stay outside the agent's realm.**
 An agent can run any code in its container because its harness (the agent program, such as Claude Code) runs with permission checks disabled.
@@ -150,7 +150,7 @@ The task and its image are the same as before, and the local model answers.
 
 **The bind chooses the provider.**
 A task calls a path, and whoever makes its realm chooses the service behind it: a provider's API with its key, a local model, or a model on another host ([Bridges](#bridges)).
-The service must speak the protocol that the harness speaks, and `sealab-proxy` checks that before the harness starts.
+The service must speak the protocol that the harness speaks, and the harness's front checks that before the harness starts.
 <!-- docs/reference/agents.md, "The proxy"; docs/reference/inference.md -->
 
 ## Network confinement

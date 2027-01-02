@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,7 +15,7 @@ import (
 )
 
 // rebindHost is a real Linker over a real Runner, as in
-// TestATaskLivesOnceThroughTheLinkerOverTheRunner, with the two
+// TestCoreATaskLivesOnceThroughTheLinkerOverTheRunner, with the two
 // stand-ins of newStandIns. Each test of a change of a realm calls
 // /sys/realm/Bind on the root's socket.
 type rebindHost struct {
@@ -22,9 +23,12 @@ type rebindHost struct {
 	held, unheld *standIn
 }
 
-func newRebindHost(t *testing.T) *rebindHost {
+func newRebindHost(t *testing.T, opts ...func(*linker.Config)) *rebindHost {
 	t.Helper()
 	realms := shortDir(t)
+	// podman gives the secrets of a task to the user of its image, so the
+	// user of the test cannot remove them.
+	t.Cleanup(func() { exec.Command("podman", "unshare", "rm", "-rf", realms).Run() })
 	sockets := shortDir(t)
 	runnerSocket := filepath.Join(sockets, "runner.sock")
 	rootSocket := filepath.Join(sockets, "root.sock")
@@ -38,7 +42,7 @@ func newRebindHost(t *testing.T) *rebindHost {
 	log := slog.New(slog.NewTextHandler(&logs, nil))
 	held, unheld, standIns := newStandIns(t)
 	h := &rebindHost{held: held, unheld: unheld}
-	l, err := linker.New(linker.Config{
+	cfg := linker.Config{
 		Telemetry: standIns,
 		Read:      linker.Upstream(runnerSocket),
 		Runner:    linker.NewRunnerClient(runnerSocket, log),
@@ -46,7 +50,11 @@ func newRebindHost(t *testing.T) *rebindHost {
 		SocketDir: sockets,
 		StateDir:  filepath.Join(t.TempDir(), "state"),
 		Log:       log,
-	})
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	l, err := linker.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +107,7 @@ func TestAFileInAnOwnedVolumeIsThereAfterABindWithExact(t *testing.T) {
 
 // A realm below reaches the new source of a name after the realm above binds
 // the name again.
-func TestARealmBelowReachesTheNewSourceOfANameAfterABindAgain(t *testing.T) {
+func TestCoreARealmBelowReachesTheNewSourceOfANameAfterABindAgain(t *testing.T) {
 	h := newRebindHost(t)
 	h.root.call(t, "New of the realm above", "/sys/realm/New", fmt.Sprintf(`{"name":"up","bind":{"/via":%q},"images":{"base":"base"}}`, "/"+heldService), &struct{}{})
 	h.root.call(t, "New of the realm below", "/sys/realm/New", `{"name":"up/down","bind":{"/n":"/via"},"images":{"base":"base"}}`, &struct{}{})

@@ -6,8 +6,8 @@ import "os"
 // the defaults of "sealab runner" name it.
 const UsrBin = "/usr/bin"
 
-// ProgramDir is the directory that holds the programs of the host, podman,
-// systemd-cat and mkdir: UsrBin, or that of NixOS when it holds podman and
+// ProgramDir is the directory that holds the programs of the host, such as
+// podman, systemd-cat and mkdir: UsrBin, or that of NixOS when it holds podman and
 // UsrBin does not. root stands before each path that it reads, and is empty but
 // in a test.
 func ProgramDir(root string) string {

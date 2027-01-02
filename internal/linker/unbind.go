@@ -237,7 +237,7 @@ func (l *Linker) unbindRealm(x, b *child, in unbindInput) (*unboundOutput, error
 	}
 	// b is the realm of the caller, and nil for the host, which passes the
 	// lock.
-	if err := l.checkLockLocked(b, x); err != nil {
+	if err := l.checkBindLocked(b, x); err != nil {
 		return nil, err
 	}
 	served := l.servedWith(x, true)
@@ -350,7 +350,7 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 		return nil, errClosed
 	}
 	if x != nil {
-		if err := l.checkLockLocked(caller, x); err != nil {
+		if err := l.checkBindLocked(caller, x); err != nil {
 			return nil, err
 		}
 	}

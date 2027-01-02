@@ -340,7 +340,9 @@ func (h *Host) checkSystem(bad func(string, ...any)) {
 	}
 	dir := host.ProgramDir(h.Root)
 	podman := dir + "/podman"
-	for _, program := range []string{podman, dir + "/systemd-cat", dir + "/mkdir", "/bin/sh"} {
+	// Each program that a unit names, but systemd-creds: the secrets alone
+	// need it.
+	for _, program := range []string{podman, dir + "/systemd-cat", dir + "/mkdir", dir + "/rm", dir + "/timeout", "/bin/sh"} {
 		switch {
 		case host.Executable(h.Root + program):
 		case program == podman:
@@ -537,7 +539,10 @@ func (h *Host) unitText(unit, ref, tether string, noTelemetry bool) (string, err
 		}
 		text = strings.Replace(text, parts[i], parts[i+1], 1)
 	}
-	text = strings.ReplaceAll(text, "ExecStartPre="+host.UsrBin+"/mkdir ", "ExecStartPre="+programs+"/mkdir ")
+	// The programs that a step before a start names.
+	for _, program := range []string{"mkdir", "rm", "timeout", "systemd-creds"} {
+		text = strings.ReplaceAll(text, host.UsrBin+"/"+program+" ", programs+"/"+program+" ")
+	}
 	return firstLine + sumOf(text) + "\n" + text, nil
 }
 

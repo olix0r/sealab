@@ -21,7 +21,8 @@ var proxyUsage = `usage: ` + proxy.Name + ` [--require KIND]... [--stop-signal N
 
 Runs COMMAND in a task, with the addresses of the providers that the realm
 holds. This is the entry point of an image that runs a program which needs
-a provider's address: the image's own ENV lines, or a front, give the program that address.
+a provider's address: the image's own ENV lines give the program that address.
+A front serves an address of its own, and gives its harness that one.
 
 The proxy stays the container's first process. It runs COMMAND as a child with
 the standard input, output and error of the task and the proxy's own
@@ -59,8 +60,8 @@ kind:
                line, except when the realm holds no default path, and COMMAND
                runs either way.
 
-The entry point of the agent image requires no kind: the program that it runs
-checks for the address that it needs.
+The entry point of the agent image requires no kind: a front that it runs
+serves the address that its harness needs.
 When the realm socket gives no answer and no kind is required, no kind is
 served, and COMMAND runs. An address that another proxy of the container serves
 already, for the same kind and the same path of the realm, is left as it is:

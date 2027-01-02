@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/connectclient"
 )
@@ -29,34 +31,63 @@ type gateAnswer struct {
 	} `json:"covers"`
 }
 
+// failedMain is what the queue reads of main_failed of List.
+type failedMain struct {
+	Commit   string    `json:"commit"`
+	Failures []Failure `json:"failures"`
+}
+
+// listLimit is the most time of one call of List.
+const listLimit = 10 * time.Second
+
+// mainFailed gives the newest whole run of main when it failed, as List of the
+// gate says it, and nil when it did not or the gate cannot say.
+func (q *queue) mainFailed(ctx context.Context) *failedMain {
+	ctx, cancel := context.WithTimeout(ctx, listLimit)
+	defer cancel()
+	var a struct {
+		MainFailed *failedMain `json:"main_failed"`
+	}
+	if err := q.call(ctx, "/List", struct{}{}, &a); err != nil {
+		q.logger.Warn("the gate cannot say whether main fails", slog.Any("error", err))
+		return nil
+	}
+	return a.MainFailed
+}
+
 // check calls Check of the gate, which holds the call until the result of the
 // commit is there.
 func (q *queue) check(ctx context.Context, commit string) (gateAnswer, error) {
 	var a gateAnswer
-	body, err := json.Marshal(map[string]string{"commit": commit})
+	return a, q.call(ctx, "/Check", map[string]string{"commit": commit}, &a)
+}
+
+// call calls an endpoint of the gate, and reads its answer into out.
+func (q *queue) call(ctx context.Context, endpoint string, in, out any) error {
+	body, err := json.Marshal(in)
 	if err != nil {
-		return a, err
+		return err
 	}
-	url := q.cfg.Gate + "/Check"
+	url := q.cfg.Gate + endpoint
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab"+url, bytes.NewReader(body))
 	if err != nil {
-		return a, err
+		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := q.http.Do(req)
 	if err != nil {
-		return a, err
+		return err
 	}
 	defer resp.Body.Close()
 	answer, err := io.ReadAll(io.LimitReader(resp.Body, connectclient.MaxAnswer))
 	if err != nil {
-		return a, err
+		return err
 	}
 	if resp.StatusCode != http.StatusOK {
 		if e := connectclient.DecodeError(answer); e != nil {
-			return a, e
+			return e
 		}
-		return a, fmt.Errorf("%s: %s", url, resp.Status)
+		return fmt.Errorf("%s: %s", url, resp.Status)
 	}
-	return a, json.Unmarshal(answer, &a)
+	return json.Unmarshal(answer, out)
 }
