@@ -73,13 +73,29 @@ const (
 )
 
 // made applies text to a new blog realm, and returns the host, the task and a
-// socket for applies with --replace that has no call yet.
+// socket for applies with --replace that has no call yet. Each daemon with no
+// schedule then has had a task: one with none yet blocks no Bind, so an apply
+// leaves it.
 func made(t *testing.T, text string) (*testHost, string, *writing) {
 	t.Helper()
 	h, id := emptyBlog(t)
 	w := frontReplace(t, h, id)
 	if code, _, errb := w.apply(text); code != 0 {
 		t.Fatal(errb)
+	}
+	var started func(realm string) bool
+	started = func(realm string) bool {
+		var r realmOut
+		if err := json.Unmarshal([]byte(h.must(t, "realm", "show", "--json", realm)), &r); err != nil {
+			t.Fatal(err)
+		}
+		return !slices.ContainsFunc(r.Daemons, func(d daemonOut) bool { return d.Cron == "" && d.Starts == 0 }) &&
+			!slices.ContainsFunc(r.Realms, func(below realmEntry) bool { return !started(below.Name) })
+	}
+	for deadline := time.Now().Add(10 * time.Second); !started("blog"); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("a daemon of the text never started")
+		}
 	}
 	w.writes()
 	return h, id, w
