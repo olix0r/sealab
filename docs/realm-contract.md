@@ -1414,7 +1414,9 @@ A start takes at most 16, with at most 64 files and 1 MiB together, and a value 
 - A start that names a secret gets `not_found` when the store does not hold it, `unavailable` when the host has no store or the store is not open, and `internal` when the secret is damaged.
   Every other start works.
 
-A realm is **locked** while a daemon of it, in any state, or a task of it that has not ended, has a secret.
+A realm is **locked** while a daemon of it, in any state, has a secret, or a task of it that has one: until the host says that the task ended, or that a stop or a removal of it landed.
+A task that has ended for its callers can still run, as when its stop has not landed or when the host's list does not give it, and it locks its realm until then.
+The Linker asks the host again for the stop of such a task, but for a task that it holds ("A reboot").
 Each realm below a locked realm is locked too.
 The host passes the lock.
 No task does, not even a task of the locked realm.
@@ -1428,6 +1430,28 @@ Each of these calls of a task gets `permission_denied`:
 - `New` of a volume that a locked realm would own;
 - `New` or `Bind` of any realm that would lend it a volume that a locked realm has or owns, or a part of it, or a part around it;
 - `Bind` of a realm above a locked realm that changes what the locked realm holds, such as an image word, or which image a task of one of its words runs, or that adds, changes or takes away a bind that one of its names, or a path below one, takes on the way up, or that takes it out of `sandbox` or puts it under it.
+
+A held realm ("A reboot") can have a secret in it or below it: a daemon, or a task that the host does not say ended.
+While such a realm is held, each of these calls of a task gets `permission_denied`:
+
+- `New` or `Bind` of any realm that would lend it a volume that the held realm has or owns, or a part of it, or a part around it;
+- `Bind` of a realm above the held realm, with `unbind` or without, and with a realm or without, whatever it changes;
+- `New` of a realm with the name of the held realm, beside it.
+
+A volume that the realms above no longer give to a held realm is not among those that it has.
+A record that does not parse names no volume and no secret, so it locks nothing.
+What is below such a record locks no realm above it.
+
+A held daemon or task that has a secret, and that is in a realm that is not held, locks that realm.
+
+The lock of what is held ends in these ways:
+
+- the host says that the held task ended;
+- the removal that a later check starts below the realm that it holds lands;
+- the removal of a realm above it lands, unless the host places it, or a record between the two, elsewhere;
+- the operator repairs the record or removes it, and starts the Linker again.
+
+After the removal of a realm above a held realm that the host places elsewhere, and a start of the Linker, the record of the removed realm is gone: the held realm then locks no volume that it had through that realm, and no `Bind` of a realm that was above it.
 
 A realm that held a volume before the secret came keeps it, and can be bound again with the same volume.
 What a task made in the realm before the secret came stays: a daemon, a task, a realm below, a variable or an image word.

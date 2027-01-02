@@ -147,7 +147,7 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 		l.mu.Unlock()
 		return realmOutput{}, noRealm(in.Realm)
 	}
-	if err := l.checkLockLocked(caller, x); err != nil {
+	if err := l.checkBindLocked(caller, x); err != nil {
 		l.mu.Unlock()
 		return realmOutput{}, err
 	}
@@ -189,7 +189,7 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 		again, err := change{}, error(nil)
 		if limitErr == nil {
 			// The lock too: a secret can have come since.
-			if err = l.checkLockLocked(caller, x); err == nil {
+			if err = l.checkBindLocked(caller, x); err == nil {
 				again, err = plan()
 			}
 		}
@@ -292,7 +292,7 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 		return errClosed
 	}
 	if x != nil {
-		if err := l.checkLockLocked(caller, x); err != nil {
+		if err := l.checkBindLocked(caller, x); err != nil {
 			return err
 		}
 	}

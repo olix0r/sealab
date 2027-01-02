@@ -313,6 +313,10 @@ type Linker struct {
 	// heldServers are the daemons and tasks that are held, by a restore or a
 	// later check, and have not ended: see holdWords. It is guarded by mu.
 	heldServers []heldServer
+	// secretHolders holds, by id, each daemon and task that has a secret, can
+	// run, and has no child: it keeps what the lock needs apart from what
+	// heldServers keeps for the words. It is guarded by mu.
+	secretHolders map[string]*secretHolder
 	// callTimeout bounds a read of the Runner and a start. stopTimeout
 	// bounds a stop and a removal.
 	callTimeout time.Duration
@@ -476,7 +480,7 @@ type child struct {
 	endedAt time.Time
 	// stopPending is guarded by Linker.mu. It says that the task is ended
 	// in the Linker and that the Runner's stop of it has not landed: the
-	// task still runs, and the cap counts it while it is in Linker.realms.
+	// task may still run, and the cap counts it while it is in Linker.realms.
 	// A removal takes it out of Linker.realms and counts it in
 	// Linker.closing instead, so it counts once.
 	stopPending bool
@@ -689,21 +693,22 @@ func New(cfg Config) (*Linker, error) {
 	}
 	log := cmp.Or(cfg.Log, slog.New(slog.DiscardHandler))
 	l := &Linker{
-		secrets:   secrets.New(filepath.Join(state, secretStoreDir)),
-		secretKey: cfg.SecretKey,
-		read:      cfg.Read,
-		resolve:   paths.Resolve,
-		runner:    cfg.Runner,
-		dir:       dir,
-		state:     state,
-		log:       log,
-		realms:    map[string]*child{},
-		launching: map[*child]bool{},
-		removing:  map[*child]bool{},
-		early:     map[string]earlyEnd{},
-		rootRec:   record{ID: rootRecordID},
-		watched:   make(chan struct{}),
-		restoring: true,
+		secrets:       secrets.New(filepath.Join(state, secretStoreDir)),
+		secretKey:     cfg.SecretKey,
+		read:          cfg.Read,
+		resolve:       paths.Resolve,
+		runner:        cfg.Runner,
+		dir:           dir,
+		state:         state,
+		log:           log,
+		realms:        map[string]*child{},
+		launching:     map[*child]bool{},
+		secretHolders: map[string]*secretHolder{},
+		removing:      map[*child]bool{},
+		early:         map[string]earlyEnd{},
+		rootRec:       record{ID: rootRecordID},
+		watched:       make(chan struct{}),
+		restoring:     true,
 
 		callTimeout:  above0(cfg.callTimeout, callTimeout),
 		stopTimeout:  above0(cfg.stopTimeout, stopCallTimeout),
@@ -931,7 +936,8 @@ func (l *Linker) watch(ctx context.Context) {
 
 // ended acts on an event: it ends a task that an event says exited, failed,
 // was stopped or was removed. An end of a task that is no realm's is kept for
-// earlyKeep, in case its Run has not yet returned.
+// earlyKeep, in case its Run has not yet returned. A held task that an event
+// says ended locks no more: see secretTaskEndedLocked.
 //
 // A removal that the Linker began took its child out of l.realms, so an event
 // of a removal that finds a child there is a loss: the Runner no longer holds
@@ -945,6 +951,7 @@ func (l *Linker) ended(ev runner.Event) {
 	}
 	run := runner.Task{ID: ev.ID, Parent: ev.Parent, Label: ev.Label, State: ev.State, ExitCode: ev.ExitCode, Reason: ev.Reason}
 	l.mu.Lock()
+	l.secretTaskEndedLocked(ev.ID, ev.State)
 	c := l.realms[ev.ID]
 	if c == nil && gone {
 		l.mu.Unlock()
@@ -979,7 +986,8 @@ func (l *Linker) ended(ev runner.Event) {
 // task that ended ends; and a realm or a task whose parent the Runner gives
 // otherwise is held. An error of the list changes nothing: the Runner may
 // only be restarting. A make that fails and keeps its realm fails the
-// reconcile, so that the watch lists again.
+// reconcile, so that the watch lists again. A held task that the list gives as
+// ended locks no more.
 //
 // It takes the realms and the tasks before it lists: each enters
 // Linker.realms only after the Runner made it, so each that it takes is in
@@ -998,6 +1006,11 @@ func (l *Linker) reconcile(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	l.mu.Lock()
+	for id, run := range byID {
+		l.secretTaskEndedLocked(id, run.State)
+	}
+	l.mu.Unlock()
 	// A realm is made again only after the realm above it, and a realm that
 	// goes takes the realms below it with it.
 	slices.SortFunc(all, func(a, b *child) int { return cmp.Compare(a.path.Depth(), b.path.Depth()) })
@@ -1035,7 +1048,8 @@ func (l *Linker) reconcile(ctx context.Context) error {
 // the Runner in the background, with every task below it. After a reboot the
 // stop finds nothing. Do not drop it: a listing that a reload of systemd
 // overlapped can lack a task that runs, and the Linker must not leave a task
-// running that it no longer serves.
+// running that it no longer serves. A task with a secret locks its realm until
+// that stop lands.
 //
 // An end that cannot be recorded ends c all the same, as the end of a task
 // that ended by itself does: the Runner does not list c, so a restore reaches
@@ -1097,6 +1111,12 @@ func (l *Linker) hold(c *child, run runner.Task) {
 	}
 	if !c.isRealm() && !c.ended {
 		l.holdWords(c.parent, rec)
+	}
+	// The lock does not go by the record, which says that a task ended before
+	// its stop lands. An end that run gives is the Runner's word for it, and
+	// no later event gives it again.
+	if !c.isRealm() && (!c.ended || c.stopPending) && !runner.Ended(run.State) {
+		l.holdLiveSecretLocked(c)
 	}
 	if !c.isRealm() && !c.ended && c.parent.isRealm() && len(rec.Serve) > 0 {
 		// A daemon or a task that is held keeps its names in its realm, as after a
