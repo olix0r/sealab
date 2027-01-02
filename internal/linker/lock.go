@@ -172,10 +172,8 @@ func (l *Linker) checkLockedChangeLocked(caller *child, next map[*child]*held) e
 		}
 	}
 	p := &proposal{l: l, changed: changed}
-	for x := range l.secretRealmsLocked() {
-		if p.alters(x) {
-			return errLockedBelow
-		}
+	if p.alters(l.secretRealmsLocked()) {
+		return errLockedBelow
 	}
 	return nil
 }
@@ -287,16 +285,23 @@ func (p *proposal) hides(s *heldSet, left string) bool {
 	return out
 }
 
-// alters reports whether the change alters what the realm x holds, or where one
-// of its names, or a path below one, leads: to another end, or to none, because
-// a bind on the way is then below a server. The caller holds l.mu.
-func (p *proposal) alters(x *child) bool {
-	had := x.held.load()
-	if h, ok := p.changed[x.held]; ok && !(reflect.DeepEqual(had.bound, h.bound) && slices.Equal(had.volumes, h.volumes) &&
-		maps.Equal(had.images, h.images) && maps.Equal(had.networks, h.networks) && maps.Equal(had.devices, h.devices) && maps.Equal(had.tethers, h.tethers)) {
-		return true
+// alters reports whether the change alters what a realm of realms holds, or
+// where one of its names, or a path below one, leads: to another end, or to
+// none, because a bind on the way is then below a server. The caller holds
+// l.mu.
+func (p *proposal) alters(realms map[*child]bool) bool {
+	// One walk goes up from all of them. It reads the held sets, and not
+	// l.realms, which can lack a realm that is locked.
+	var from []*heldSet
+	for x := range realms {
+		had := x.held.load()
+		if h, ok := p.changed[x.held]; ok && !(reflect.DeepEqual(had.bound, h.bound) && slices.Equal(had.volumes, h.volumes) &&
+			maps.Equal(had.images, h.images) && maps.Equal(had.networks, h.networks) && maps.Equal(had.devices, h.devices) && maps.Equal(had.tethers, h.tethers)) {
+			return true
+		}
+		from = append(from, x.held)
 	}
-	return p.takes([]*heldSet{x.held}, func(s *heldSet, left string, was, is paths.Bind) bool {
+	return p.takes(from, func(s *heldSet, left string, was, is paths.Bind) bool {
 		return !reflect.DeepEqual(was, is) || p.hides(s, left)
 	})
 }
@@ -431,8 +436,13 @@ func (s *pathSet) at(parts []string) *pathSet {
 // add adds the paths of o to s. s can take the nodes of o, so the caller does
 // not use o again.
 func (s *pathSet) add(o *pathSet) {
-	// A set with no node and no path is o, whatever o holds.
-	if !s.in && len(s.below) == 0 {
+	// A set with no node is a whole subtree or nothing. The union of a
+	// whole subtree and any set is the whole subtree, and needs no walk of
+	// the other: many realms add one to a node with many parts below.
+	if s.in && len(s.below) == 0 {
+		return
+	}
+	if o.in && len(o.below) == 0 || !s.in && len(s.below) == 0 {
 		*s = *o
 		return
 	}

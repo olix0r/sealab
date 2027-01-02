@@ -101,6 +101,13 @@ func (tree *costTree) build(t *testing.T) *daemonTest {
 // it holds l.mu longer than mostHold or allocates more than mostBytes.
 func costs(t *testing.T, l *Linker, c caller, body string) {
 	t.Helper()
+	costsWithin(t, l, c, body, mostBytes)
+}
+
+// costsWithin is costs with the most bytes that the call allocates. It returns
+// the bytes that the call allocated.
+func costsWithin(t *testing.T, l *Linker, c caller, body string, bytes uint64) uint64 {
+	t.Helper()
 	most := mostHold
 	if raceDetector {
 		most *= 10
@@ -152,9 +159,10 @@ func costs(t *testing.T, l *Linker, c caller, body string) {
 	if held > most {
 		t.Errorf("%.60s held l.mu for %v, want at most %v", body, held, most)
 	}
-	if made > mostBytes {
-		t.Errorf("%.60s allocated %d MB, want at most %d", body, made>>20, mostBytes>>20)
+	if made > bytes {
+		t.Errorf("%.60s allocated %d MB, want at most %d", body, made>>20, bytes>>20)
 	}
+	return made
 }
 
 // each is the tree whose realms of the chain, and whose leaves, all have b.
@@ -499,7 +507,7 @@ func TestTheCostOfAChangeAboveALargeTreeWithASecret(t *testing.T) {
 }
 
 // Each of many realms below the chain is locked, and a task above them changes
-// the binds of the top of the chain, so the lock walks up from each. The realms
+// the binds of the top of the chain, so the lock walks up from them all. The realms
 // have binds below sets, and the lock asks of each whether the change puts it
 // below a server. In the last tree a locked realm takes the longer binds of the
 // chain alone, and the change moves the paths above them, so the lock asks of

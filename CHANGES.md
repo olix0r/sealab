@@ -10,6 +10,18 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: a `Bind` checks the lock of all locked realms in one walk
+
+### New
+
+A `Bind` no longer walks the realms above once for each locked realm.
+In a tree with many locked realms, those walks held the Linker's lock for many seconds.
+The `Bind` refuses the same calls with the same messages.
+
+### Do
+
+Install.
+
 ## 2027-01-02: a `Bind` finds the running tasks that it waits for with less work
 
 ### New

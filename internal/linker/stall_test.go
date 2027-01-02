@@ -63,3 +63,54 @@ func TestALongerBindFarAboveTakesThePathOfATask(t *testing.T) {
 		t.Errorf("the refusal is %s, want one that names the task of x/p", a.body)
 	}
 }
+
+// Each locked realm below a chain takes paths that each realm of the chain puts
+// further down. A check that walks up once from each locked realm holds l.mu
+// for seconds and allocates GBs. The change alters nothing that a locked realm
+// reaches, so it is taken. The answer of a Bind allocates much in this tree, so
+// the bound is on what a change that walks allocates beyond one that does not.
+func TestAChangeAboveManyLockedRealmsCostsLittle(t *testing.T) {
+	const depth, locked, most = 11, 60, 100 << 20
+	tree := treeGrowingPaths()
+	f := &lockFixture{daemonTest: newDaemonTest(t, keyFile(t, storeKey), func(c *Config) { c.MaxRealms = 511 })}
+	initStore(t, f.root)
+	f.make("s", `,"serve":["s"]`)
+	callOK(t, f.root, "/sys/realm/Bind", `{"bind":{"/sv":"./a/s"}}`)
+	newWords(t, f.root, `{"name":"top","bind":["/sys/realm","/sys/task","/sv"]}`, "img")
+	task := socketCallerWithin(socketOf(f.dir, spawnIn(t, f.root, `{"realm":"top","image":"img"}`)), mostWait)
+	name := "x"
+	newNamed(t, task, `{"name":"x","images":{"img":"img"},"bind":`+tree.top.String()+`}`)
+	for i := range depth {
+		name += "/d"
+		newNamed(t, task, `{"name":"`+name+`","images":{"img":"img"},"bind":`+tree.mid(i+1).String()+`}`)
+	}
+	for n := range locked {
+		realm := fmt.Sprintf("%s/w%d", name, n)
+		newNamed(t, task, `{"name":"`+realm+`","images":{"img":"img"},"bind":`+tree.leaf(n).String()+`}`)
+		f.lockBelow(t, "top/"+realm, daemonStopped)
+	}
+	bound := costsWithin(t, f.l, task, `{"realm":"x","env":{"A":"b"}}`, mostBytes) + most
+	costsWithin(t, f.l, task, `{"realm":"x","bind":{"/added":"/sys"}}`, bound)
+	costsWithin(t, f.l, task, `{"realm":"x","unbind":{"bind":["/added"]}}`, bound)
+}
+
+// A whole subtree that arrives at a node covers each part below it, so the node
+// keeps none, in either order. Many realms add to one node: a node that keeps
+// its parts is walked again at each add, and the time grows with their square.
+func TestAWholeSubtreeLeavesNoPartBelow(t *testing.T) {
+	parts := func() *pathSet {
+		s := &pathSet{}
+		s.at([]string{"a", "b"}).add(&pathSet{in: true})
+		return s
+	}
+	whole := func() *pathSet { return &pathSet{in: true} }
+	s, o := parts(), parts()
+	s.add(whole())
+	w := whole()
+	w.add(o)
+	for _, got := range []*pathSet{s, w} {
+		if !got.in || len(got.below) != 0 {
+			t.Errorf("the union with a whole subtree is %+v, want the subtree with no part below", got)
+		}
+	}
+}
