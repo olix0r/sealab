@@ -60,6 +60,50 @@ let
           python3
           util-linux
         ];
+        # The task of the machine has no network. Two tests of a tether need
+        # three names that lead to a host other than this one, so a network
+        # namespace serves them: one address for each name, a name server and
+        # a server of HTTP. The addresses are public ones, because a tether
+        # opens no connection to a name that leads to any other.
+        networking.nameservers = lib.mkForce [ "198.18.0.1" ];
+        systemd.services.example-hosts = {
+          wantedBy = [ "multi-user.target" ];
+          before = [ "multi-user.target" ];
+          path = [ pkgs.iproute2 ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+          };
+          script = ''
+            ip netns add example
+            ip link add example0 type veth peer name eth0 netns example
+            ip addr add 198.18.0.254/24 dev example0
+            ip link set example0 up
+            ip -n example link set lo up
+            ip -n example addr add 198.18.0.1/24 dev eth0
+            for last in 1 2 3; do ip -n example addr add 93.184.216.$last/32 dev eth0; done
+            ip -n example link set eth0 up
+            ip route add 93.184.216.0/24 via 198.18.0.1 dev example0
+          '';
+        };
+        systemd.services.example-names = {
+          wantedBy = [ "multi-user.target" ];
+          requires = [ "example-hosts.service" ];
+          after = [ "example-hosts.service" ];
+          serviceConfig = {
+            NetworkNamespacePath = "/run/netns/example";
+            ExecStart = "${pkgs.dnsmasq}/bin/dnsmasq --keep-in-foreground --conf-file=/dev/null --user=root --no-resolv --no-hosts --listen-address=198.18.0.1 --bind-interfaces --local=/example.com/example.org/example.net/ --address=/example.com/93.184.216.1 --address=/example.org/93.184.216.2 --address=/example.net/93.184.216.3";
+          };
+        };
+        systemd.services.example-pages = {
+          wantedBy = [ "multi-user.target" ];
+          requires = [ "example-hosts.service" ];
+          after = [ "example-hosts.service" ];
+          serviceConfig = {
+            NetworkNamespacePath = "/run/netns/example";
+            ExecStart = "${pkgs.python3}/bin/python3 -m http.server --directory /var/empty 80";
+          };
+        };
         # The tests name programs in /usr/bin and /bin.
         system.activationScripts.gatePrograms = lib.stringAfter [ "binsh" "usrbinenv" ] ''
           mkdir -p /usr/bin /bin

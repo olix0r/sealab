@@ -271,7 +271,7 @@ See `tether/docs/reference.md`, "Tests", for how to run each test set.
 
 Each task runs `sealab-tether` to carry its streams or write its logs, so the `internal/runner` tests that start real tasks require that binary.
 These tests run when `SEALAB_TEST_TETHER` is set to the absolute path of the binary, and skip if the variable is unset.
-One of these tests connects to `example.com` and `example.org`.
+Two of these tests connect to `example.com`, `example.org` and `example.net`, and skip on a host that cannot reach them.
 The binary built by Cargo runs the host's `nft` and `ip` programs.
 
 ```
@@ -503,6 +503,8 @@ These tests run in neither place:
 - the tests of the images of the services, `localhost/sealab-svc-*`, which the machine does not build;
 - the tests that need a model or a measure that a variable asks for;
 - the tests that need a network beyond the machine.
+
+The machine serves `example.com`, `example.org` and `example.net` itself, each at an address of a network namespace of its own, so the tests of `internal/runner` that connect to them run there.
 
 #### Build the machine
 

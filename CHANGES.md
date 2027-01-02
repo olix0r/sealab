@@ -10,6 +10,17 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: the gate's machine serves the names that two tests of the Runner need
+
+### New
+
+The machine of the gate serves `example.com`, `example.org` and `example.net`, so a change of the Runner leaves nothing for a check on the host.
+
+### Do
+
+Build the machine again and fill its volume, as `docs/reference/building.md`, "Build the machine", says.
+In an older machine the two tests skip, and the result of the gate says so in `not_run` alone.
+
 ## 2027-01-02: each track of work runs below one realm, `sealab/team`
 
 ### New

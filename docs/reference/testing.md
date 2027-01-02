@@ -11,7 +11,7 @@ People read it, and the gate reads it from the commit that it tests (see `docs/r
 | Go code | `*.go` | `direct` `./internal/runner:^TestCore` `./ci/gate:^TestTheTableOfTheRepository$` | |
 | What holds a realm together | `internal/linker/` `internal/paths/` `internal/host/` | `users` | |
 | The gate | `ci/gate/` | `./ci/gate` `./ci/merge` | |
-| Runner | `internal/runner/` | `users` | the two tests of `internal/runner` that need `example.com` |
+| Runner | `internal/runner/` | `users` | |
 | Go that the command line reads | `internal/front/harness.go` `internal/runner/linker_test.go` | `./internal/cli` | |
 | Go that the top package reads | `internal/cli/install.go` | `.` | |
 | The program that other tests build | `cmd/sealab/` | `./internal/cli` `./release` | |
