@@ -1,7 +1,7 @@
 // Package front is the front of each harness, which the binary sealab is under
 // the name of the harness, and the command of the hooks that the front of
 // claude gives its harness: see Run and Hook. A front serves the addresses that
-// its harness calls, as internal/proxy does.
+// its harness calls, as internal/proxy does, and each front has its own.
 package front
 
 import (
@@ -39,13 +39,8 @@ type Config struct {
 	Dir string
 	// ServeDir is the directory of the served names; service.ServeDir when "".
 	ServeDir string
-	// Kinds is a test's own table, with addresses of its own: nil gives
-	// proxy.Kinds.
-	Kinds []proxy.Kind
 	// Socket is the realm socket; that of a task when "".
 	Socket string
-	// OTLPAddress is a test's own address of OTLP; "" gives proxy.OTLPAddress.
-	OTLPAddress string
 	// atInbox is a test's own step, which runs after the front made the
 	// sockets of its inbox, "served", and before it removes them, "ending".
 	atInbox func(step string)
@@ -66,9 +61,6 @@ func (c Config) withDefaults() Config {
 	}
 	c.Dir = cmp.Or(c.Dir, proxy.DefaultDir)
 	c.Socket = cmp.Or(c.Socket, taskSocket)
-	if c.Kinds == nil {
-		c.Kinds = proxy.Kinds
-	}
 	return c
 }
 
@@ -88,13 +80,17 @@ type session struct {
 	Config
 	task string
 	kind proxy.Kind
+	// address is the address of the kind: that which this front serves, or the
+	// kind's own when it serves none. otlp is the address of OTLP that this
+	// front serves, or "".
+	address, otlp string
 	// inbox is the served name of the inbox of the task when this front serves
 	// it, and its harness then reads it. Else it is empty.
 	inbox string
 }
 
-// Run is the front of c.Name. It serves the address of the harness's kind, and
-// that of OTLP, where no other program of the task serves them. With a task as
+// Run is the front of c.Name. It serves an address of its own for the harness's
+// kind, and one for OTLP. With a task as
 // its arguments it starts the vendor's program headless, and returns its
 // status, or 2 for a task or a variable that it refuses, 127 for no program,
 // 126 for a program that cannot start, and 1 for any other failure before the
@@ -114,8 +110,7 @@ func Run(c Config) int {
 	if !ok {
 		return fail(127, fmt.Errorf("this image holds no %s: install %s in the image, on its PATH", c.Name, h.product))
 	}
-	i := slices.IndexFunc(c.Kinds, func(k proxy.Kind) bool { return k.Name == h.kind })
-	s.kind = c.Kinds[i]
+	s.kind, _ = proxy.Lookup(h.kind)
 	s.fill(h.settings(s))
 	cannotStart := func(err error) int {
 		var pe *os.PathError
@@ -171,7 +166,7 @@ func Run(c Config) int {
 	served, err := proxy.Local{
 		Socket: c.Socket, Trace: s.value(service.TraceEnv), Dir: c.Dir,
 		Kind: kind, Path: path,
-		Telemetry: find.TelemetryWrite.Path, OTLPAddress: c.OTLPAddress,
+		Telemetry: find.TelemetryWrite.Path, Private: true,
 		Stderr: os.Stderr, BeforeListen: takeSignals,
 	}.Serve(context.Background())
 	defer served.Close()
@@ -188,6 +183,8 @@ func Run(c Config) int {
 	default:
 		return fail(1, err)
 	}
+	s.address, s.otlp = cmp.Or(served.Address, s.kind.LocalAddress(s.Dir)), served.OTLP
+	s.fill(h.addresses(s))
 
 	filtered := headless && h.filter != nil
 	if !served.Serving() && !filtered {
@@ -223,6 +220,9 @@ func Run(c Config) int {
 	switch {
 	case !headless:
 		cmd.Stdin, cmd.Stdout = os.Stdin, os.Stdout
+		if h.other != nil && served.Address != "" {
+			cmd.Args = append([]string{c.Name}, h.other(s, c.Args)...)
+		}
 	default:
 		if h.inbox {
 			end, err := s.serveInbox()

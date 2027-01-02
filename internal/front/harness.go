@@ -22,6 +22,12 @@ type harness struct {
 	// settings returns the variables that the harness reads, each NAME=VALUE,
 	// which the front sets where the environment has none.
 	settings func(*session) []string
+	// addresses returns the variables that name the addresses of the front,
+	// which it sets as those of settings.
+	addresses func(*session) []string
+	// other, when set, returns the arguments of a start with arguments that are
+	// no task, for a harness that takes the address of its kind in them.
+	other func(*session, []string) []string
 	// check refuses a task or a variable that the front does not take.
 	check func(*session) error
 	// inbox says that the harness can read a message during its work. A front
@@ -38,19 +44,54 @@ type harness struct {
 }
 
 var harnesses = map[string]harness{
-	"claude": {kind: "anthropic", product: "Claude Code", settings: claudeSettings, check: checkClaude, inbox: true, start: startClaude, filter: claudeFilter},
-	"codex":  {kind: "openai", product: "the Codex CLI", settings: codexSettings, check: checkCodex, start: startCodex},
-	"agy":    {kind: "antigravity", product: "the Antigravity CLI", settings: agySettings, check: checkAgy, start: startAgy, filter: agyFilter},
+	"claude": {kind: "anthropic", product: "Claude Code", settings: claudeSettings, addresses: claudeAddresses, check: checkClaude, inbox: true, start: startClaude, filter: claudeFilter},
+	"codex":  {kind: "openai", product: "the Codex CLI", settings: codexSettings, addresses: codexAddresses, other: (*session).codexArguments, check: checkCodex, start: startCodex},
+	"agy":    {kind: "antigravity", product: "the Antigravity CLI", settings: agySettings, addresses: agyAddresses, check: checkAgy, start: startAgy, filter: agyFilter},
 }
 
 // placeholder is the credential of each harness. It is not a key: the inference
 // service removes every credential of a call and sets its own.
 const placeholder = "sealab-placeholder-not-a-key"
 
-// claudeSettings points Claude Code at the address of its kind, which is the same
-// in every task, so that a process that starts later needs nothing from the
-// environment of the program that serves it. The address and the unix socket are one address: an
-// environment with another ANTHROPIC_BASE_URL gets no socket. The other
+// claudeAddress is the ANTHROPIC_BASE_URL of Claude Code with a unix socket.
+const claudeAddress = "http://localhost"
+
+// otlpVariable names the address of OTLP to an exporter.
+const otlpVariable = "OTEL_EXPORTER_OTLP_ENDPOINT"
+
+// otlpAddresses returns the setting of otlpVariable when the front serves OTLP.
+func (s *session) otlpAddresses() []string {
+	if s.otlp == "" {
+		return nil
+	}
+	return []string{otlpVariable + "=http://" + s.otlp}
+}
+
+// claudeAddresses points Claude Code at the front's socket. The address and the
+// unix socket are one address: an environment with another ANTHROPIC_BASE_URL
+// gets no socket.
+func claudeAddresses(s *session) []string {
+	settings := s.otlpAddresses()
+	if s.value("ANTHROPIC_BASE_URL") == claudeAddress {
+		settings = append(settings, "ANTHROPIC_UNIX_SOCKET="+s.address)
+	}
+	return settings
+}
+
+// codexAddresses names the address of OTLP alone: Codex gets the address of its
+// kind in its arguments, see codexProvider.
+func codexAddresses(s *session) []string { return s.otlpAddresses() }
+
+// agyAddresses points agy at the front's port. agy sends its own spans only with
+// ANTIGRAVITY_OTEL_ENABLED=true and reads no other variable for their address:
+// the front sets the address, and not the switch, which a realm or a task sets.
+func agyAddresses(s *session) []string {
+	return append(s.otlpAddresses(),
+		"CLOUD_CODE_URL=http://"+s.address,
+		"ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT=http://"+cmp.Or(s.otlp, proxy.OTLPAddress))
+}
+
+// claudeSettings gives Claude Code its address and credential. The other
 // variables turn off every request but the model call: a recorded run of Claude
 // Code 2.1.330 with no network sent only the model call when these were on.
 // CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC alone gave the same result; the
@@ -63,9 +104,8 @@ const placeholder = "sealab-placeholder-not-a-key"
 // sandbox, and IS_SANDBOX says that a task is one. The name is in the vendor's
 // program, and no document promises it.
 func claudeSettings(s *session) []string {
-	const address = "http://localhost"
 	settings := []string{
-		"ANTHROPIC_BASE_URL=" + address,
+		"ANTHROPIC_BASE_URL=" + claudeAddress,
 		"ANTHROPIC_API_KEY=" + placeholder,
 		"CLAUDE_CODE_MAX_RETRIES=4",
 		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
@@ -78,9 +118,6 @@ func claudeSettings(s *session) []string {
 		"DISABLE_INSTALLATION_CHECKS=1",
 		"CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK=1",
 		"DISABLE_COST_WARNINGS=1",
-	}
-	if v, ok := lookup(s.Environ, "ANTHROPIC_BASE_URL"); !ok || v == address {
-		settings = append(settings, "ANTHROPIC_UNIX_SOCKET="+s.kind.LocalAddress(s.Dir))
 	}
 	if s.getuid() == 0 {
 		settings = append(settings, "IS_SANDBOX=1")
@@ -114,18 +151,10 @@ func codexSettings(*session) []string {
 	return []string{"SEALAB_KEY=" + placeholder, "CODEX_MAX_RETRIES=4"}
 }
 
-// agySettings points agy at the address of its kind, keeps it from fetching a
-// release of itself, and bounds its retries of a failed call. agy sends its own
-// spans only with ANTIGRAVITY_OTEL_ENABLED=true and reads no other address: the
-// front sets the address, which is served in a realm with telemetry, and
-// not the switch, which a realm or a task sets.
-func agySettings(s *session) []string {
-	return []string{
-		"CLOUD_CODE_URL=http://" + s.kind.Address,
-		"AGY_CLI_DISABLE_AUTO_UPDATE=true",
-		"AGY_CLI_MODEL_API_MAX_RETRIES=4",
-		"ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT=http://" + proxy.OTLPAddress,
-	}
+// agySettings keeps agy from fetching a release of itself, and bounds its
+// retries of a failed call.
+func agySettings(*session) []string {
+	return []string{"AGY_CLI_DISABLE_AUTO_UPDATE=true", "AGY_CLI_MODEL_API_MAX_RETRIES=4"}
 }
 
 // prompt is the system prompt. It holds only what an agent must know before it
@@ -243,6 +272,30 @@ func checkCodex(s *session) error {
 	return nil
 }
 
+// codexKey starts each setting of the provider that the front gives Codex.
+const codexKey = "model_providers.sealab."
+
+// codexProvider are the settings that define the provider at the front's
+// address. Codex refuses a definition with no name.
+func (s *session) codexProvider() []string {
+	return []string{
+		codexKey + `name="sealab"`,
+		codexKey + `base_url="http://` + s.address + `/v1"`,
+		codexKey + `wire_api="responses"`,
+		codexKey + `env_key="SEALAB_KEY"`,
+	}
+}
+
+// codexArguments puts before args, which are no task, the definition of the
+// provider, and does not choose it: the caller or a config.toml does.
+func (s *session) codexArguments(args []string) []string {
+	var out []string
+	for _, setting := range s.codexProvider() {
+		out = append(out, "-c", setting)
+	}
+	return append(out, args...)
+}
+
 // startCodex gives the Codex CLI its flags and settings, each VALUE in TOML. The
 // first four settings turn off every request but the model call.
 // include_permissions_instructions=false takes out the block that says that the
@@ -266,7 +319,6 @@ func startCodex(s *session) (args, env []string, cleanup func(), err error) {
 		return nil, nil, nil, err
 	}
 	args = append(args, "--skip-git-repo-check", "--ignore-user-config", "-m", cmp.Or(s.value("CODEX_MODEL"), "gpt-6.2-astra"))
-	const p = "model_providers.sealab."
 	settings := []string{
 		"check_for_update_on_startup=false",
 		"analytics.enabled=false",
@@ -276,19 +328,18 @@ func startCodex(s *session) (args, env []string, cleanup func(), err error) {
 		"allow_login_shell=false",
 		`developer_instructions="` + prompt + `"`,
 		`model_provider="sealab"`,
-		p + `name="sealab"`,
-		p + `base_url="http://` + s.kind.Address + `/v1"`,
-		p + `wire_api="responses"`,
-		p + `env_key="SEALAB_KEY"`,
-		p + "request_max_retries=0",
-		p + "stream_max_retries=" + s.value("CODEX_MAX_RETRIES"),
 	}
+	settings = append(settings, s.codexProvider()...)
+	settings = append(settings,
+		codexKey+"request_max_retries=0",
+		codexKey+"stream_max_retries="+s.value("CODEX_MAX_RETRIES"),
+	)
 	if v := s.value("CODEX_REASONING_EFFORT"); v != "" {
 		settings = append(settings, `model_reasoning_effort="`+v+`"`)
 	}
 	access := s.value("CODEX_CYBER_ACCESS_PROGRAM")
 	if access != "" {
-		settings = append(settings, p+"capabilities.cyber_access_programs=true")
+		settings = append(settings, codexKey+"capabilities.cyber_access_programs=true")
 	}
 	for _, setting := range settings {
 		args = append(args, "-c", setting)

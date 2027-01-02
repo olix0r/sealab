@@ -2,7 +2,6 @@ package front
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,22 +18,23 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
 	"tangled.org/olix0r.net/sealab/internal/find/findtest"
-	"tangled.org/olix0r.net/sealab/internal/proxy"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// post is a stand-in's call of the address of each front's kind.
-func (f *fixture) post(name string) string {
+// post is a stand-in's call of the address that its front gave it: Claude Code
+// and agy get theirs in a variable, and Codex in a setting of its arguments.
+func post(name string) string {
 	switch name {
 	case "claude":
 		return `curl -sS --unix-socket "$ANTHROPIC_UNIX_SOCKET" -d '{}' http://localhost/v1/messages >> "$REC/answers"` + "\n"
 	case "codex":
-		return "curl -sS -d '{}' http://" + f.tcp + "/v1/responses >> \"$REC/answers\"\n"
+		return `base=$(printf '%s\n' "$@" | sed -n 's/^model_providers\.sealab\.base_url="\(.*\)"$/\1/p' | tail -n 1)
+curl -sS -d '{}' "$base/responses" >> "$REC/answers"
+`
 	}
-	return "curl -sS -d '{}' http://" + f.tcp + "/v1internal:generateContent >> \"$REC/answers\"\n"
+	return `curl -sS -d '{}' "$CLOUD_CODE_URL/v1internal:generateContent" >> "$REC/answers"` + "\n"
 }
 
 // calls are the calls that reach the realm for post.
@@ -52,14 +52,14 @@ func (f *fixture) script(t *testing.T, name, script string) {
 	}
 }
 
-// With no proxy in the task, a front serves the address of its kind and that of
-// OTLP itself while the harness runs, and removes them after it.
+// A front serves the address of its kind and that of OTLP itself while the
+// harness runs, and removes them after it.
 func TestAFrontServesItsAddressesInATaskWithNoProxy(t *testing.T) {
 	for _, name := range frontNames {
 		for _, args := range [][]string{{"task"}, {"--version"}} {
 			f := standIn(t, "")
-			f.script(t, name, recorder+f.post(name)+
-				`curl -sS -d '{}' http://`+f.otlp+`/v1/traces >> "$REC/answers"`+"\n"+`echo $PPID > "$REC/ppid"`+"\n")
+			f.script(t, name, recorder+post(name)+
+				`curl -sS -d '{}' "$OTEL_EXPORTER_OTLP_ENDPOINT/v1/traces" >> "$REC/answers"`+"\n"+`echo $PPID > "$REC/ppid"`+"\n")
 			cmd := f.command(t, name, goodEnv, args...)
 			r := finish(t, cmd)
 			if r.status != 0 || r.stderr != "" {
@@ -71,16 +71,58 @@ func TestAFrontServesItsAddressesInATaskWithNoProxy(t *testing.T) {
 			if got := strings.TrimSpace(f.read(t, "ppid")); got != strconv.Itoa(cmd.Process.Pid) {
 				t.Errorf("%s %q: the parent of the harness is %s, and the front %d", name, args, got, cmd.Process.Pid)
 			}
-			if _, err := os.Lstat(filepath.Join(f.dir, "anthropic.sock")); err == nil {
-				t.Errorf("%s %q: the socket stays", name, args)
+			if left, err := filepath.Glob(filepath.Join(f.dir, "*.sock")); err != nil || len(left) != 0 {
+				t.Errorf("%s %q: the sockets %q stay, %v", name, args, left, err)
 			}
 		}
 	}
 }
 
-// The inner front finds the address served by the outer one, uses it, and
-// removes nothing: the outer harness calls it again after the inner one ended.
-func TestAHarnessStartedInsideAHarnessUsesTheOuterAddress(t *testing.T) {
+// Each front serves addresses of its own: two of one task, with no proxy below
+// them, each reach the model, and the one that ends takes nothing from the
+// other.
+func TestAFrontKeepsItsAddressAfterAnotherFrontOfTheTaskEnds(t *testing.T) {
+	for _, name := range frontNames {
+		for _, args := range [][]string{{"task"}, {"--x"}} {
+			f := standIn(t, "")
+			f.script(t, name, `: > "$REC/up-$N"
+while [ ! -e "$REC/go-$N" ]; do sleep 0.01; done
+curl -sS -d '{}' "$OTEL_EXPORTER_OTLP_ENDPOINT/v1/traces" >> "$REC/answers"
+`+post(name))
+			var cmds [2]*exec.Cmd
+			var errs [2]syncBuffer
+			for i := range cmds {
+				n := strconv.Itoa(i + 1)
+				cmds[i] = f.command(t, name, append(slices.Clone(goodEnv), "N="+n), args...)
+				cmds[i].Stderr = &errs[i]
+				if err := cmds[i].Start(); err != nil {
+					t.Fatal(err)
+				}
+				f.waitFor(t, cmds[i], "up-"+n)
+			}
+			for i, cmd := range cmds {
+				if err := os.WriteFile(filepath.Join(f.rec, "go-"+strconv.Itoa(i+1)), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if r := await(t, cmd, func() (string, string) { return "", errs[i].String() }); r.status != 0 || r.stderr != "" {
+					t.Errorf("%s %q: front %d: status %d, stderr %q", name, args, i+1, r.status, r.stderr)
+				}
+			}
+			if n := f.realm.Count(calls[name]); n != 2 {
+				t.Errorf("%s %q: %d calls reached the realm, want one of each front", name, args, n)
+			}
+			if n := f.realm.Count("POST /s/telemetry/Traces"); n != 2 {
+				t.Errorf("%s %q: %d exports reached the realm, want one of each front", name, args, n)
+			}
+		}
+	}
+}
+
+// The inner harness inherits the addresses that the environment of the outer
+// one names, and the outer harness calls its own again after the inner one
+// ended. Codex gets the address of its kind in its arguments, so the inner one
+// has its own.
+func TestAHarnessStartedInsideAHarnessInheritsTheOuterAddresses(t *testing.T) {
 	for _, name := range frontNames {
 		f := standIn(t, "")
 		self, err := os.Executable()
@@ -90,10 +132,11 @@ func TestAHarnessStartedInsideAHarnessUsesTheOuterAddress(t *testing.T) {
 		inner := filepath.Join(t.TempDir(), name)
 		link(t, self, inner)
 		// DEPTH ends the recursion: the inner harness is the same script.
-		f.script(t, name, `if [ -z "$DEPTH" ]; then
+		f.script(t, name, `echo "$ANTHROPIC_UNIX_SOCKET $CLOUD_CODE_URL $OTEL_EXPORTER_OTLP_ENDPOINT" >> "$REC/addresses"
+if [ -z "$DEPTH" ]; then
 DEPTH=1 "$INNER" inner || exit 5
 fi
-`+f.post(name))
+`+post(name))
 		r := f.run(t, name, append(slices.Clone(goodEnv), "INNER="+inner), "outer")
 		if r.status != 0 {
 			t.Fatalf("%s: status %d, stderr %q", name, r.status, r.stderr)
@@ -101,43 +144,9 @@ fi
 		if n := f.realm.Count(calls[name]); n != 2 {
 			t.Errorf("%s: %d calls, want one of each harness; %s", name, n, r.stderr)
 		}
-	}
-}
-
-// A codex task whose address another program serves for the same path has
-// nothing to serve: the front is the harness.
-func TestAFrontThatServesNothingIsTheHarness(t *testing.T) {
-	f := standIn(t, recorder)
-	f.script(t, "codex", `echo $$ > "$REC/pid"; `+f.post("codex"))
-	l := connecttest.New(t)
-	l.Realm(&findtest.Stand{Layout: findtest.Names})
-	holder := serveAs(t, f, "openai", "/s/responses")
-	defer holder()
-	f.socket = l.Socket
-	cmd := f.command(t, "codex", goodEnv, "task")
-	if r := finish(t, cmd); r.status != 0 || r.stderr != "" {
-		t.Fatalf("status %d, stderr %q", r.status, r.stderr)
-	}
-	if got := strings.TrimSpace(f.read(t, "pid")); got != strconv.Itoa(cmd.Process.Pid) {
-		t.Errorf("the harness is process %s, and the front %d", got, cmd.Process.Pid)
-	}
-	if f.realm.Count(calls["codex"]) != 1 {
-		t.Errorf("the realm saw %v", f.realm.Seen())
-	}
-}
-
-// An address that another program serves for another path is not the front's:
-// a task starts no harness, and other arguments start the program all the same.
-func TestAnAddressOfAnotherPathIsNotUsed(t *testing.T) {
-	f := standIn(t, recorder)
-	f.realm.Described["/x/responses"] = "openai.com/responses/v1"
-	defer serveAs(t, f, "openai", "/x/responses")()
-	want := "codex: the address " + f.tcp + " is served by another sealab-proxy for the name /x/responses, and this proxy serves the kind openai for the name /s/responses\n"
-	if r := f.run(t, "codex", goodEnv, "task"); r.status != 1 || r.stderr != want || f.ran() {
-		t.Errorf("task: status %d, stderr %q, harness ran %v", r.status, r.stderr, f.ran())
-	}
-	if r := f.run(t, "codex", goodEnv, "--version"); r.status != 0 || r.stderr != want || !f.ran() {
-		t.Errorf("--version: status %d, stderr %q, harness ran %v", r.status, r.stderr, f.ran())
+		if got := strings.Split(strings.TrimSpace(f.read(t, "addresses")), "\n"); len(got) != 2 || strings.TrimSpace(got[0]) != strings.TrimSpace(got[1]) {
+			t.Errorf("%s: the addresses of the two harnesses are %q, want those of the outer one", name, got)
+		}
 	}
 }
 
@@ -203,7 +212,7 @@ func TestAFrontWritesTheNotesOfAHarnessThatFails(t *testing.T) {
 	for _, status := range []int{0, 3} {
 		for _, args := range [][]string{{"task"}, {"--version"}} {
 			f := standIn(t, "")
-			f.script(t, "claude", f.post("claude")+"exit "+strconv.Itoa(status)+"\n")
+			f.script(t, "claude", post("claude")+"exit "+strconv.Itoa(status)+"\n")
 			f.socket = failingCalls(t, f.realm)
 			r := f.run(t, "claude", goodEnv, args...)
 			noted := strings.Contains(r.stderr, "sealab-proxy: ") && strings.Contains(r.stderr, "the stand-in is down")
@@ -467,23 +476,6 @@ func TestAStoppedFrontGoesOnAfterBgAndEndsAfterKill(t *testing.T) {
 	}
 }
 
-// A collector of the task's own, which is no proxy, can hold the address of
-// OTLP. A front leaves it the address, says nothing, and starts the harness.
-func TestAFrontLeavesTheAddressOfOTLPToAProgramThatIsNoProxy(t *testing.T) {
-	for _, name := range frontNames {
-		for _, args := range [][]string{{"task"}, {"--version"}} {
-			f := standIn(t, recorder)
-			srv := &http.Server{Handler: http.NotFoundHandler()}
-			go srv.Serve(listen(t, "tcp", f.otlp))
-			r := f.run(t, name, goodEnv, args...)
-			srv.Close()
-			if r.status != 0 || r.stderr != "" || !f.ran() {
-				t.Errorf("%s %q: status %d, stderr %q, ran %v", name, args, r.status, r.stderr, f.ran())
-			}
-		}
-	}
-}
-
 // A harness that reads the terminal in the background stops with its front,
 // and one fg resumes both.
 func TestOneFgResumesAFrontThatReadTheTerminalInTheBackground(t *testing.T) {
@@ -512,7 +504,7 @@ func TestAFrontThatWritesItsLastLinesInTheBackgroundEnds(t *testing.T) {
 		t.Skip("bash is missing")
 	}
 	f := standIn(t, "")
-	f.script(t, "claude", f.post("claude")+"exit 3\n")
+	f.script(t, "claude", post("claude")+"exit 3\n")
 	f.socket = failingCalls(t, f.realm)
 	cmd := f.command(t, "claude", goodEnv, "--x")
 	cmd.Args = []string{"bash", "--norc", "--noprofile", "-c", `set -m
@@ -578,20 +570,4 @@ func TestASignalForAnInteractiveFrontReachesItsHarness(t *testing.T) {
 			}
 		}
 	}
-}
-
-// serveAs serves the address of the kind for the path of the fixture's realm,
-// as another proxy of the task does, until stop.
-func serveAs(t *testing.T, f *fixture, kind, path string) (stop func()) {
-	t.Helper()
-	k, _ := proxy.Lookup(kind)
-	k.Address = f.tcp
-	ln, err := k.Listen(f.dir, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	upstream := connectclient.Forward(connectclient.From(context.Background(), f.socket))
-	srv := &http.Server{Handler: k.Handle(upstream, path, proxy.NewNotes())}
-	go srv.Serve(ln)
-	return func() { srv.Close() }
 }

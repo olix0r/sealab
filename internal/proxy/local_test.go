@@ -14,8 +14,8 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 )
 
-// Fronts of one task can start at once, as "claude a & claude b" does: one of
-// them serves the address, and each other one finds it served.
+// Runs of sealab proxy can start at once: one of them serves the fixed address,
+// and each other one finds it served.
 func TestProgramsThatStartAtOnceDoNotFightForAnAddress(t *testing.T) {
 	socket := standIn(t, &findtest.Stand{Layout: findtest.Paths})
 	for _, name := range []string{"anthropic", "openai"} {

@@ -10,6 +10,26 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: each harness has a private address
+
+### New
+
+`claude`, `codex` and `agy` each serve an address of their own, and share none with another proxy.
+A harness keeps its address while its front runs, also when another harness of the task ends.
+`claude` serves a unix socket in `/tmp/sealab-proxy`.
+`codex` and `agy` serve a port of `127.0.0.1` that the system picks, and not `127.0.0.1:11811` or `127.0.0.1:11812`.
+When the realm holds `/s/telemetry`, each front serves such a port for telemetry, and not `127.0.0.1:4318`, and names it in `OTEL_EXPORTER_OTLP_ENDPOINT`.
+`claude` gives that variable to none of the commands that it runs.
+With arguments that are no task, `codex` gets the provider `sealab` in its arguments: `model_provider = "sealab"` in `config.toml` chooses it.
+A harness that a harness starts inherits the outer addresses that its environment names, and has them only while the outer front runs.
+`codex` takes the address of its model from its arguments, so it keeps its own.
+`sealab proxy PATH [--] COMMAND [ARG]...` keeps its fixed address.
+
+### Do
+
+Install, and build the images again.
+The address that your `config.toml` names for the provider `sealab` has no effect under the front.
+
 ## 2027-01-01: a harness, and a command that you name, get the proxy without the Runner
 
 ### New
