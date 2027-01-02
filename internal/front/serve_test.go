@@ -290,12 +290,13 @@ func waitStatus(t *testing.T, cmd *exec.Cmd) syscall.WaitStatus {
 }
 
 // holdHarness records its parent, its process group and the terminal's, each
-// INT and WINCH, and ends with 7 when $REC/go is there.
+// INT and WINCH, and ends with 7 when $REC/go is there. It waits with no child:
+// a shell that waits for one runs a trap once for two INT that come meanwhile.
 const holdHarness = `trap 'echo INT >> "$REC/ints"' INT
 trap 'stty size < /dev/tty >> "$REC/size"' WINCH
 cut -d' ' -f4,5,8 /proc/$$/stat > "$REC/groups"
 : > "$REC/up"
-while [ ! -e "$REC/go" ]; do sleep 0.05; done
+while [ ! -e "$REC/go" ]; do :; done
 exit 7
 `
 
@@ -429,7 +430,8 @@ const slowHarness = `trap 'sleep 0.3; exit 5' TERM
 
 // After Ctrl-Z, bg lets the front and its harness go on in the background, and
 // kill ends both. Each case repeats, because the TSTP of the Ctrl-Z can reach
-// the front's loop before or after the front stops.
+// the front's loop before or after the front stops. The shell sleeps after the
+// kill: a wait that follows at once can find the job stopped still.
 func TestAStoppedFrontGoesOnAfterBgAndEndsAfterKill(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
@@ -443,8 +445,8 @@ func TestAStoppedFrontGoesOnAfterBgAndEndsAfterKill(t *testing.T) {
 		{[]string{"--x"}, "", `bg > /dev/null; sleep 0.3; : > "$REC/go"`, "7\n"},
 		{[]string{"-p", "x"}, "</dev/null >/dev/null 2>&1", `bg > /dev/null; sleep 0.3; : > "$REC/go"`, "7\n"},
 		// 5 is the status of the harness's own end at TERM.
-		{[]string{"--x"}, "", `kill %1`, "5\n"},
-		{[]string{"-p", "x"}, "</dev/null >/dev/null 2>&1", `kill %1`, "5\n"},
+		{[]string{"--x"}, "", `kill %1; sleep 0.1`, "5\n"},
+		{[]string{"-p", "x"}, "</dev/null >/dev/null 2>&1", `kill %1; sleep 0.1`, "5\n"},
 	} {
 		for run := range 24 {
 			f := standIn(t, slowHarness)

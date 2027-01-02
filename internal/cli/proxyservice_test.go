@@ -1,13 +1,17 @@
 package cli
 
 import (
+	"bufio"
+	"io"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
@@ -15,6 +19,18 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/proxy"
 	"tangled.org/olix0r.net/sealab/service"
 )
+
+// asProxyDir makes the test binary be "sealab" with its arguments, and gives
+// the directory of the unix addresses.
+const asProxyDir = "SEALAB_TEST_PROXY_DIR"
+
+func TestMain(m *testing.M) {
+	if dir := os.Getenv(asProxyDir); dir != "" {
+		proxyAt.dir = dir
+		os.Exit(Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.LookupEnv))
+	}
+	os.Exit(m.Run())
+}
 
 // proxyService runs "sealab proxy" with args against a stand-in realm, with
 // addresses of its own, and returns the realm, the status and what the run
@@ -159,5 +175,49 @@ func TestSealabProxyUsageAndCommandsThatCannotStart(t *testing.T) {
 		if code, out, _ := run(args...); code != 0 || !strings.Contains(out, "sealab proxy PATH [--] COMMAND [ARG]...") {
 			t.Errorf("%q: status %d, %q", args, code, out)
 		}
+	}
+}
+
+// A process of "sealab proxy" gives COMMAND its standard input, passes a signal
+// on to it, and ends by the signal that ends it.
+func TestSealabProxyAsAProcessPassesItsStreamAndSignalAndEndsAsTheCommandDoes(t *testing.T) {
+	l := connecttest.New(t)
+	l.Realm(&findtest.Stand{Layout: findtest.Paths})
+	dir, err := os.MkdirTemp("", "sp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The sleep bounds a COMMAND that no TERM reaches, and holds no pipe.
+	cmd := exec.Command(self, "proxy", "/s/messages", "--", "sh", "-c",
+		`trap 'echo TERM; kill $!; trap - TERM; kill -TERM $$' TERM
+sleep 10 >/dev/null 2>&1 &
+read line; echo "got $line"; wait`)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "SEALAB_SOCKET=" + l.Socket, asProxyDir + "=" + dir}
+	cmd.Stdin = strings.NewReader("a line\n")
+	var errs strings.Builder
+	cmd.Stderr = &errs
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill() })
+	r := bufio.NewReader(out)
+	if line, err := r.ReadString('\n'); line != "got a line\n" {
+		t.Errorf("COMMAND wrote %q, %v", line, err)
+	}
+	cmd.Process.Signal(syscall.SIGTERM)
+	rest, _ := io.ReadAll(r)
+	cmd.Wait()
+	ws := cmd.ProcessState.Sys().(syscall.WaitStatus)
+	if string(rest) != "TERM\n" || !ws.Signaled() || ws.Signal() != syscall.SIGTERM {
+		t.Errorf("COMMAND wrote %q, status %#x, stderr %q", rest, ws, errs.String())
 	}
 }
