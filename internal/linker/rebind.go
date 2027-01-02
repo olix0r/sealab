@@ -987,10 +987,17 @@ func (l *Linker) reachingLocked(x *child, binds []string, next map[*child]*held)
 	for _, left := range binds {
 		listed[left] = true
 	}
+	// hides costs far more than a step of a walk, and the binds of the change
+	// are at the top of each walk. So hides is asked only of a walk that
+	// takes none of them.
 	reaches := func(from ...*heldSet) bool {
+		var other []takenBind
 		return p.takes(from, func(s *heldSet, left string, was, _ paths.Bind) bool {
-			return s == x.held && listed[left] || len(was.Right.Parts()) > 0 && p.hides(s, left)
-		})
+			if len(was.Right.Parts()) > 0 {
+				other = append(other, takenBind{s, left})
+			}
+			return s == x.held && listed[left]
+		}) || slices.ContainsFunc(other, func(b takenBind) bool { return p.hides(b.set, b.left) })
 	}
 	asked := map[*child]bool{}
 	for _, d := range l.realmsBelow(x) {

@@ -241,3 +241,31 @@ func TestATakenPathCostsNoMoreThanTheLongestLeftSide(t *testing.T) {
 		t.Error("the bind of a/b63, the longest left side, does not take a/b63/c, want taken")
 	}
 }
+
+// Each realm below x has many long binds below /k, and a path of each realm
+// with a task takes the bind of /k that x adds. To ask of each long bind
+// whether the change puts it below a server costs far more than the walk to x,
+// and a check that asks before it arrives there allocates GBs.
+func TestARefusalOfABindAboveManyLongBindsCostsLittle(t *testing.T) {
+	const depth, leaves, most = 6, 20, 200 << 20
+	d := newDaemonTest(t)
+	newNamed(t, d.root, `{"name":"e"}`)
+	newNamed(t, d.root, `{"name":"x","bind":{"/k/one":"/sys","/m":"./e"}}`)
+	mid := binds{{"/k", "/k"}, {"/m", "/m"}}
+	long := deepParts(29)
+	for i := range 60 {
+		mid = append(mid, [2]string{fmt.Sprintf("/k/a%d%s", i, long), fmt.Sprintf("/m/b%d%s", i, long)})
+	}
+	name := "x"
+	for range depth {
+		name += "/d"
+		newNamed(t, d.root, `{"name":"`+name+`","bind":`+mid.String()+`}`)
+	}
+	for n := range leaves {
+		realm := fmt.Sprintf("%s/w%d", name, n)
+		newNamed(t, d.root, `{"name":"`+realm+`","bind":`+mid.String()+`}`)
+		spawnIn(t, d.root, `{"realm":"`+realm+`","image":"img"}`)
+	}
+	_, a := costsAnswer(t, d.l, d.root, `{"realm":"x","bind":{"/k":"/sys"}}`, http.StatusBadRequest, most)
+	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+}
