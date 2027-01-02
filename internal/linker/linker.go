@@ -1135,6 +1135,14 @@ func (l *Linker) hold(c *child, run runner.Task) {
 		if d.parent == c {
 			tops = append(tops, d)
 		}
+		if d.isDaemon() && len(d.rec.Secrets) > 0 {
+			for p := d.parent; p != nil; p = p.parent {
+				if p == c {
+					l.holdDaemonBelowLocked(c, d)
+					break
+				}
+			}
+		}
 	}
 	l.mu.Unlock()
 	l.logHeld(rec, run)

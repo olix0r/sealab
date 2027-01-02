@@ -10,8 +10,9 @@ import (
 // The lock of a secret that no child stands for: see lock.go.
 
 // A secretHolder is a daemon or a task that has a secret, that can run, and that
-// no child stands for: one that a restore or a later check holds, or one that a
-// removal which a restore resumed takes.
+// no child stands for: one that a restore or a later check holds, one that a
+// removal which a restore resumed takes, or a daemon that a removal below a
+// realm that a later check holds takes.
 type secretHolder struct {
 	// task says that the Runner can say that it ended. A daemon has no end.
 	task bool
@@ -25,7 +26,9 @@ type secretHolder struct {
 	volumes []runner.Volume
 	// removedWith are the ids whose removal in the Runner takes it: its own,
 	// and those above it by the records. The ids end at one that the Runner
-	// places elsewhere: a removal above that one does not reach it.
+	// places elsewhere: a removal above that one does not reach it. For a
+	// daemon below a realm that a later check holds, they end at the one
+	// directly below that realm.
 	removedWith []string
 }
 
@@ -116,6 +119,18 @@ func (l *Linker) secretTaskEndedLocked(id, state string) {
 	}
 }
 
+// holdDaemonBelowLocked keeps the daemon d, which has a secret and is below
+// the realm c that a later check holds, until the removal that takes it lands.
+// beginClose takes d out of l.realms, and puts no daemon in l.removing. The
+// caller holds l.mu.
+func (l *Linker) holdDaemonBelowLocked(c, d *child) {
+	h := &secretHolder{realm: d.inRealm()}
+	for p := d; p != c; p = p.parent {
+		h.removedWith = append(h.removedWith, p.id)
+	}
+	l.secretHolders[d.id] = h
+}
+
 // secretRemovedLocked forgets each held daemon and task that the removal of id,
 // which landed in the Runner, took. The caller holds l.mu.
 func (l *Linker) secretRemovedLocked(id string) {
@@ -137,12 +152,19 @@ func (l *Linker) heldVolumesLocked() []runner.Volume {
 }
 
 // heldAboveLocked returns each realm that a later check holds and that has a
-// secret in it or below it, while the removal below it has not landed. The way
-// of parents from the realm with the secret still leads to it. secretHolders has
-// no gap for it. The caller holds l.mu.
+// secret in it or below it. The way of parents still leads to it from the realm
+// with the secret, or from the realm of a holder in secretHolders. secretHolders
+// has no gap for it, but a holder with a gap can be below it. The caller holds
+// l.mu.
 func (l *Linker) heldAboveLocked() map[*child]bool {
 	out := map[*child]bool{}
-	for x := range l.secretRealmsLocked() {
+	from := l.secretRealmsLocked()
+	for _, h := range l.secretHolders {
+		if h.realm != nil {
+			from[h.realm] = true
+		}
+	}
+	for x := range from {
 		for p := x; p != nil; p = p.parent {
 			if slices.ContainsFunc(l.heldRealms, func(r record) bool { return r.ID == p.id }) {
 				out[p] = true

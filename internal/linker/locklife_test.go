@@ -254,6 +254,7 @@ func TestNoTaskMakesARealmWithTheNameOfALockedHeldRealm(t *testing.T) {
 		refusedWith(t, f.task, "/sys/realm/New", body, "not_found")
 	}
 	callOK(t, f.task, "/sys/realm/New", `{"name":"mid/git2"}`)
+	callOK(t, f.root, realmSvc+"/New", `{"name":"top/git"}`)
 }
 
 // wantHeldName fails t unless a is the refusal of the name of a held realm.
@@ -335,6 +336,51 @@ func TestAHeldRealmIsLockedForASecretBelowIt(t *testing.T) {
 	refusedWith(t, f.task, "/sys/realm/New", `{"name":"x","volumes":["data/sub/other:d"]}`, "permission_denied")
 	refusedWith(t, f.task, "/sys/realm/Bind", `{"bind":{"/y":"./good"}}`, "permission_denied")
 	refusedWith(t, f.task, "/sys/realm/New", `{"name":"up"}`, "permission_denied")
+}
+
+// A restore can hold the realm with the secret, and a later check a realm above
+// it. No removal is pending then, and the realm above is locked all the same.
+func TestAHeldRealmIsLockedForASecretBelowARealmThatARestoreHeld(t *testing.T) {
+	f := newTreeFixture(t)
+	callOK(t, f.task, "/sys/realm/New", `{"name":"up","images":{"img":"img"},"volumes":["data/sub:d"]}`)
+	callOK(t, f.task, "/sys/realm/New", `{"name":"up/low","images":{"img":"img"},"volumes":["d/deep:d"]}`)
+	f.lockBelow(t, "top/up/low", daemonStopped)
+	up := realmID(t, f.l, "top/up")
+	setParent(f.fr, realmID(t, f.l, "top/up/low"), "zzzzzzzz")
+	f.restart()
+	holdByReconcile(t, f.fr, f.l, up)
+	wantHeldName(t, mustCall(t, f.task, "POST", "/sys/realm/New", `{"name":"up"}`))
+	refusedWith(t, f.task, "/sys/realm/New", `{"name":"x","volumes":["data/sub/other:d"]}`, "permission_denied")
+}
+
+// A stopped daemon, and one that waits between two runs, has no task. It locks
+// what is held all the same, while the removal that a later check starts below
+// the held realm has not landed.
+func TestADaemonWithNoTaskBelowARealmThatALaterCheckHoldsLocksUntilItsRemovalLands(t *testing.T) {
+	const (
+		loan = `{"name":"x","volumes":["data/sub/other:d"]}`
+		bind = `{"bind":{"/y":"./good"}}`
+	)
+	for _, in := range []string{"top/up", "top/up/low"} {
+		for _, state := range []string{daemonStopped, daemonWaiting} {
+			t.Run(in+" "+state, func(t *testing.T) {
+				f := newTreeFixture(t)
+				callOK(t, f.task, "/sys/realm/New", `{"name":"up","images":{"img":"img"},"volumes":["data/sub:d"]}`)
+				callOK(t, f.task, "/sys/realm/New", `{"name":"up/low","images":{"img":"img"},"volumes":["d/deep:d"]}`)
+				f.lockBelow(t, in, state)
+				setStopErr(f.fr, errDown)
+				holdByReconcile(t, f.fr, f.l, realmID(t, f.l, "top/up"))
+				wantHeldName(t, mustCall(t, f.task, "POST", "/sys/realm/New", `{"name":"up"}`))
+				refusedWith(t, f.task, "/sys/realm/New", loan, "permission_denied")
+				refusedWith(t, f.task, "/sys/realm/Bind", bind, "permission_denied")
+				setStopErr(f.fr, nil)
+				waitFor(t, func() bool { return f.l.removalsLanded() })
+				callOK(t, f.task, "/sys/realm/New", `{"name":"up"}`)
+				callOK(t, f.task, "/sys/realm/New", loan)
+				callOK(t, f.task, "/sys/realm/Bind", bind)
+			})
+		}
+	}
 }
 
 // A held task counts for its held realm as for a live one: until the Runner
