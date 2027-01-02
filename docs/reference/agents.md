@@ -44,7 +44,8 @@ In a task with no device, or with only `/dev/kvm`, the root filesystem is read-o
 See `docs/realm-contract.md`, "The socket", for where a task can write.
 A task has no capabilities and cannot gain any, so setuid files such as `su` or `passwd` grant no extra privileges.
 The image does not contain credentials or host settings.
-It has no entry point and no command, so everything after `--` in `sealab task run IMAGE -- ...` is the command, and a task that names none is refused.
+It has no entry point and no command, so everything after `--` in `sealab task run IMAGE -- ...` is the command.
+On a host whose Runner has the flag `--sealab-image`, a task that names no command is refused with `invalid_argument`; on any other host, the task starts and fails, because podman has no command to run.
 
 `images/agent/Containerfile` builds `localhost/sealab-agent:dev` from `ARG BASE=localhost/sealab-base-lower:dev` using the binary from `ARG SEALAB=localhost/sealab-base:dev` (see "The agent image").
 The image includes three harnesses (Claude Code, the Codex CLI, and the Antigravity CLI `agy`), links to `sealab` under their names, and the `sealab` skill at `/etc/claude-code/.claude/skills/sealab/SKILL.md`, the managed place of Claude Code, which `sealab skill setup` writes during the build (see "The guide and the skill").

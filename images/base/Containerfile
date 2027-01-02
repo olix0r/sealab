@@ -2,7 +2,9 @@
 # git-remote-sealab, a shell, curl, jq, python3 with the module sealab, sleep,
 # and the certificates of the public authorities.
 # It has no entry point and no command, so the arguments after -- of a task are
-# the program that it runs, and a task that names none is refused. The image of
+# the program that it runs. A task that names none does not run: the Runner
+# refuses it when it has the flag --sealab-image, and podman fails it otherwise.
+# The image of
 # the agents, images/agent, holds the files of this one, with the harnesses.
 #
 # Each task image copies sealab above its packages and tools. Only the image
