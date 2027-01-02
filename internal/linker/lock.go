@@ -185,12 +185,12 @@ func (l *Linker) checkLockedChangeLocked(caller *child, next map[*child]*held) e
 type proposal struct {
 	l       *Linker
 	changed map[*heldSet]*held
-	// sets, firsts, hidden and onWay keep what set, moved, hides and
-	// hidesOnWay have found: many realms walk up through the same ones.
-	sets   map[*heldSet]*heldSet
-	firsts map[*heldSet]map[string]bool
-	hidden map[takenBind]bool
-	onWay  map[*heldSet]bool
+	// sets, firsts, hidden and changes keep what set, moved, hides and
+	// changesAbove have found: many realms walk up through the same ones.
+	sets    map[*heldSet]*heldSet
+	firsts  map[*heldSet]map[string]bool
+	hidden  map[takenBind]bool
+	changes map[*heldSet]bool
 }
 
 // takenBind is the bind with the left side left in the realm of set.
@@ -287,27 +287,6 @@ func (p *proposal) hides(s *heldSet, left string) bool {
 	return out
 }
 
-// hidesOnWay reports whether the change puts a bind of the realm of s, or of a
-// realm above it, below a server, whether a path takes the bind or not. Many
-// realms share the realms above them, and walk only when this is so.
-func (p *proposal) hidesOnWay(s *heldSet) bool {
-	if s == nil {
-		return false
-	}
-	out, ok := p.onWay[s]
-	if !ok {
-		out = p.hidesOnWay(s.up)
-		for left, b := range s.load().bound {
-			out = out || len(b.Right.Parts()) > 0 && p.hides(s, left)
-		}
-		if p.onWay == nil {
-			p.onWay = map[*heldSet]bool{}
-		}
-		p.onWay[s] = out
-	}
-	return out
-}
-
 // alters reports whether the change alters what the realm x holds, or where one
 // of its names, or a path below one, leads: to another end, or to none, because
 // a bind on the way is then below a server. The caller holds l.mu.
@@ -317,70 +296,107 @@ func (p *proposal) alters(x *child) bool {
 		maps.Equal(had.images, h.images) && maps.Equal(had.networks, h.networks) && maps.Equal(had.devices, h.devices) && maps.Equal(had.tethers, h.tethers)) {
 		return true
 	}
-	return p.takes(x, func(s *heldSet, left string, was, is paths.Bind) bool {
+	return p.takes([]*heldSet{x.held}, func(s *heldSet, left string, was, is paths.Bind) bool {
 		return !reflect.DeepEqual(was, is) || p.hides(s, left)
 	})
 }
 
-// takes calls f for each bind that a path of the realm x takes on the way up,
-// as far as the highest realm whose binds change, until f returns true, and
+// changesAbove reports whether the change alters a bind of the realm of s, or of
+// a realm above it.
+func (p *proposal) changesAbove(s *heldSet) bool {
+	if s == nil {
+		return false
+	}
+	out, ok := p.changes[s]
+	if !ok {
+		h, changed := p.changed[s]
+		out = changed && !reflect.DeepEqual(s.load().bound, h.bound) || p.changesAbove(s.up)
+		if p.changes == nil {
+			p.changes = map[*heldSet]bool{}
+		}
+		p.changes[s] = out
+	}
+	return out
+}
+
+// takes calls f for each bind that a path of a realm of from takes on the way
+// up, as far as the highest realm whose binds change, until f returns true, and
 // reports whether it did. was is the bind before the change, and is the one
 // after it; one of them is zero for a bind that the change adds or removes.
 //
-// It walks up from x, and keeps the set of paths that arrive at each realm from
-// the names of x. The set grows with the binds on the way, and a list of the
-// paths of x would grow with their product: many paths of x arrive as one path
-// above.
-func (p *proposal) takes(x *child, f func(s *heldSet, left string, was, is paths.Bind) bool) bool {
-	// top is the highest realm at or above x whose binds change.
-	var top *heldSet
-	for s := x.held; s != nil; s = s.up {
-		if h, ok := p.changed[s]; ok && !reflect.DeepEqual(s.load().bound, h.bound) {
-			top = s
+// It walks up from all of from at once, the deepest realm first, and keeps at
+// each realm one set: the paths that arrive there from the names of the realms
+// of from at or below it. The set grows with the binds on the way, and a list
+// of the paths would grow with their product: many paths arrive as one path
+// above. So each realm is read once, however many realms of from are below it.
+func (p *proposal) takes(from []*heldSet, f func(s *heldSet, left string, was, is paths.Bind) bool) bool {
+	// named holds the realms of from whose paths can take a bind that
+	// changes, and level the realms on their way up, by their depth.
+	named, seen := map[*heldSet]bool{}, map[*heldSet]bool{}
+	var level [][]*heldSet
+	for _, x := range from {
+		named[x] = p.changesAbove(x)
+		for s := x; !seen[s] && p.changesAbove(s); s = s.up {
+			seen[s] = true
+			depth := 0
+			for u := s.up; u != nil; u = u.up {
+				depth++
+			}
+			for len(level) <= depth {
+				level = append(level, nil)
+			}
+			level[depth] = append(level[depth], s)
 		}
 	}
-	if top == nil {
-		return false
-	}
-	arrive := &pathSet{}
-	for _, name := range x.held.load().names {
-		arrive.at(strings.Split(name, "/")).add(&pathSet{in: true})
-	}
-	for s := x.held; ; s = s.up {
-		was := s.load().bound
-		is := was
-		if h, ok := p.changed[s]; ok {
-			is = h.bound
+	arrived := map[*heldSet]*pathSet{}
+	at := func(s *heldSet) *pathSet {
+		if arrived[s] == nil {
+			arrived[s] = &pathSet{}
 		}
-		// A bind with no right side is no bind.
-		lefts := map[string]bool{}
-		for _, bound := range []map[string]paths.Bind{was, is} {
-			for left, b := range bound {
+		return arrived[s]
+	}
+	for _, sets := range slices.Backward(level) {
+		for _, s := range sets {
+			arrive := at(s)
+			delete(arrived, s)
+			if named[s] {
+				for _, name := range s.load().names {
+					arrive.at(strings.Split(name, "/")).add(&pathSet{in: true})
+				}
+			}
+			was := s.load().bound
+			is := was
+			if h, ok := p.changed[s]; ok {
+				is = h.bound
+			}
+			// A bind with no right side is no bind.
+			var lefts []string
+			for left, b := range was {
 				if len(b.Right.Parts()) > 0 {
-					lefts[left] = true
-					arrive.at(strings.Split(left, "/"))
+					lefts = append(lefts, left)
+				}
+			}
+			for left, b := range is {
+				if len(b.Right.Parts()) > 0 && len(was[left].Right.Parts()) == 0 {
+					lefts = append(lefts, left)
+				}
+			}
+			for left, set := range arrive.cut(lefts) {
+				if set.empty() {
+					continue
+				}
+				if f(s, left, was[left], is[left]) {
+					return true
+				}
+				// A local right side ends the way up, and so does a given
+				// one of a bind that the realm made for itself.
+				if b := was[left]; len(b.Right.Parts()) > 0 && !b.Right.Local() && !b.Own && p.changesAbove(s.up) {
+					at(s.up).at(b.Right.Parts()).add(set)
 				}
 			}
 		}
-		took := map[string]*pathSet{}
-		arrive.split("", lefts, took)
-		for left, set := range took {
-			if !set.empty() && f(s, left, was[left], is[left]) {
-				return true
-			}
-		}
-		if s == top {
-			return false
-		}
-		arrive = &pathSet{}
-		for left, set := range took {
-			// A local right side ends the way up, and so does a given one of
-			// a bind that the realm made for itself.
-			if b := was[left]; len(b.Right.Parts()) > 0 && !b.Right.Local() && !b.Own {
-				arrive.at(b.Right.Parts()).add(set)
-			}
-		}
 	}
+	return false
 }
 
 // pathSet is a set of paths, as a tree of their parts. in says that the set
@@ -412,8 +428,14 @@ func (s *pathSet) at(parts []string) *pathSet {
 	return s
 }
 
-// add adds the paths of o to s.
+// add adds the paths of o to s. s can take the nodes of o, so the caller does
+// not use o again.
 func (s *pathSet) add(o *pathSet) {
+	// A set with no node and no path is o, whatever o holds.
+	if !s.in && len(s.below) == 0 {
+		*s = *o
+		return
+	}
 	for part, theirs := range o.below {
 		s.child(part).add(theirs)
 	}
@@ -428,31 +450,31 @@ func (s *pathSet) add(o *pathSet) {
 	s.in = true
 }
 
-// split returns the paths of s, the node of the path at, that no left side of
-// lefts below at takes. took gets the paths that each of those takes, each as a
-// set of what follows the left side. Every left side is a node of s.
-func (s *pathSet) split(at string, lefts map[string]bool, took map[string]*pathSet) *pathSet {
-	rest := &pathSet{in: s.in}
-	for part, c := range s.below {
-		path := strings.TrimPrefix(at+"/"+part, "/")
-		kept := c.split(path, lefts, took)
-		if lefts[path] {
-			took[path], kept = kept, &pathSet{}
-		}
-		if rest.below == nil {
-			rest.below = map[string]*pathSet{}
-		}
-		rest.below[part] = kept
+// cut takes out of s the paths that the left sides of lefts take, and returns
+// those that each of them takes, as a set of what follows the left side. It
+// changes lefts, and it reads the nodes of the left sides alone.
+func (s *pathSet) cut(lefts []string) map[string]*pathSet {
+	// A longer left side takes its paths from a shorter one.
+	slices.SortFunc(lefts, func(a, b string) int { return len(b) - len(a) })
+	took := make(map[string]*pathSet, len(lefts))
+	for _, left := range lefts {
+		parts := strings.Split(left, "/")
+		above, last := s.at(parts[:len(parts)-1]), parts[len(parts)-1]
+		took[left] = above.child(last)
+		above.below[last] = &pathSet{}
 	}
-	return rest
+	return took
 }
 
 // empty reports whether s has no path.
 func (s *pathSet) empty() bool {
+	if s.in {
+		return false
+	}
 	for _, c := range s.below {
 		if !c.empty() {
 			return false
 		}
 	}
-	return !s.in
+	return true
 }

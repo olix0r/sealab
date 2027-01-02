@@ -10,6 +10,19 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: a `Bind` finds the running tasks that it waits for with less work
+
+### New
+
+A `Bind` that adds or removes a bind no longer lists each path to it to find the running tasks that it must wait for.
+In some large trees of realms, that list held the Linker's lock for many seconds and used gigabytes of memory.
+The `Bind` now also takes a change that it refused before, when a longer bind two or more realms above a task takes the task's path first, so the path does not reach the changed bind.
+It refuses the other calls with the same messages.
+
+### Do
+
+Install.
+
 ## 2027-01-02: a `Bind` can break a bind of a realm below
 
 ### New

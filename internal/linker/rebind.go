@@ -862,7 +862,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		// An added bind above or below another changes where a path leads.
 		had := x.held.load().bound
 		if nested := nestedIn(had, rec.Services); len(nested) > 0 {
-			if err := l.hindered(x, b, l.reachingLocked(x, had, nested, ch.held), waitingChange); err != nil {
+			if err := l.hindered(x, b, l.reachingLocked(x, nested, ch.held), waitingChange); err != nil {
 				return change{}, err
 			}
 		}
@@ -970,75 +970,61 @@ func nestedIn(had map[string]paths.Bind, next boundNames) []string {
 }
 
 // reachingLocked returns the report of whether a realm at or below x reaches a
-// path of added, the left sides that a change adds to x, which holds the binds
-// had. A realm below reaches one by a bind of a path at or above it, or by a
-// bind of a path below it. In each realm a longer bind takes its paths from a
-// shorter one. A realm that is being removed counts as one that reaches it.
+// path of binds, the left sides that a change adds to x or takes from it. A
+// realm reaches one when a path of it takes that bind on the way up, and takes
+// no longer bind of a realm between: see takes. x counts as one that reaches
+// them, and so does a realm that is being removed.
 //
 // A realm reaches the change too when a path of it takes a bind that the change,
 // which makes the held sets next, puts below a server. The caller holds l.mu.
-func (l *Linker) reachingLocked(x *child, had map[string]paths.Bind, added []string, next map[*child]*held) func(*child) bool {
-	// reached holds the paths of each realm that lead to one of added.
-	reached := map[*child][]string{x: added}
-	spared := map[*child]bool{}
-	for _, d := range l.realmsBelow(x) {
-		// lender holds the binds of the realm above d, and own those of d.
-		lender, own := had, d.held.load().bound
-		if d.parent != x {
-			lender = d.parent.held.load().bound
-		}
-		var out []string
-		for _, key := range d.rec.Services.names() {
-			to := d.rec.Services[key]
-			if isLocal(to) {
-				continue
-			}
-			for _, path := range reached[d.parent] {
-				switch {
-				case under(path, to):
-					if at := key + strings.TrimPrefix(path, to); !takenBelow(own, key, at) {
-						out = append(out, at)
-					}
-				case under(to, path):
-					if !takenBelow(lender, path, to) {
-						out = append(out, key)
-					}
-				}
-			}
-		}
-		reached[d] = out
-		spared[d] = len(out) == 0
-	}
+func (l *Linker) reachingLocked(x *child, binds []string, next map[*child]*held) func(*child) bool {
 	p := &proposal{l: l, changed: map[*heldSet]*held{}}
 	for c, h := range next {
 		p.changed[c.held] = h
 	}
-	// hindered asks of a realm once for each task and daemon there.
+	listed := map[string]bool{}
+	for _, left := range binds {
+		listed[left] = true
+	}
+	reaches := func(from ...*heldSet) bool {
+		return p.takes(from, func(s *heldSet, left string, was, _ paths.Bind) bool {
+			return s == x.held && listed[left] || len(was.Right.Parts()) > 0 && p.hides(s, left)
+		})
+	}
+	asked := map[*child]bool{}
+	for _, d := range l.realmsBelow(x) {
+		asked[d] = true
+	}
+	// hindered asks of a realm once for each task and daemon there. One walk
+	// from all realms that have a task answers for the realms that reach
+	// nothing, which can be all of them. A realm is asked for itself only
+	// when one of them reaches.
+	var some *bool
 	walked := map[*child]bool{}
 	return func(r *child) bool {
-		if !spared[r] {
+		if !asked[r] {
 			return true
+		}
+		if some == nil {
+			var from []*heldSet
+			for _, d := range l.liveTasksLocked(x) {
+				if c := d.inRealm(); asked[c] {
+					from = append(from, c.held)
+				}
+			}
+			out := reaches(from...)
+			some = &out
+		}
+		if !*some {
+			return false
 		}
 		out, ok := walked[r]
 		if !ok {
-			out = p.hidesOnWay(r.held) && p.takes(r, func(s *heldSet, left string, was, _ paths.Bind) bool {
-				return len(was.Right.Parts()) > 0 && p.hides(s, left)
-			})
+			out = reaches(r.held)
 			walked[r] = out
 		}
 		return out
 	}
-}
-
-// takenBelow reports whether a bind of bound with a left side below above takes
-// path.
-func takenBelow(bound map[string]paths.Bind, above, path string) bool {
-	for left := range bound {
-		if len(left) > len(above) && under(left, above) && under(path, left) {
-			return true
-		}
-	}
-	return false
 }
 
 // merged returns a new map of old with each entry of in.
