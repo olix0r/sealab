@@ -996,7 +996,8 @@ A removal does not end a connection that the Linker handed to a server: the clie
 - A tether goes whole.
   No call takes one rule out of it: a `Bind` with the new text does that.
 - A name that a daemon or a task of the realm serves is no bind, and gets `invalid_argument`.
-- With `realm`, an inward name goes only when it serves nothing: its path leads to no name that its last realm serves and to no realm, or for the empty target no daemon or task of the realm serves it.
+- With `realm`, an inward name goes by the rules of a bind of the maker, also when its path leads to a served name or to a realm.
+  An inward name with the empty target stays while a daemon or a task of the realm serves the name, and its key gets `invalid_argument`.
 - With no `realm`, the call follows the rules of a `Bind` with `exact`.
   An inward name of a realm with the empty target stays, and its key gets `invalid_argument`; one in a held record of the root goes.
   In a realm it takes only inward names of the realm, and on the host also the words, the tethers and the inward names of the root.
