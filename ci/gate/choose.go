@@ -309,7 +309,7 @@ func directOf(all map[string]goPackage, changed map[string]bool) []string {
 // nixPaths are the files that the recipes of the Nix checks read beside the Go
 // code, as the paths of a row. CHANGES.md is not here: the programs only carry
 // it. go.mod and go.sum are also the input of a hash in nix/.
-var nixPaths = []string{"nix/", "flake.*", "tether/", "bridge/", "units/", "go.mod", "go.sum",
+var nixPaths = []string{"nix/", "flake.*", "tether/", "bridge/", "units/", "go.mod", "go.sum", "docs/team/driver.md",
 	"images/agent/Containerfile", "images/sealab/sealab.py", "images/sealab/sealab-agy-login"}
 
 // noNix is why a run of the whole suite has no Nix check.

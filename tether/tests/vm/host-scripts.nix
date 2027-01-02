@@ -9,6 +9,9 @@
 # datagram went to. `host` routes each
 # address through `far`, and the image of the tasks trusts that authority.
 #
+# `host` also runs the tests of the crate that need such a user or an IPv4
+# route, which `cargo test` leaves out.
+#
 # `host` has `net.ipv4.conf.all.src_valid_mark` 1, so each script also holds
 # that a host with that setting works.
 {
@@ -24,6 +27,31 @@ let
   misbehave = tether.overrideAttrs (_: {
     cargoBuildFeatures = [ "misbehave" ];
     doCheck = false;
+  });
+  # The tests that the build leaves out: those of `tests/cli.rs` that need
+  # root of a user namespace, and the one of the opener that needs an IPv4
+  # route. A test names the program by the path of its build, so the target
+  # directory is in the store.
+  ignored = tether.overrideAttrs (_: {
+    pname = "sealab-tether-ignored-tests";
+    buildPhase = ''
+      runHook preBuild
+      export CARGO_TARGET_DIR=$out/target
+      cargo test --release --locked --offline --no-run --bins --test cli --message-format json >built.json
+      runHook postBuild
+    '';
+    doCheck = false;
+    installPhase = ''
+      mkdir -p $out/tests
+      ${pkgs.jq}/bin/jq -r 'select(.profile.test == true and .executable != null) | "\(.target.name) \(.target.kind[0]) \(.executable)"' built.json |
+        while read -r name kind file; do cp "$file" "$out/tests/$name-$kind"; done
+      find $out/target -type f ! -path "$out/target/release/sealab-tether" -delete
+      find $out/target -type d -empty -delete
+      test -x $out/target/release/sealab-tether
+      test -x $out/tests/cli-test
+      test -x $out/tests/sealab-tether-bin
+    '';
+    postInstall = "";
   });
   names = [
     "example.com"
@@ -192,6 +220,7 @@ pkgs.testers.runNixOSTest {
     MISBEHAVE = "${misbehave}/libexec/sealab-tether"
     IMAGE = "localhost/tether-test:latest"
     HOST = "${src}/tests/host"
+    IGNORED = "${ignored}/tests"
 
     def alice(cmd):
         return f"su - alice -c 'export XDG_RUNTIME_DIR={DIR} DBUS_SESSION_BUS_ADDRESS=unix:path={DIR}/bus; {cmd}'"
@@ -215,6 +244,10 @@ pkgs.testers.runNixOSTest {
         ("up", f"sh {HOST}/up.sh {TETHER} {IMAGE}"),
         ("walk", f"TETHER_MISBEHAVE={MISBEHAVE} sh ${src}/demo/walk.sh {TETHER} {IMAGE}"),
         ("cost", f"sh {HOST}/cost.sh {TETHER} {IMAGE}"),
+        ("root of a user namespace", f"podman unshare {IGNORED}/cli-test --ignored"),
+        ("root with no capability", f"podman unshare setpriv --bounding-set=-all --inh-caps=-all {IGNORED}/cli-test --ignored --nocapture"),
+        ("an IPv4 route", "out=$(%s/sealab-tether-bin --ignored --nocapture a_flow_ends_when_its_far_end 2>&1); echo \"$out\"; "
+            "case $out in *skip:*) exit 1 ;; *\"1 passed\"*) ;; *) exit 1 ;; esac" % IGNORED),
     ]
     failed = []
     for name, command in runs:

@@ -6,6 +6,7 @@ People read it, and the gate reads it from the commit that it tests (see `docs/r
 | Component | Paths | What runs | By hand, on the host |
 |---|---|---|---|
 | Documents | `docs/` `*.md` | `.` `./internal/cli` `./release/pack` `./ci/gate:^TestTheImageOf` `./ci/gate:^TestTheTableOfTheRepository$` | |
+| The brief of a team's driver | `docs/team/driver.md` | `nix:work-env` | |
 | The list of changes | `CHANGES.md` | `./ci/merge:^TestTheEntriesOfABranchGoAboveThoseOfMain$` | |
 | Site | `site/` | `./site` | |
 | Go code | `*.go` | `direct` `./internal/runner:^TestCore` `./ci/gate:^TestTheTableOfTheRepository$` | |
@@ -16,12 +17,12 @@ People read it, and the gate reads it from the commit that it tests (see `docs/r
 | Go that the top package reads | `internal/cli/install.go` | `.` | |
 | The program that other tests build | `cmd/sealab/` | `./internal/cli` `./release` | |
 | The version of a build | `internal/version/` | `./release` | |
-| Tether | `tether/` | `./internal/linker:^TestAnAskedRun` `./internal/runner` `./internal/host/install:^TestTheReferenceOfTheTether` `./service:^TestTheReferenceOfTheTether` `cargo:tether` `nix:sealab-tether` `nix:tethers` `nix:sealab-tether-two-machines` | `cargo test --locked --manifest-path tether/Cargo.toml` for the tests of a debug build, `podman unshare cargo test --release --locked --manifest-path tether/Cargo.toml --test cli -- --ignored`, `cargo test --release --locked --manifest-path tether/Cargo.toml a_flow_ends_when_its_far_end -- --ignored` on a host with an IPv4 route, the scripts in `tether/tests/host` |
-| Bridge | `bridge/` | `./internal/linker:^TestACallCrossesABridge` `cargo:bridge` `nix:sealab-bridge` | `bridge/try.sh` |
+| Tether | `tether/` | `./internal/linker:^TestAnAskedRun` `./internal/runner` `./internal/host/install:^TestTheReferenceOfTheTether` `./service:^TestTheReferenceOfTheTether` `cargo:tether` `nix:sealab-tether` `nix:tethers` `nix:sealab-tether-two-machines` `nix:sealab-tether-host` `nix:sealab-tether-debug` | |
+| Bridge | `bridge/` | `./internal/linker:^TestACallCrossesABridge` `cargo:bridge` `nix:sealab-bridge` `nix:nixos` | `bridge/try.sh` |
 | Versions of the Rust programs | `tether/Cargo.*` `bridge/Cargo.*` | `.` `cargo:tether` `cargo:bridge` | |
 | Units | `units/` | `.` `./internal/cli` `./internal/host/install` | |
-| Nix | `nix/` `flake.*` | `.` `./internal/cli` `./images/agent` `./ci/gate:^TestTheImageOf` `./ci/gate:^TestTheTableOfTheRepository$` `nix:switch` `nix:tethers` `nix:sealab-tether-two-machines` `nix:nixos` `nix:profile` | `nix build` of the checks `attrs-refused`, `fragments`, `runsc`, `work-env` and `dev-image`, and the test driver of `sealab-tether-host` (`docs/reference/building.md`, "A build with Nix") |
-| Modules | `go.mod` `go.sum` | `everything` | `nix build .#dev-image`, for the hash of its modules |
+| Nix | `nix/` `flake.*` | `.` `./internal/cli` `./images/agent` `./ci/gate:^TestTheImageOf` `./ci/gate:^TestTheTableOfTheRepository$` `nix:switch` `nix:attrs-refused` `nix:fragments` `nix:runsc` `nix:work-env` `nix:dev-image` `nix:tethers` `nix:sealab-tether-two-machines` `nix:sealab-tether-host` `nix:nixos` `nix:profile` | |
+| Modules | `go.mod` `go.sum` | `everything` | |
 | All else | `images/` `docs/reference/testing.md`, and each path that no row names | `everything` | |
 
 ## Two levels
@@ -29,7 +30,7 @@ People read it, and the gate reads it from the commit that it tests (see `docs/r
 The gate tests at two levels.
 The container level is the suite in containers and the machine that runs what the suite skips, for each change.
 The machine level is the build with Nix in a sandbox, in a machine of its own, and the checks of the flake, for the changes whose rows name them.
-Each run that the gate starts of `main` has both levels, with the checks `switch`, `tethers`, `sealab-tether-two-machines`, `nixos` and `profile`.
+Each run that the gate starts of `main` has both levels, with the checks `switch`, `attrs-refused`, `fragments`, `runsc`, `work-env`, `dev-image`, `sealab-tether-debug`, `tethers`, `sealab-tether-two-machines`, `sealab-tether-host`, `nixos` and `profile`.
 
 ## Before and after the merge
 
@@ -56,17 +57,18 @@ A changed file takes each row whose paths name it, and the run has what all thes
   A pattern is a regular expression, and it has no `|`, which ends a cell.
   A pattern that names no test runs the whole package.
 - `cargo:DIR` runs the Rust tests of the crate in `DIR`, and `everything` runs those of both crates.
-- `nix:NAME` builds with Nix the check `NAME` of the flake, and runs its test driver when it has one: `switch`, `tethers`, `sealab-tether-two-machines`, `nixos` or `profile`.
+- `nix:NAME` builds with Nix the check `NAME` of the flake, and runs its test driver when it has one: `switch`, `attrs-refused`, `fragments`, `runsc`, `work-env`, `dev-image`, `sealab-tether-debug`, `tethers`, `sealab-tether-two-machines`, `sealab-tether-host`, `nixos` or `profile`.
   `nix:sealab-tether` and `nix:sealab-bridge` build that package.
-  `everything` has the five checks when the change has a file that they build or read, and else none:
+  `everything` has all these checks when the change has a file that they build or read, and else none:
   - a file below `nix/`, `tether/`, `bridge/` or `units/`, a `flake.*`, `go.mod` or `go.sum`;
   - `images/agent/Containerfile`, `images/sealab/sealab.py` or `images/sealab/sealab-agy-login`, which the recipes read;
   - a file below `cmd/`, because the build of a program runs its tests;
   - a file of another package that a program of `cmd/` or its tests hold, but not the tests of that package.
 
   A Markdown file of the Go code does not count.
-  A run that `full` asks for, and a run of a commit on `main`, has the five checks in each case.
+  A run that `full` asks for, and a run of a commit on `main`, has all these checks in each case.
   A commit with no `flake.nix` has none.
+  A run asks for no check that the `flake.nix` of its commit does not define.
   A fault that only a skipped check finds reaches `main`, and the next whole run of `main` files it as the item `main-fails`.
 - `users` is each package that uses the package of the changed file, in its code or in its tests, and that package itself.
   The gate asks `go list` at the commit, and also at the merge base when the change removes a file.

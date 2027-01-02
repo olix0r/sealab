@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -39,8 +40,15 @@ type nixName struct {
 
 var nixNames = []nixName{
 	{"switch", true, false},
+	{"attrs-refused", true, false},
+	{"fragments", true, false},
+	{"runsc", true, false},
+	{"work-env", true, false},
+	{"dev-image", true, false},
+	{"sealab-tether-debug", true, false},
 	{"tethers", true, true},
 	{"sealab-tether-two-machines", true, true},
+	{"sealab-tether-host", true, true},
 	{"nixos", true, true},
 	{"profile", true, true},
 	{"sealab-tether", false, false},
@@ -66,11 +74,17 @@ func (n nixName) attr() string {
 	return n.name
 }
 
+// def is the text that defines the check n in a flake.nix.
+func (n nixName) def() string { return "checks.x86_64-linux." + n.name + " =" }
+
 // setNix gives c the Nix checks and builds of the run of the source in src: a
-// whole run has each check, or none when NoNix says why, and a run of a part
-// those of its rows. A source with no flake has none.
+// whole run has each check that the flake defines, or none when NoNix says why,
+// and a run of a part those of its rows. A source with no flake has none. The
+// gate can be newer than the commit, so a check that the flake does not define
+// fails no whole run: the test of the table holds that no check of a row is gone.
 func (c *choice) setNix(src string) {
-	if _, err := os.Stat(filepath.Join(src, "flake.nix")); err != nil {
+	flake, err := os.ReadFile(filepath.Join(src, "flake.nix"))
+	if err != nil {
 		c.Nix, c.NoNix = nil, ""
 		return
 	}
@@ -80,7 +94,7 @@ func (c *choice) setNix(src string) {
 	for _, n := range nixNames {
 		word := nixWord + ":" + n.name
 		switch {
-		case c.Whole && n.check && c.NoNix != "":
+		case c.Whole && n.check && (c.NoNix != "" || !bytes.Contains(flake, []byte(n.def()))):
 			c.LeftOut = append(c.LeftOut, word)
 		case c.Whole && n.check:
 			c.Nix = append(c.Nix, word)
@@ -113,9 +127,9 @@ const (
 	// nixTries is the most builds of one run while a download does not
 	// answer.
 	nixTries = 3
-	// checksAtOnce is the most test drivers at one time. The check nixos takes
-	// longer than all others together, so more than two end no sooner, and
-	// take more memory of the realm.
+	// checksAtOnce is the most test drivers at one time. The two long
+	// checks, nixos and sealab-tether-host, have three machines of 4 GiB
+	// together, which is what the realm holds.
 	checksAtOnce = 2
 	// namesFile holds the names of the part, one on each line.
 	namesFile = "names"

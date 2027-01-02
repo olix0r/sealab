@@ -257,13 +257,13 @@ The first command runs the tests that do not require a container.
 They require a kernel with seccomp and Landlock ABI 6, which Linux has included since 6.12.
 The first build fetches the crates listed in `tether/Cargo.lock`.
 
-Three sets of tests require the host:
+Three sets of tests require more than that:
 
 - The scripts in `tether/tests/host` require rootless podman and cannot run inside a realm.
 - The two-machine test requires KVM.
   It is the `sealab-tether-two-machines` flake check; see "A build with Nix" for how to run its driver.
 - The test that runs those scripts and the walk in a virtual machine requires KVM.
-  It is the `sealab-tether-host` flake check.
+  It is the `sealab-tether-host` flake check, and the gate runs it.
 
 See `tether/docs/reference.md`, "Tests", for how to run each test set.
 
@@ -651,7 +651,7 @@ sealab daemon start --realm sealab/merge/gate gate
 ### The Nix checks
 
 The Nix part of a run builds with Nix, in a sandbox, what the checks of the flake need, and runs their test drivers.
-`docs/reference/testing.md` says which change needs which check, and the five checks of a whole run are `switch`, `tethers`, `sealab-tether-two-machines`, `nixos` and `profile`.
+`docs/reference/testing.md` says which change needs which check, and names the checks of a whole run.
 A whole run leaves them out when the change has no file that they build or read, and `covers.no_nix` of its result says so.
 A run that needs none starts nothing of this part.
 
@@ -659,7 +659,7 @@ The part has one task of the realm `nix`, and one task of the realm `check` for 
 The task of `nix` runs `gate build`, which boots a machine with Nix and KVM from a disk of the volume `disk`, and gives it the source of the commit.
 The machine builds each check, and each package that a row names, and writes the closure of each test driver to the volume `closure`.
 The task writes its report there too.
-The build is the whole of `switch` and of a package.
+The build is the whole of a package, and of a check with no machine, such as `switch`.
 Each test driver then runs in a task of `check`, with KVM, and with no tether, so with no network and no service.
 The realms are two because a task of a realm that holds a tether has its network, unless it names another.
 

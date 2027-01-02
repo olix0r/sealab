@@ -142,6 +142,15 @@
         tether = self.packages.x86_64-linux.sealab-tether;
       };
 
+      # The tests of a debug build of sealab-tether: some of them are in no
+      # other build. It needs no machine.
+      checks.x86_64-linux.sealab-tether-debug =
+        self.packages.x86_64-linux.sealab-tether.overrideAttrs
+          (_: {
+            cargoBuildType = "debug";
+            cargoCheckType = "debug";
+          });
+
       # The scripts of `tether/tests/host/` and the walk, in a machine with
       # rootless podman, with a second machine for each far host
       # (`tether/tests/vm/host-scripts.nix`).

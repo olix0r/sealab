@@ -752,7 +752,9 @@ The host must have `ip` and `nft` installed.
   Run it from `tether/` with `nix build ..#checks.x86_64-linux.sealab-tether-two-machines`; it requires KVM and takes about two minutes.
   It does not use containers; the task runs inside the task's namespace via `nsenter`.
 - `tests/vm/host-scripts.nix` boots a NixOS virtual machine with rootless podman, which runs the scripts under `tests/host/` and the walk; a second machine stands for the far hosts.
+  It also runs the tests that are `ignored` because they need root of a user namespace or an IPv4 route.
   Run it from `tether/` with `nix build ..#checks.x86_64-linux.sealab-tether-host`; it requires KVM.
+- The flake's `sealab-tether-debug` check runs `cargo test` of a debug build: `nix build ..#checks.x86_64-linux.sealab-tether-debug`.
 
 ## The walk
 
