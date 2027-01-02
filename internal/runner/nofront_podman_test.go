@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -69,6 +71,38 @@ func TestPodmanAProgramThatCannotRunEndsItsTaskWithAReadableLine(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The init that podman gives a task sets the mask of blocked signals that each
+// program of the task inherits. catatonit blocks the three stops of a terminal,
+// which a program of sealab unblocks for what it runs. Any other signal that an
+// init blocks is one that no program of a task gets. The shell reads its own
+// mask, because dash gives a program that it starts an empty one.
+func TestCoreATaskHasNoSignalBlockedButTheStopsOfATerminal(t *testing.T) {
+	const stops = 1<<(syscall.SIGTSTP-1) | 1<<(syscall.SIGTTIN-1) | 1<<(syscall.SIGTTOU-1)
+	shell := []string{"sh", "-c", `while read -r k v; do [ "$k" != SigBlk: ] || echo "$v"; done < /proc/$$/status`}
+	e := testPodman(t)
+	blocked := func(t *testing.T, args []string) uint64 {
+		t.Helper()
+		id := e.newRun(t)
+		ev := e.run(t, StartInput{ID: id, Image: testImage, Args: args})
+		out := string(e.outputOf(t, id))
+		mask, err := strconv.ParseUint(strings.TrimSpace(out), 16, 64)
+		if ev.State != StateExited || err != nil {
+			t.Fatalf("%q: the task ended %s and printed %q; its log: %s", args, showEvents([]Event{ev}), out, e.streamOf(t, id, StreamStderr))
+		}
+		e.stop(t, id)
+		return mask
+	}
+	if mask := blocked(t, shell); mask&^stops != 0 {
+		t.Errorf("the program of a task has the signals %#x blocked, want none but %#x", mask, uint64(stops))
+	}
+	t.Run("below the proxy", func(t *testing.T) {
+		e.withImageSealab(t)
+		if mask := blocked(t, append([]string{ProxyName, "--"}, shell...)); mask != 0 {
+			t.Errorf("a command of %s has the signals %#x blocked, want none", ProxyName, mask)
+		}
+	})
 }
 
 // A process whose parent has ended is reaped: none stays as a zombie beside a
