@@ -1034,9 +1034,14 @@ func (l *Linker) reachingLocked(x *child, binds []string, next map[*child]*held)
 		if len(realms) == 0 {
 			return other
 		}
-		// The first search walks once from all realms that have a task: most
-		// often none of them reaches, and no search then walks again.
+		// The first search asks its first realm alone: when that one reaches,
+		// a walk from more realms only costs more. It then walks once from all
+		// realms that have a task: most often none of them reaches, and no
+		// search then walks again.
 		if !walked {
+			if some(realms[:1]) {
+				return 0
+			}
 			walked = true
 			var all []*child
 			for _, d := range l.liveTasksLocked(x) {

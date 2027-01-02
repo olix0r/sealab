@@ -245,9 +245,11 @@ func TestATakenPathCostsNoMoreThanTheLongestLeftSide(t *testing.T) {
 // Each realm below x has many long binds below /k, and a path of each realm
 // with a task takes the bind of /k that x adds. To ask of each long bind
 // whether the change puts it below a server costs far more than the walk to x,
-// and a check that asks before it arrives there allocates GBs.
+// and a check that asks before it arrives there allocates hundreds of MBs. The
+// walk from one realm answers here, so a check that walks from all of them
+// costs more than the bound too.
 func TestARefusalOfABindAboveManyLongBindsCostsLittle(t *testing.T) {
-	const depth, leaves, most = 6, 20, 200 << 20
+	const depth, leaves, most = 6, 20, 10 << 20
 	d := newDaemonTest(t)
 	newNamed(t, d.root, `{"name":"e"}`)
 	newNamed(t, d.root, `{"name":"x","bind":{"/k/one":"/sys","/m":"./e"}}`)
