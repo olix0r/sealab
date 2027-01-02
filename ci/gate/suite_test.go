@@ -368,6 +368,14 @@ chmod +x "$4"
 	if err != nil || !strings.Contains(string(d.out), "-test.timeout 25m ") {
 		t.Errorf("%v: %s", err, d.out)
 	}
+	// The shards of a run with -race are slower, and so are the trees beside them.
+	s.choice.Race = true
+	if d, err = s.trees(); err != nil || !strings.Contains(string(d.out), "-test.timeout "+raceTimeout+" ") {
+		t.Errorf("with -race: %v: %s", err, d.out)
+	}
+	if args := s.goTest(); !slices.Contains(args, raceTimeout) || !slices.Contains(args, "-race") {
+		t.Errorf("the shards with -race: %q", args)
+	}
 }
 
 // The text of a test that a panic ends begins at the line that says so, and
