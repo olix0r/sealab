@@ -25,11 +25,17 @@ type attachedHost struct {
 
 func newAttachedHost(t *testing.T) *attachedHost {
 	t.Helper()
+	return newAttachedHostOf(t, baseImage)
+}
+
+// newAttachedHostOf is newAttachedHost with image under the name "base".
+func newAttachedHostOf(t *testing.T, image string) *attachedHost {
+	t.Helper()
 	realms, sockets := shortDir(t), shortDir(t)
 	runnerSocket := filepath.Join(sockets, "runner.sock")
 	rootSocket := filepath.Join(sockets, "root.sock")
 	logs := new(syncBuffer)
-	h := &attachedHost{runner: runner.NewTestHost(t, baseImage, runnerSocket, realms, t.TempDir(), logs), socket: rootSocket}
+	h := &attachedHost{runner: runner.NewTestHost(t, image, runnerSocket, realms, t.TempDir(), logs), socket: rootSocket}
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("the log of the Linker and of the Runner:\n%s", logs.String())
@@ -52,7 +58,7 @@ func newAttachedHost(t *testing.T) *attachedHost {
 	}, rootSocket)
 	t.Cleanup(func() { l.Close() })
 	for _, args := range [][]string{
-		{"realm", "bind", "--image", "base=" + baseImage},
+		{"realm", "bind", "--image", "base=" + image},
 		{"realm", "new", "attached", "--image", "base"},
 	} {
 		var out strings.Builder

@@ -443,6 +443,11 @@ pkgs.testers.runNixOSTest {
             before = ids()
             assert len(before) == 2, before
 
+        # Podman's flag --init needs an init of the host, which is catatonit.
+        with subtest(f"{account}: podman finds its init"):
+            first_process = machine.succeed(user("podman run --rm --init --pull=never --network=none --entrypoint= localhost/sealab-base:dev cat /proc/1/cmdline"))
+            assert first_process.startswith("/run/podman-init"), first_process
+
         with subtest(f"{account}: the telemetry service takes the span of a call"):
             # The root holds the two paths of the service, and the read
             # service answers with what the Linker sent of the calls above.
