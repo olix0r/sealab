@@ -255,3 +255,43 @@ func TestTheTableOfTheRepository(t *testing.T) {
 		}
 	}
 }
+
+// The build of a program with Nix runs the tests of its packages in the
+// sandbox. A change of one of them runs that build, or a test that passes only
+// outside the sandbox reaches main.
+func TestAChangeOfAPackageThatNixTestsRunsItsBuild(t *testing.T) {
+	recipe, err := os.ReadFile("../../nix/packages.nix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := os.ReadFile(filepath.Join("../..", tableFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := parseTable(string(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := map[string]bool{}
+	for _, m := range regexp.MustCompile(`"((?:cmd|internal)/[\w-]+)"`).FindAllStringSubmatch(string(recipe), -1) {
+		dirs[m[1]] = true
+	}
+	for _, m := range regexp.MustCompile(`serviceImage "(\w+)"`).FindAllStringSubmatch(string(recipe), -1) {
+		dirs["cmd/sealab-svc-"+m[1]] = true
+	}
+	for _, m := range regexp.MustCompile(`binary "([\w-]+)"`).FindAllStringSubmatch(string(recipe), -1) {
+		dirs["cmd/"+m[1]] = true
+	}
+	if len(dirs) < 9 {
+		t.Fatalf("the recipe names %v", dirs)
+	}
+	for dir := range dirs {
+		built := slices.ContainsFunc(rows, func(r row) bool {
+			return slices.ContainsFunc(r.paths, func(p string) bool { return matches(p, dir+"/x.go") }) &&
+				slices.ContainsFunc(r.runs, func(w runs) bool { return w.dir == nixWord })
+		})
+		if !built {
+			t.Errorf("%s: no row of %s builds it with Nix", dir, tableFile)
+		}
+	}
+}

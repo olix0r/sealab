@@ -53,6 +53,13 @@ var nixNames = []nixName{
 	{"profile", true, true},
 	{"sealab-tether", false, false},
 	{"sealab-bridge", false, false},
+	{"sealab", false, false},
+	{"svc-anthropic-image", false, false},
+	{"svc-antigravity-image", false, false},
+	{"svc-git-image", false, false},
+	{"svc-items-image", false, false},
+	{"svc-openai-image", false, false},
+	{"svc-telemetry-image", false, false},
 }
 
 func nixNamed(name string) (nixName, bool) {

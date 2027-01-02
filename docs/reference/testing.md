@@ -15,7 +15,8 @@ People read it, and the gate reads it from the commit that it tests (see `docs/r
 | Runner | `internal/runner/` | `users` | |
 | Go that the command line reads | `internal/front/harness.go` `internal/runner/linker_test.go` | `./internal/cli` | |
 | Go that the top package reads | `internal/cli/install.go` | `.` | |
-| The program that other tests build | `cmd/sealab/` | `./internal/cli` `./release` | |
+| The program that other tests build | `cmd/sealab/` | `./internal/cli` `./release` `nix:sealab` | |
+| Services whose tests the build with Nix runs | `cmd/sealab-svc-anthropic/` `cmd/sealab-svc-antigravity/` `cmd/sealab-svc-git/` `cmd/sealab-svc-items/` `cmd/sealab-svc-openai/` `cmd/sealab-svc-telemetry/` `internal/gitservice/` `internal/itemservice/` `internal/telemetry/` | `nix:svc-anthropic-image` `nix:svc-antigravity-image` `nix:svc-git-image` `nix:svc-items-image` `nix:svc-openai-image` `nix:svc-telemetry-image` | |
 | The version of a build | `internal/version/` | `./release` | |
 | Tether | `tether/` | `./internal/linker:^TestAnAskedRun` `./internal/runner` `./internal/host/install:^TestTheReferenceOfTheTether` `./service:^TestTheReferenceOfTheTether` `cargo:tether` `nix:sealab-tether` `nix:tethers` `nix:sealab-tether-two-machines` `nix:sealab-tether-host` `nix:sealab-tether-debug` | |
 | Bridge | `bridge/` | `./internal/linker:^TestACallCrossesABridge` `cargo:bridge` `nix:sealab-bridge` `nix:nixos` | `bridge/try.sh` |
@@ -58,7 +59,8 @@ A changed file takes each row whose paths name it, and the run has what all thes
   A pattern that names no test runs the whole package.
 - `cargo:DIR` runs the Rust tests of the crate in `DIR`, and `everything` runs those of both crates.
 - `nix:NAME` builds with Nix the check `NAME` of the flake, and runs its test driver when it has one: `switch`, `attrs-refused`, `fragments`, `runsc`, `work-env`, `dev-image`, `sealab-tether-debug`, `tethers`, `sealab-tether-two-machines`, `sealab-tether-host`, `nixos` or `profile`.
-  `nix:sealab-tether` and `nix:sealab-bridge` build that package.
+  `nix:` with the name of a package of the flake builds that package: `sealab-tether`, `sealab-bridge`, `sealab`, or one of the images `svc-*-image`.
+  The build of a Go program runs the tests of its command in the sandbox, which has no `/usr/bin`, no network and few programs, so a test can pass in the suite and fail there.
   `everything` has all these checks when the change has a file that they build or read, and else none:
   - a file below `nix/`, `tether/`, `bridge/` or `units/`, a `flake.*`, `go.mod` or `go.sum`;
   - `images/agent/Containerfile`, `images/sealab/sealab.py` or `images/sealab/sealab-agy-login`, which the recipes read;
