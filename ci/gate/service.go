@@ -141,7 +141,7 @@ func (g *gate) services() []service.Service {
 			"A commit on main, a change that the table does not cover, and full get the whole suite, and covers of a result says what ran. " +
 			"The gate itself runs the whole suite on a tip of main with no whole result, and once a day on a main that moved with -race, which no other run has. List says the newest commit of main that passed a whole run, and the newest whole run of main when it failed. " +
 			"A gate with a realm for a virtual machine runs there the Go tests that the suite skipped. " +
-			"A gate with the realms for Nix builds and runs the checks of the flake that the change needs. A run of main, and one that full asks for, has all five. " +
+			"A gate with the realms for Nix builds and runs the checks of the flake that the change needs. A run of main, and one that full asks for, has each of them. " +
 			"Calls of Check run one at a time, first come, first served. The runs of main have a lane of their own, with at most one run, and a part of a run waits for the other lane where the two cannot share it.",
 		Endpoints: []service.Endpoint{
 			{

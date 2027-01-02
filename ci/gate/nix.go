@@ -39,8 +39,14 @@ type nixName struct {
 
 var nixNames = []nixName{
 	{"switch", true, false},
+	{"attrs-refused", true, false},
+	{"fragments", true, false},
+	{"runsc", true, false},
+	{"work-env", true, false},
+	{"dev-image", true, false},
 	{"tethers", true, true},
 	{"sealab-tether-two-machines", true, true},
+	{"sealab-tether-host", true, true},
 	{"nixos", true, true},
 	{"profile", true, true},
 	{"sealab-tether", false, false},

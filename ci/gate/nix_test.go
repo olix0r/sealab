@@ -174,24 +174,25 @@ func count(marks, line string) int {
 	return n
 }
 
-var allFive = []string{"nix:nixos", "nix:profile", "nix:sealab-tether-two-machines", "nix:switch", "nix:tethers"}
+var allChecks = []string{"nix:attrs-refused", "nix:dev-image", "nix:fragments", "nix:nixos", "nix:profile", "nix:runsc",
+	"nix:sealab-tether-host", "nix:sealab-tether-two-machines", "nix:switch", "nix:tethers", "nix:work-env"}
 
-func TestAWholeRunHasTheFiveNixChecks(t *testing.T) {
+func TestAWholeRunHasEachNixCheck(t *testing.T) {
 	h, marks := nixHarness(t, nil)
 	withFlake(h)
 	id := h.git("rev-parse", "main")
 	res := h.check(t, id, false)
 	out, _ := h.g.log(t.Context(), commitInput{Commit: id})
-	if res.Result != passed || !slices.Equal(res.Covers.Nix, allFive) || len(res.Covers.Host) != 0 {
+	if res.Result != passed || !slices.Equal(res.Covers.Nix, allChecks) || len(res.Covers.Host) != 0 {
 		t.Fatalf("%+v %+v\n%s", res, res.Covers, out.Log)
 	}
-	for _, name := range allFive {
+	for _, name := range allChecks {
 		if count(marks, strings.TrimPrefix(name, "nix:")) != 1 {
 			t.Errorf("%s was not built once\n%s", name, out.Log)
 		}
 	}
-	// switch has no driver to run.
-	if got := h.spawned("check"); len(got) != 4 || !strings.Contains(out.Log, "the driver of tethers ran") {
+	// Five of them have a driver to run.
+	if got := h.spawned("check"); len(got) != 5 || !strings.Contains(out.Log, "the driver of tethers ran") {
 		t.Errorf("the checks: %q\n%s", got, out.Log)
 	}
 	if got := h.spawned("nix"); len(got) != 1 {
@@ -237,9 +238,9 @@ func TestAWholeRunHasTheNixChecksOnlyForWhatTheyRead(t *testing.T) {
 		{name: "a file of such code that is gone", files: map[string]string{"images/x/Containerfile": "FROM y\n"}, gone: []string{"a/extra.go"}, nix: true},
 	} {
 		res := h.check(t, h.change(t, c.files, c.gone...), false)
-		want, left := 0, 5
+		want, left := 0, len(allChecks)
 		if c.nix {
-			want, left = 5, 0
+			want, left = len(allChecks), 0
 		}
 		skipped := 0
 		for _, word := range res.Covers.LeftOut {
@@ -254,7 +255,7 @@ func TestAWholeRunHasTheNixChecksOnlyForWhatTheyRead(t *testing.T) {
 	id := h.change(t, map[string]string{"images/x/Containerfile": "FROM z\n"})
 	h.check(t, id, false)
 	res, err := h.g.check(t.Context(), checkInput{Commit: id, Full: true})
-	if err != nil || !slices.Equal(res.Covers.Nix, allFive) || res.Covers.NoNix != "" {
+	if err != nil || !slices.Equal(res.Covers.Nix, allChecks) || res.Covers.NoNix != "" {
 		t.Errorf("full: %+v, %v", res.Covers, err)
 	}
 }
@@ -266,15 +267,22 @@ func TestTheNixPathsNameWhatTheRecipesRead(t *testing.T) {
 	if len(recipes) == 0 {
 		t.Fatal("no recipe")
 	}
+	recipes = append(recipes, "../../flake.nix")
 	// The directories of the Go code, its files at the root, and CHANGES.md.
 	code := []string{"cmd", "internal", "service", "changes.go", "units.go", "CHANGES.md"}
 	name := regexp.MustCompile(`\.\./([A-Za-z][\w./-]*)`)
+	// flake.nix is at the root, so its paths start there.
+	atRoot := regexp.MustCompile(`\./([A-Za-z][\w./-]*)`)
 	for _, recipe := range recipes {
 		text, err := os.ReadFile(recipe)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range name.FindAllStringSubmatch(string(text), -1) {
+		paths := name
+		if filepath.Base(recipe) == "flake.nix" {
+			paths = atRoot
+		}
+		for _, m := range paths.FindAllStringSubmatch(string(text), -1) {
 			file := m[1]
 			if !slices.Contains(code, file) && !slices.ContainsFunc(nixPaths, func(p string) bool { return matches(p, file) || p == file+"/" }) {
 				t.Errorf("%s names %s, which is not in nixPaths", recipe, file)
@@ -302,7 +310,7 @@ func TestTwoTestDriversRunAtOneTime(t *testing.T) {
 	res := h.check(t, h.git("rev-parse", "main"), false)
 	data, _ := os.ReadFile(filepath.Join(marks, "count"))
 	counts := strings.Fields(string(data))
-	if res.Result != passed || len(counts) != 4 || !slices.Contains(counts, "2") || slices.Max(counts) != "2" {
+	if res.Result != passed || len(counts) != 5 || !slices.Contains(counts, "2") || slices.Max(counts) != "2" {
 		t.Errorf("%s, drivers at one time: %q", res.Result, counts)
 	}
 }

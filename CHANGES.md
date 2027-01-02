@@ -10,6 +10,18 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: the gate runs each check of the flake
+
+### New
+
+The gate also runs the checks `attrs-refused`, `fragments`, `runsc`, `work-env`, `dev-image` and `sealab-tether-host` of the flake.
+A change of `nix/`, `flake.*`, `go.mod` or `go.sum` leaves no check for the host.
+A change of `docs/team/driver.md` runs `work-env`, which reads it.
+
+### Do
+
+Build the gate anew, and start it again, before a commit with this table goes to it: an older gate refuses the new names (see `docs/reference/building.md`, "The gate").
+
 ## 2027-01-02: a `Bind` can break a bind of a realm below
 
 ### New
