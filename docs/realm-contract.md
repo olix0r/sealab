@@ -1452,6 +1452,8 @@ The lock of what is held ends in these ways:
 - the operator repairs the record or removes it, and starts the Linker again.
 
 After the removal of a realm above a held realm that the host places elsewhere, and a start of the Linker, the record of the removed realm is gone: the held realm then locks no volume that it had through that realm, and no `Bind` of a realm that was above it.
+Its daemon's record still holds the secret, and its container can still run with it.
+The operator then stops that task in the Runner, or removes the record, before any other change.
 
 A realm that held a volume before the secret came keeps it, and can be bound again with the same volume.
 What a task made in the realm before the secret came stays: a daemon, a task, a realm below, a variable or an image word.

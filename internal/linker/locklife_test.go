@@ -100,6 +100,7 @@ func TestTheRemovedEventOpensTheLockOfAHeldTask(t *testing.T) {
 	setParent(f.fr, id, "zzzzzzzz")
 	f.restart()
 	f.wantLocked()
+	holding(t, f.fr)
 	f.fr.emit(runner.Event{ID: id, State: runner.StateRemoved})
 	waitFor(t, func() bool {
 		f.l.mu.Lock()
