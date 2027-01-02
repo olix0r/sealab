@@ -58,6 +58,10 @@ If the program is not found or cannot start, the task exits with status 1, and i
 Where the entry point is `sealab-proxy` or `sealab proxy`, the proxy looks for the program that it runs: the task then exits with status 127 if that program is not found, or 126 if it cannot start, and its log has a line of the proxy.
 If an image defines neither an entry point nor a command and you do not pass arguments, starting the task fails with `invalid_argument`: `the image names no command: give one after --`.
 
+`catatonit` starts that command with SIGTSTP, SIGTTIN, and SIGTTOU blocked, and a program inherits that from the one that starts it.
+So a program that makes a terminal in a task and runs `bash` there, with no harness front and no proxy of sealab above it, has jobs that Ctrl-Z does not stop.
+The fronts, `sealab-proxy`, and `sealab proxy` unblock the three for what they run (`docs/reference/agents.md`, "The addresses of a front").
+
 A stop sends the program the image's `STOPSIGNAL`, or SIGTERM when the image names none.
 A program with no handler for the signal ends at once.
 When the caller of an attached task leaves, `sealab-tether` sends SIGTERM, whatever the image names.

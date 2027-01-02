@@ -6,11 +6,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
+	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
+	"tangled.org/olix0r.net/sealab/internal/find/findtest"
 	"tangled.org/olix0r.net/sealab/internal/front"
 	"tangled.org/olix0r.net/sealab/internal/gitservice"
 	"tangled.org/olix0r.net/sealab/internal/proxy"
@@ -25,6 +30,20 @@ func TestMain(m *testing.M) {
 	switch filepath.Base(os.Args[0]) {
 	case gitservice.HelperName, proxy.Name, "claude", "codex", "agy", front.HookName:
 		main()
+	case "sealab":
+		main()
+	case "blocked":
+		// The arguments run with the stops of a terminal blocked, as podman's
+		// init starts the program of a task.
+		runtime.LockOSThread()
+		var stops unix.Sigset_t
+		for _, s := range []syscall.Signal{syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU} {
+			stops.Val[(s-1)/64] |= 1 << ((s - 1) % 64)
+		}
+		if err := unix.PthreadSigmask(unix.SIG_BLOCK, &stops, nil); err != nil {
+			panic(err)
+		}
+		panic(syscall.Exec(os.Args[1], os.Args[2:], os.Environ()))
 	}
 	os.Exit(m.Run())
 }
@@ -120,6 +139,25 @@ func TestUnderTheProxysNameTheBinaryRunsTheCommandAndExitsWithItsStatus(t *testi
 	}
 	if !strings.Contains(stderr.String(), "a kind is not served, because the proxy cannot read its path: cannot reach the realm socket /nonexistent.sock") {
 		t.Errorf("stderr %q", stderr.String())
+	}
+}
+
+// podman's init blocks the stops of a terminal in the program of a task, and a
+// program inherits that: Ctrl-Z would do nothing to a job below the proxy.
+// The shell reads its own mask: dash gives a program that it starts an empty one.
+func TestACommandOfAProxyHasNoBlockedStop(t *testing.T) {
+	realm := connecttest.New(t)
+	realm.Realm(&findtest.Stand{Layout: findtest.Paths})
+	for _, args := range [][]string{
+		{linked(t, proxy.Name), proxy.Name, "--"},
+		{linked(t, "sealab"), "sealab", "proxy", "/s/messages", "--"},
+	} {
+		cmd := exec.Command(linked(t, "blocked"), append(args, "sh", "-c", `echo $PPID; while read -r k v; do [ "$k" != SigBlk: ] || echo "$v"; done < /proc/$$/status`)...)
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "SEALAB_SOCKET=" + realm.Socket}
+		out, err := cmd.CombinedOutput()
+		if want := fmt.Sprintf("%d\n0000000000000000\n", cmd.Process.Pid); err != nil || string(out) != want {
+			t.Errorf("%q: %v, %q, want %q", args[1:], err, out, want)
+		}
 	}
 }
 

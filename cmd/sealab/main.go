@@ -18,7 +18,11 @@ import (
 )
 
 func main() {
-	switch name := filepath.Base(os.Args[0]); {
+	name := filepath.Base(os.Args[0])
+	if name == proxy.Name || name == "sealab" && len(os.Args) > 1 && os.Args[1] == "proxy" {
+		proxy.UnblockStops()
+	}
+	switch {
 	case name == gitservice.HelperName:
 		os.Exit(cli.RemoteHelper(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.LookupEnv))
 	case name == proxy.Name:

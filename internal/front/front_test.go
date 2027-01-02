@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
 	"tangled.org/olix0r.net/sealab/internal/find/findtest"
@@ -28,6 +31,18 @@ import (
 // sends to itself at the step FRONT_AT of its inbox.
 func TestMain(m *testing.M) {
 	switch name := filepath.Base(os.Args[0]); name {
+	case "blocked":
+		// The arguments run with the stops of a terminal blocked, as podman's
+		// init starts the program of a task.
+		runtime.LockOSThread()
+		var stops unix.Sigset_t
+		for _, s := range []syscall.Signal{syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU} {
+			stops.Val[(s-1)/64] |= 1 << ((s - 1) % 64)
+		}
+		if err := unix.PthreadSigmask(unix.SIG_BLOCK, &stops, nil); err != nil {
+			panic(err)
+		}
+		panic(syscall.Exec(os.Args[1], os.Args[2:], os.Environ()))
 	case "claude", "codex", "agy":
 		var getuid func() int
 		if uid, err := strconv.Atoi(os.Getenv("FRONT_UID")); err == nil {

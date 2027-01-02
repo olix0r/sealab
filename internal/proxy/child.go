@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -14,6 +15,39 @@ import (
 // jobSignals are the stops of a terminal. A program that stops by one of them
 // itself can stop a second time, when it then reads that its child stopped.
 var jobSignals = []os.Signal{syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU}
+
+// UnblockStops makes the program start again, in the same process, when it was
+// started with a signal of jobSignals blocked, and then returns in a program
+// that has none blocked. catatonit, podman's init, blocks them in the program of
+// a task, and a child inherits that: Ctrl-Z would stop no job below it.
+//
+// Go gives a child the mask that the program itself started with, so a change
+// of the mask here reaches a child only after an exec. Call it before the
+// program reads, opens or starts anything. When the exec fails, the program goes
+// on as it is.
+func UnblockStops() {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	var mask unix.Sigset_t
+	if unix.PthreadSigmask(unix.SIG_BLOCK, nil, &mask) != nil {
+		return
+	}
+	// A word of Val is 32 or 64 bits wide.
+	width := int(unsafe.Sizeof(mask.Val[0])) * 8
+	blocked := false
+	for _, s := range jobSignals {
+		n := int(s.(syscall.Signal)) - 1
+		word, bit := &mask.Val[n/width], n%width
+		blocked = blocked || *word&(1<<bit) != 0
+		*word &^= 1 << bit
+	}
+	if !blocked || unix.PthreadSigmask(unix.SIG_SETMASK, &mask, nil) != nil {
+		return
+	}
+	if self, err := os.Executable(); err == nil {
+		syscall.Exec(self, os.Args, os.Environ())
+	}
+}
 
 // NotifyChild takes the signals that a program passes on to a child that shares
 // its process group and terminal: those of Signals. It takes TSTP, TTIN and

@@ -309,6 +309,38 @@ while [ ! -e "$REC/go" ]; do :; done
 exit 7
 `
 
+// podman's init blocks the stops of a terminal in the program of a task, and a
+// program inherits that. The harness of a front has none blocked, so that
+// Ctrl-Z stops it, and the front stays the process that was started.
+//
+// The shell reads its own mask: dash gives a program that it starts an empty one.
+func TestAHarnessHasNoBlockedStop(t *testing.T) {
+	const readMask = `while read -r k v; do [ "$k" != SigBlk: ] || echo "$v"; done < /proc/$$/status`
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(t.TempDir(), "blocked")
+	link(t, self, blocked)
+	for _, name := range frontNames {
+		for _, args := range [][]string{{"task"}, {"--x"}} {
+			f := standIn(t, readMask+` > "$REC/mask"; echo $PPID > "$REC/ppid"`+"\n")
+			cmd := f.command(t, name, goodEnv, args...)
+			cmd.Args = append([]string{"blocked", cmd.Path, name}, args...)
+			cmd.Path = blocked
+			if r := finish(t, cmd); r.status != 0 {
+				t.Fatalf("%s %q: status %d, stderr %q", name, args, r.status, r.stderr)
+			}
+			if got := f.read(t, "mask"); got != "0000000000000000\n" {
+				t.Errorf("%s %q: the harness has %q", name, args, got)
+			}
+			if got := strings.TrimSpace(f.read(t, "ppid")); got != strconv.Itoa(cmd.Process.Pid) {
+				t.Errorf("%s %q: the parent of the harness is %s, and the front %d", name, args, got, cmd.Process.Pid)
+			}
+		}
+	}
+}
+
 // shellJob is a shell with job control that runs its arguments as a job, records
 // the status when the job stops, puts it in the foreground again, and records
 // the status of its end.

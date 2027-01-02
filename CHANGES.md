@@ -10,6 +10,18 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: Ctrl-Z stops a job below a front again
+
+### New
+
+podman's init starts the program of a task with SIGTSTP, SIGTTIN and SIGTTOU blocked.
+The fronts `claude`, `codex` and `agy`, `sealab-proxy` and `sealab proxy` unblock them for what they run, so Ctrl-Z stops a job on a terminal there.
+A program of a task with none of these above it still has them blocked.
+
+### Do
+
+Build the images again, and the image `sealab` among them.
+
 ## 2027-01-02: a task runs with no proxy in front of it
 
 ### New

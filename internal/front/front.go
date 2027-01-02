@@ -98,7 +98,11 @@ type session struct {
 // streams and terminal, and returns or ends as the program does. A front that
 // has nothing to serve or to read replaces itself with the program. The program
 // gets the settings of its harness for the variables that are not there.
+//
+// Run is the first thing that the program does: a front that was started with
+// the stops of a terminal blocked starts again (proxy.UnblockStops).
 func Run(c Config) int {
+	proxy.UnblockStops()
 	c = c.withDefaults()
 	h := harnesses[c.Name]
 	fail := func(status int, err error) int {
