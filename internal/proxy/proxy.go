@@ -10,8 +10,9 @@
 // kind. A further kind is one entry of Kinds. It needs a handler of its own only
 // when its wire is no call of a method and a path that a Call states.
 //
-// A program that is not the entry point, a front or "sealab proxy", serves the
-// same addresses for the program that it runs: see Local and Await.
+// A program that is not the entry point serves addresses for the program that it
+// runs: "sealab proxy" the fixed ones, and a front addresses of its own. See
+// Local and Await.
 package proxy
 
 import (
