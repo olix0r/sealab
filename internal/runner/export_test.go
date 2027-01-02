@@ -33,9 +33,6 @@ import (
 // test binary again, under "podman unshare", which serves a Runner in place of
 // the tests when helperEnv is set: see TestMain.
 
-// For the tests of podman's init in package runner_test.
-var PodmanWithInit = podmanWithInit
-
 const TestImage = testImage
 
 // helperEnv holds the helperConfig of the Runner that the test binary serves.

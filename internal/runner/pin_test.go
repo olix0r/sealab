@@ -152,12 +152,13 @@ func TestKeepImagesNamesTheImagesOfTheCallAndNoOther(t *testing.T) {
 	wantCode(t, call(t, h, "/sealab.runner.Write/KeepImages", `{"ids":["x"]}`, nil), service.InvalidArgument)
 }
 
-// A start with a config takes the command, the user and the stop signal from
-// it, and reads none from the image.
-func TestAStartTakesTheCommandTheUserAndTheStopSignalFromItsConfig(t *testing.T) {
+// A start with a config takes the command and the user from it, and reads none
+// from the image. The stop signal is podman's to read from the image of the
+// config's id.
+func TestAStartTakesTheCommandAndTheUserFromItsConfig(t *testing.T) {
 	m := newMounted(t)
-	argv := m.run(t, `,"config":{"name":"localhost/client:dev","id":"`+imageID+`","layers":1,"label":"{\"remoteUser\":\"node\"}","stop_signal":"SIGWINCH","env":["PATH=/opt"],"entrypoint":["/e"],"cmd":["c"]}`)
-	if got, want := after(argv), []string{imageID, "--stop-signal", "SIGWINCH", "--", "/e", "c"}; !slices.Equal(got, want) {
+	argv := m.run(t, `,"config":{"name":"localhost/client:dev","id":"`+imageID+`","layers":1,"label":"{\"remoteUser\":\"node\"}","stop_signal":"SIGWINCH","env":["PATH=/opt"],"entrypoint":["/sealab-proxy","--"],"cmd":["c"]}`)
+	if got, want := after(argv), []string{imageID, "--", "c"}; !slices.Equal(got, want) {
 		t.Errorf("after \"--\" the run has %q, want %q", got, want)
 	}
 	if got := options(argv, "--user"); !slices.Equal(got, []string{"--user=node"}) {

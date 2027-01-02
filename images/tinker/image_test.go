@@ -135,3 +135,16 @@ func TestTheEnvironmentHoldsTheKindsAddressAndTheKeyThatTheServiceRemoves(t *tes
 		}
 	}
 }
+
+// The image starts the program of a task with the address of the Tinker
+// service, which "sealab proxy" serves.
+func TestTheImageServesTheAddressOfTheTinkerService(t *testing.T) {
+	k, ok := proxy.Lookup("tinker")
+	if !ok {
+		t.Fatal("the proxy has no kind tinker")
+	}
+	want := `ENTRYPOINT ["/usr/local/bin/sealab", "proxy", "` + k.DefaultService + `", "--"]`
+	if in := instructions(t); !has(in, want) {
+		t.Errorf("no instruction is %s", want)
+	}
+}

@@ -15,7 +15,6 @@ import (
 // podman's init it reads its input and gives its status, and it ends at once
 // when its caller leaves, with the status of SIGTERM.
 func TestPodmanInitRunsAnAttachedTask(t *testing.T) {
-	runner.PodmanWithInit(t)
 	h := newAttachedHostOf(t, runner.TestImage)
 	var stdout, stderr strings.Builder
 	code := h.sealab(strings.NewReader("hello\n"), &stdout, &stderr, "task", "run", "-i", "--realm", "attached", "base",

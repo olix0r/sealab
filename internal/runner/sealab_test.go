@@ -142,20 +142,22 @@ func TestTheRunnerFindsItsSealabImageAtItsStart(t *testing.T) {
 	}
 }
 
-// A task with the mount gets the image sealab at /run/sealab-bin, and the
-// proxy there starts the command. The run names the image of the task by the
-// id that the Runner read, and the path of the mount is checked with the rest.
-func TestStartMountsSealabAndStartsTheProxyBeforeTheCommand(t *testing.T) {
+// A task with the mount gets the image sealab at /run/sealab-bin, podman's
+// init, and no program in front of its own: the run has no entry point and no
+// stop signal of the Runner's, so podman takes both from the image. The run
+// names the image of the task by the id that the Runner read, and the path of
+// the mount is checked with the rest.
+func TestStartMountsSealabAndPutsNothingBeforeTheCommand(t *testing.T) {
 	m := newMounted(t)
 	argv := m.run(t, `,"args":["sh","-c","true"]`)
-	want := []string{"--entrypoint=/run/sealab-bin/sealab-proxy", "--mount=type=image,src=" + sealabID + ",dst=/run/sealab-bin", "--stop-signal=SIGTERM"}
-	got := options(argv, "--entrypoint", "--mount", "--stop-signal")
+	want := []string{"--init", "--mount=type=image,src=" + sealabID + ",dst=/run/sealab-bin"}
+	got := options(argv, "--entrypoint", "--mount", "--stop-signal", "--init")
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("the run has %q, want %q", got, want)
 	}
-	if got, want := after(argv), []string{imageID, "--", "sh", "-c", "true"}; !slices.Equal(got, want) {
+	if got, want := after(argv), []string{imageID, "sh", "-c", "true"}; !slices.Equal(got, want) {
 		t.Errorf("after \"--\" the run has %q, want %q", got, want)
 	}
 	links := m.f.imageAsks[len(m.f.imageAsks)-1]
@@ -164,31 +166,38 @@ func TestStartMountsSealabAndStartsTheProxyBeforeTheCommand(t *testing.T) {
 	}
 }
 
-// The command is the image's entry point, then the arguments of the task, or
-// the image's own command without them. An entry point that is the proxy keeps
-// its other words. The image's STOPSIGNAL is an option of the proxy.
-func TestStartGivesTheProxyTheCommandOfTheImage(t *testing.T) {
+// The command of a task is what podman makes of the image and the arguments of
+// the task. An entry point that is the proxy, as of an image built before, runs
+// the proxy of the mount with the entry point's other words, then the arguments
+// of the task, or the image's own command without them.
+func TestStartRunsTheImagesOwnCommandAndTheProxyOfAnEarlierImage(t *testing.T) {
 	type words = []string
+	const proxy = "--entrypoint=/run/sealab-bin/sealab-proxy"
 	for _, c := range []struct {
 		name  string
 		image map[string]any
 		args  string
+		entry words
 		want  words
 	}{
-		{"the image's command", map[string]any{"Cmd": words{"node", "a.js"}}, "", words{"--", "node", "a.js"}},
-		{"the entry point and the command", map[string]any{"Entrypoint": words{"/e"}, "Cmd": words{"c"}}, "", words{"--", "/e", "c"}},
-		{"the entry point and the arguments", map[string]any{"Entrypoint": words{"/e", "-x"}, "Cmd": words{"c"}}, `,"args":["a"]`, words{"--", "/e", "-x", "a"}},
-		{"an entry point alone", map[string]any{"Entrypoint": words{"/e"}, "Cmd": nil}, "", words{"--", "/e"}},
-		{"an empty entry point", map[string]any{"Entrypoint": words{""}, "Cmd": words{"c"}}, "", words{"--", "c"}},
-		{"our proxy as the entry point", map[string]any{"Entrypoint": words{"/usr/local/bin/sealab-proxy", "--"}, "Cmd": words{"c"}}, "", words{"--", "c"}},
-		{"our proxy with options", map[string]any{"Entrypoint": words{"sealab-proxy", "--require", "openai", "--"}}, `,"args":["a"]`, words{"--require", "openai", "--", "a"}},
-		{"a stop signal", map[string]any{"StopSignal": "SIGWINCH"}, "", words{"--stop-signal", "SIGWINCH", "--", "run"}},
-		{"a stop signal and our proxy", map[string]any{"StopSignal": "28", "Entrypoint": words{"/sealab-proxy", "--"}}, "", words{"--stop-signal", "28", "--", "run"}},
+		{"the image's command", map[string]any{"Cmd": words{"node", "a.js"}}, "", nil, nil},
+		{"the entry point and the command", map[string]any{"Entrypoint": words{"/e"}, "Cmd": words{"c"}}, "", nil, nil},
+		{"the entry point and the arguments", map[string]any{"Entrypoint": words{"/e", "-x"}, "Cmd": words{"c"}}, `,"args":["a"]`, nil, words{"a"}},
+		{"an entry point alone", map[string]any{"Entrypoint": words{"/e"}, "Cmd": nil}, "", nil, nil},
+		{"an empty entry point", map[string]any{"Entrypoint": words{""}, "Cmd": words{"c"}}, "", nil, nil},
+		{"a stop signal", map[string]any{"StopSignal": "SIGWINCH"}, "", nil, nil},
+		{"our proxy as the entry point", map[string]any{"Entrypoint": words{"/usr/local/bin/sealab-proxy", "--"}, "Cmd": words{"c"}}, "", words{proxy}, words{"--", "c"}},
+		{"our proxy with options", map[string]any{"Entrypoint": words{"sealab-proxy", "--require", "openai", "--"}}, `,"args":["a"]`, words{proxy}, words{"--require", "openai", "--", "a"}},
+		{"a stop signal and our proxy", map[string]any{"StopSignal": "28", "Entrypoint": words{"/sealab-proxy", "--"}}, "", words{proxy}, words{"--", "run"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m := newMounted(t)
 			m.image = c.image
-			if got, want := after(m.run(t, c.args)), append(words{imageID}, c.want...); !slices.Equal(got, want) {
+			argv := m.run(t, c.args)
+			if got := options(argv, "--entrypoint", "--stop-signal"); !slices.Equal(got, c.entry) {
+				t.Errorf("the run has %q, want %q", got, c.entry)
+			}
+			if got, want := after(argv), append(words{imageID}, c.want...); !slices.Equal(got, want) {
 				t.Errorf("after \"--\" the run has %q, want %q", got, want)
 			}
 		})
@@ -424,6 +433,9 @@ func TestWithoutASealabImageAStartNamesTheImageByItsName(t *testing.T) {
 		argv := m.run(t, "")
 		if got := options(argv, "--entrypoint", "--mount", "--user", "--stop-signal", "--env"); len(got) != 0 {
 			t.Errorf("the run has %q", got)
+		}
+		if got := options(argv, "--init"); !slices.Equal(got, []string{"--init"}) {
+			t.Errorf("the run has %q, want --init", got)
 		}
 		if got := after(argv); !slices.Equal(got, []string{"localhost/client:dev"}) {
 			t.Errorf("after \"--\" the run has %q", got)

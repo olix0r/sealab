@@ -40,7 +40,7 @@ func TestCoreATaskUnderSandboxPrintsAndEndsWithItsOwnStatus(t *testing.T) {
 }
 
 // With real podman and runsc: a task under sandbox has the image sealab at
-// /run/sealab-bin, read-only, and its proxy starts the command. The image
+// /run/sealab-bin, read-only. The image
 // sealab is the one that SEALAB_TEST_SEALAB_IMAGE names, built from this tree.
 func TestATaskUnderSandboxHasTheImageSealabReadOnly(t *testing.T) {
 	sealab := os.Getenv("SEALAB_TEST_SEALAB_IMAGE")

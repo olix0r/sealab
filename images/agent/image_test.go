@@ -48,28 +48,22 @@ func stageNamed(t *testing.T, stages []*stage, name string) *stage {
 	return nil
 }
 
-// The image has one entry point, that of the base image, and no tag: a task
+// The image has no entry point and no command of its own, and no tag: a task
 // names the program that it runs. BASE gives the image that it stands on, which
 // is that of the base image or that of the image for the work.
-func TestTheImageStartsTheProxyAloneAndHasNoTag(t *testing.T) {
-	const entry = `ENTRYPOINT ["/usr/local/bin/sealab-proxy", "--"]`
+func TestTheImageNamesNoProgramAndHasNoTag(t *testing.T) {
 	stages := stagesOf(t, "Containerfile")
-	var got []string
 	for _, s := range stages {
 		if slices.Contains([]string{"claude", "codex", "agy"}, s.name) {
 			t.Errorf("the Containerfile has the stage %s", s.name)
 		}
 		for _, in := range s.body {
 			if strings.HasPrefix(in, "ENTRYPOINT ") || strings.HasPrefix(in, "CMD ") {
-				got = append(got, in)
+				t.Errorf("the Containerfile has %s", in)
 			}
 		}
 	}
-	last := stages[len(stages)-1]
-	if !slices.Equal(got, []string{entry}) || !slices.Contains(last.body, entry) {
-		t.Errorf("the entry points and commands are %q, want %s in the last stage alone", got, entry)
-	}
-	if last.from != "${BASE}" {
+	if last := stages[len(stages)-1]; last.from != "${BASE}" {
 		t.Errorf("the last stage is FROM %s, want ${BASE}", last.from)
 	}
 }
@@ -148,14 +142,23 @@ func TestNoImageOfTheAgentsSetsAVariableOfAHarness(t *testing.T) {
 	}
 }
 
-// The base image keeps the entry point of a command.
-func TestTheBaseKeepsTheEntryPointOfACommand(t *testing.T) {
+// Neither the base image nor the image of the agents of Nix names a program,
+// and the base takes away the command of Debian's image, bash: a task of it
+// that names none is refused.
+func TestTheBaseNamesNoProgram(t *testing.T) {
 	base, err := os.ReadFile(filepath.Join("..", "base", "Containerfile"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(base), `ENTRYPOINT ["/usr/local/bin/sealab-proxy", "--"]`) {
-		t.Errorf("images/base/Containerfile has not the entry point of a command")
+	if strings.Contains(string(base), "\nENTRYPOINT") || !strings.Contains(string(base), "\nCMD []\n") {
+		t.Errorf("images/base/Containerfile names a program, or keeps Debian's command")
+	}
+	nix, err := os.ReadFile(filepath.Join("..", "..", "nix", "packages.nix"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(nix), `"/bin/sealab-proxy"`) {
+		t.Errorf("nix/packages.nix gives an image the proxy as its entry point")
 	}
 }
 
