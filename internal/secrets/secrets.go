@@ -218,6 +218,11 @@ func (s *Store) Init(key, sealed []byte) error {
 	if err := os.MkdirAll(filepath.Join(s.dir, valuesDir), 0o700); err != nil {
 		return err
 	}
+	// The directory above has the entry of the store. writeFile syncs the
+	// store, which has the others.
+	if err := syncDir(filepath.Dir(s.dir)); err != nil {
+		return err
+	}
 	check, err := encrypt(key, nil, checkData)
 	if err != nil {
 		return err
@@ -307,6 +312,15 @@ func (s *Store) Set(name string, value []byte) error {
 		s.prune(dir)
 		return err
 	}
+	// The entry of each directory on the way is in the one above it. Sync
+	// each one, also one that this call did not make: a Set that was killed
+	// leaves directories that no one synced.
+	for d, top := dir, filepath.Join(s.dir, valuesDir); d != top; {
+		d = filepath.Dir(d)
+		if err := syncDir(d); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -333,17 +347,19 @@ func (s *Store) Remove(name string) error {
 	if err := os.Remove(path); err != nil {
 		return err
 	}
-	s.prune(filepath.Dir(path))
-	return syncDir(filepath.Join(s.dir, valuesDir))
+	// The directories that prune removes need no sync: the one that stays
+	// had the entry of the highest of them.
+	return syncDir(s.prune(filepath.Dir(path)))
 }
 
 // prune removes dir and each directory above it that holds no secret, up to
-// the values.
-func (s *Store) prune(dir string) {
+// the values, and returns the one that stays.
+func (s *Store) prune(dir string) string {
 	top := filepath.Join(s.dir, valuesDir)
 	for dir != top && removeIfEmpty(dir) {
 		dir = filepath.Dir(dir)
 	}
+	return dir
 }
 
 // removeIfEmpty removes the directory dir when it holds no secret, also when it
@@ -628,7 +644,9 @@ func writeFile(path string, data []byte) error {
 	return syncDir(filepath.Dir(path))
 }
 
-func syncDir(dir string) error {
+// syncDir writes the entries of dir to the disk. A test sets another, to see
+// which directories are synced.
+var syncDir = func(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err
