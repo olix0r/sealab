@@ -30,6 +30,23 @@ A harness that a harness starts inherits the outer addresses that its environmen
 Install, and build the images again.
 The address that your `config.toml` names for the provider `sealab` has no effect under the front.
 
+## 2027-01-01: the gate tests `main` whole after each merge
+
+### New
+
+The gate has two lanes: one for the calls of `Check`, and one for its own whole runs of `main`, with at most one run in each.
+When `main` has moved and its tip has no whole result, the gate runs the whole suite on the tip, without `-race`; `--after-merge=false` turns these runs off.
+`List` of the gate has `tested`, the newest commit of `main` that passed a whole run, and `main_failed`, the newest whole run of `main` when it failed.
+While `main_failed` is there, the merge queue lands nothing, and `trouble` of its `List` says why.
+`Merge` with `repairs_main=true` goes first in the line and lands, for the change that repairs or undoes the fault.
+The lanes take turns at a realm that they share, and at the Nix part; a part also waits when the memory limit does not hold both lanes.
+The documents name the realms `sealab/merge`, `sealab/merge/gate`, `sealab/merge/queue` and `sealab/merge/run`.
+
+### Do
+
+Build the gate and the merge queue again and start them again, as `docs/reference/building.md`, "The gate" and "The merge queue", say.
+For the lanes to run their suites and machines at one time, make the realms `suite-main` and `machine-main` as `suite` and `machine`, and give `sealab/merge` the memory and the processes (`docs/reference/building.md`, "Setup" and "Add the machine").
+
 ## 2027-01-01: a harness, and a command that you name, get the proxy without the Runner
 
 ### New

@@ -48,14 +48,16 @@ const (
 
 // entry is a branch in the line. The first one is under way.
 type entry struct {
-	Branch      string    `json:"branch"`
-	Commit      string    `json:"commit"`
-	Message     string    `json:"message,omitempty"`
-	Author      string    `json:"author,omitempty"`
-	HostChecked bool      `json:"host_checked,omitempty"`
-	Queued      time.Time `json:"queued"`
-	Started     time.Time `json:"started,omitzero"`
-	Step        string    `json:"step,omitempty"`
+	Branch      string `json:"branch"`
+	Commit      string `json:"commit"`
+	Message     string `json:"message,omitempty"`
+	Author      string `json:"author,omitempty"`
+	HostChecked bool   `json:"host_checked,omitempty"`
+	// Repairs says that a call gave repairs_main.
+	Repairs bool      `json:"repairs,omitempty"`
+	Queued  time.Time `json:"queued"`
+	Started time.Time `json:"started,omitzero"`
+	Step    string    `json:"step,omitempty"`
 	// Joined is the commit that the gate runs, and Base the tip of main that it
 	// was joined with.
 	Base   string `json:"base,omitempty"`
@@ -206,8 +208,20 @@ func (q *queue) share(in mergeInput) *call {
 	if len(all) != 1 {
 		return nil
 	}
-	if in.HostChecked && !all[0].HostChecked {
+	changed := in.HostChecked && !all[0].HostChecked
+	if changed {
 		all[0].HostChecked = true
+	}
+	if in.RepairsMain && !all[0].Repairs {
+		changed = true
+		all[0].Repairs = true
+		// The first of the line is where a repair goes.
+		if i := slices.Index(q.st.Line, all[0]); i > 0 {
+			q.st.Line = slices.Delete(q.st.Line, i, i+1)
+			q.place(all[0])
+		}
+	}
+	if changed {
 		if err := q.save(); err != nil {
 			q.logger.Error("the queue cannot write its state", slog.Any("error", err))
 		}
@@ -296,17 +310,28 @@ func (q *queue) enter(ctx context.Context, in mergeInput) (*call, Answer, error)
 	if !forward && strings.TrimSpace(in.Message) == "" {
 		return nil, Answer{}, noMessage(full)
 	}
-	if len(q.st.Line) >= maxLine {
+	// A main that fails can fill the line, and the repair must still come in:
+	// the repairs have a bound of their own.
+	waiting := len(q.st.Line)
+	if in.RepairsMain {
+		waiting = 0
+		for _, e := range q.st.Line {
+			if e.Repairs {
+				waiting++
+			}
+		}
+	}
+	if waiting >= maxLine {
 		return nil, Answer{}, service.Errorf(service.Unavailable, "the line is full: %d branches", maxLine)
 	}
 	e := &entry{Branch: in.Branch, Commit: full, Message: in.Message, Author: in.Author,
-		HostChecked: in.HostChecked, Queued: time.Now().UTC()}
+		HostChecked: in.HostChecked, Repairs: in.RepairsMain, Queued: time.Now().UTC()}
 	if passed != nil {
 		e.Base, e.Joined, e.Passed, e.Flaky = passed.Main, passed.Joined, true, passed.Flaky
 	}
-	q.st.Line = append(q.st.Line, e)
+	q.place(e)
 	if err := q.save(); err != nil {
-		q.st.Line = q.st.Line[:len(q.st.Line)-1]
+		q.st.Line = slices.DeleteFunc(q.st.Line, func(x *entry) bool { return x == e })
 		return nil, Answer{}, service.Errorf(service.Unavailable, "the queue cannot write its state: %v", err)
 	}
 	c := &call{done: make(chan struct{})}
@@ -316,6 +341,46 @@ func (q *queue) enter(ctx context.Context, in mergeInput) (*call, Answer, error)
 	default:
 	}
 	return c, Answer{}, nil
+}
+
+// place puts e in the line: at the end, and a repair before each branch that
+// is none. It goes behind a first branch whose push may have landed, and else
+// before the try under way, which ends and starts again at its turn. The caller
+// holds q.mu.
+func (q *queue) place(e *entry) {
+	i := len(q.st.Line)
+	if e.Repairs {
+		for i = 0; i < len(q.st.Line) && (q.st.Line[i].Repairs || i == 0 && q.st.Line[i].Pushed); i++ {
+		}
+		if i == 0 && q.cancel != nil {
+			q.cancel()
+		}
+	}
+	q.st.Line = slices.Insert(q.st.Line, i, e)
+}
+
+// blocked starts the trouble of a branch that a main that fails holds.
+const blocked = "the gate says that main fails at "
+
+// holdBack says why the queue lands nothing of e now, or nil. A gate that
+// cannot say holds nothing, and neither does a queue of another branch than
+// main, which is the one that the gate tells of.
+func (q *queue) holdBack(ctx context.Context, e *entry) error {
+	q.mu.Lock()
+	repairs := e.Repairs
+	q.mu.Unlock()
+	if repairs || q.cfg.Main != "main" {
+		return nil
+	}
+	run := q.mainFailed(ctx)
+	if run == nil {
+		return nil
+	}
+	var tests []string
+	for _, f := range run.Failures {
+		tests = append(tests, strings.TrimSpace(f.Package+" "+f.Test))
+	}
+	return fmt.Errorf("%s%s, so the queue lands only a call with repairs_main: %s", blocked, run.Commit, strings.Join(tests, ", "))
 }
 
 func noMessage(commit string) error {
@@ -464,6 +529,13 @@ func (q *queue) attempt(ctx context.Context, e *entry) (*Answer, error) {
 	if e.Pushed {
 		q.set(e, func() { e.Pushed = false })
 	}
+	// A gate run on a main that fails would tell little.
+	if err := q.holdBack(ctx, e); err != nil {
+		return nil, err
+	}
+	if strings.HasPrefix(e.Trouble, blocked) {
+		q.set(e, func() { e.Trouble = "" })
+	}
 	if _, err := q.git.resolve(ctx, e.Joined); e.Base != main || err != nil {
 		if a, err := q.join(ctx, e, main); a != nil || err != nil {
 			return a, err
@@ -584,6 +656,10 @@ func (q *queue) move(ctx context.Context, e *entry) (*Answer, error) {
 		return nil, err
 	} else if main != e.Base {
 		return nil, errMoved
+	}
+	// main can have failed during the run.
+	if err := q.holdBack(ctx, e); err != nil {
+		return nil, err
 	}
 	q.step(e, stepPush)
 	q.mu.Lock()
