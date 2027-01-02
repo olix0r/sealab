@@ -1060,7 +1060,8 @@ nix run .#work-env -- TRACK
 
 TRACK must start with a lowercase letter followed by lowercase letters or digits, with a maximum length of 44 bytes.
 It cannot contain `-` because `src.TRACK` is a volume name.
-The volume name also sets the maximum length; a realm path has none.
+The volume name also sets the maximum length: it has at most 48 bytes, and `src.` takes four of them.
+The longer realm path does not change this, because each segment of a realm's name can have 63 bytes.
 
 The root already has:
 
@@ -1117,10 +1118,13 @@ The command exits with status 3 if any difference remains, and lists each remain
 
 - While a task runs in `sealab/team/TRACK` or in a realm below it, the Linker refuses any change that removes something from the realm, leaving the realm unchanged.
 - While a task runs in any track, the Linker likewise refuses such a change of `sealab/team`.
+- While any track has something that the text of `sealab/team` removes, the Linker refuses the change of `sealab/team` even when no task is running.
+  The command changes `sealab/team` before the track, so the first run after such a removal always ends with status 3.
+  Run the command once for each track, and then once more for any one of them.
 - While a realm below `sealab/team/TRACK` has something that the text removes, such as the `agent` word or the `gomod` volume of an earlier team, the Linker refuses the change even when no task is running.
   The `work` and `review` realms from an earlier team are examples of this: after reading their reports, remove them with `sealab realm remove sealab/team/TRACK/work` and `sealab realm remove sealab/team/TRACK/review`.
 
-Run the command again after those tasks have ended and those realms are removed.
+For the other cases, run the command again after those tasks have ended and those realms are removed.
 
 To roll back to an older image, point the `:dev` tag to the older tag, and bind the word again:
 
