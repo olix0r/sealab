@@ -178,7 +178,7 @@ func passingHost(t *testing.T) (Getenv, string) {
 		}
 	}
 	put(filepath.Join(installRoot, "proc/sys/kernel/osrelease"), "6.12.1\n", 0o644)
-	for _, p := range []string{"usr/bin/podman", "usr/bin/systemd-cat", "usr/bin/mkdir", "bin/sh", "usr/lib/systemd/user-generators/podman-user-generator"} {
+	for _, p := range []string{"usr/bin/podman", "usr/bin/systemd-cat", "usr/bin/mkdir", "usr/bin/rm", "usr/bin/timeout", "bin/sh", "usr/lib/systemd/user-generators/podman-user-generator"} {
 		put(filepath.Join(installRoot, p), "", 0o755)
 	}
 	for _, p := range []string{"etc/subuid", "etc/subgid"} {

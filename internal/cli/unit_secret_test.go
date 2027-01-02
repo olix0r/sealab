@@ -14,7 +14,8 @@ import (
 // The Linker's unit decrypts the key of the store before its start, where the
 // Linker reads it. The step asks nothing of a host with no store, it can fail,
 // and no key of an earlier start stays after it. No memory of the unit goes to
-// swap.
+// swap. It runs each program by its path, which the install rewrites: a user
+// unit of NixOS has another PATH.
 func TestTheLinkersUnitDecryptsTheKeyOfTheStoreBeforeItsStart(t *testing.T) {
 	data, err := os.ReadFile("../../units/sealab-linker.container")
 	if err != nil {
@@ -50,7 +51,19 @@ func TestTheLinkersUnitDecryptsTheKeyOfTheStoreBeforeItsStart(t *testing.T) {
 	}
 	bin := t.TempDir()
 	ran := filepath.Join(bin, "ran")
-	creds := "#!/bin/sh\necho \"$@\" >>" + ran + "\n[ \"$(cat \"$4\")\" = good ] || exit 1\necho key >\"$5\"\n"
+	// The stand-ins are at their paths in the place of /usr/bin, and the step
+	// has no PATH that finds another.
+	for _, program := range []string{"rm", "timeout"} {
+		real, err := exec.LookPath(program)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(real, filepath.Join(bin, program)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := "PATH=" + os.Getenv("PATH") + "\n"
+	creds := "#!/bin/sh\n" + path + "echo \"$@\" >>" + ran + "\n[ \"$(cat \"$4\")\" = good ] || exit 1\necho key >\"$5\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "systemd-creds"), []byte(creds), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -62,14 +75,15 @@ func TestTheLinkersUnitDecryptsTheKeyOfTheStoreBeforeItsStart(t *testing.T) {
 	}
 	// The step bounds systemd-creds, so that one that hangs does not use the
 	// time that systemd gives the start of the unit.
-	bound := slices.IndexFunc(step, func(w string) bool { return strings.Contains(w, "timeout 20 systemd-creds ") })
+	bound := slices.IndexFunc(step, func(w string) bool { return strings.Contains(w, "/usr/bin/timeout 20 /usr/bin/systemd-creds ") })
 	if bound < 0 {
-		t.Fatalf("the step does not run systemd-creds under timeout 20: %q", step)
+		t.Fatalf("the step does not run systemd-creds under timeout 20, each by its path: %q", step)
 	}
 	step[bound] = strings.Replace(step[bound], "timeout 20 ", "timeout 1 ", 1)
+	step[bound] = strings.ReplaceAll(step[bound], "/usr/bin/", bin+"/")
 	run := func() error {
 		cmd := exec.Command(step[0], step[1:]...)
-		cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH")}
+		cmd.Env = []string{"PATH=/nonexistent"}
 		return cmd.Run()
 	}
 	// A key of an earlier start, and no store.
@@ -93,7 +107,7 @@ func TestTheLinkersUnitDecryptsTheKeyOfTheStoreBeforeItsStart(t *testing.T) {
 	if got, _ := os.ReadFile(ran); string(got) != "decrypt --user --name=sealab-store "+sealed+" "+f.secretKey+"\n" {
 		t.Errorf("systemd-creds ran with %q", got)
 	}
-	if err := os.WriteFile(filepath.Join(bin, "systemd-creds"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "systemd-creds"), []byte("#!/bin/sh\n"+path+"exec sleep 30\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if start := time.Now(); run() == nil || time.Since(start) > 10*time.Second {

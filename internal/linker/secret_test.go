@@ -482,3 +482,18 @@ func TestTheStoreIsNoRecord(t *testing.T) {
 		t.Fatalf("the log says that the store is no record: %s", d.log.String())
 	}
 }
+
+// A store that is there and does not open has its line in the log at the start,
+// before a start asks for a secret.
+func TestAStoreThatDoesNotOpenSaysSoAtTheStartOfTheLinker(t *testing.T) {
+	d := secretTest(t)
+	const says = "no start gets a secret: the store of secrets is not open"
+	if strings.Contains(d.log.String(), says) {
+		t.Fatalf("an open store: %s", d.log.String())
+	}
+	d.opts = []func(*Config){keyFile(t, nil)}
+	d.restart()
+	if !strings.Contains(d.log.String(), says) {
+		t.Fatalf("no line says %q: %s", says, d.log.String())
+	}
+}

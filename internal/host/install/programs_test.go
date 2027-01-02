@@ -3,6 +3,7 @@ package install
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +14,7 @@ const swBin = "/run/current-system/sw/bin"
 // nixos moves the programs of f's host to where NixOS has them.
 func (f *fake) nixos() {
 	f.t.Helper()
-	for _, p := range []string{"podman", "systemd-cat", "mkdir"} {
+	for _, p := range []string{"podman", "systemd-cat", "mkdir", "rm", "timeout"} {
 		os.Remove(filepath.Join(f.h.Root, "usr/bin", p))
 		put(f.t, filepath.Join(f.h.Root, swBin, p), "", 0o755)
 	}
@@ -31,14 +32,47 @@ func TestTheUnitsNameTheProgramsWhereNixOSHasThem(t *testing.T) {
 			t.Errorf("%s:\n%s", name, text)
 		}
 	}
+	// The step that decrypts the key of the store names three more.
+	step := "rm -f \"$$1\"; test ! -e \"$$0\" || exec " + swBin + "/timeout 20 " + swBin + "/systemd-creds decrypt "
+	if linker := f.read("sealab-linker"); !strings.Contains(linker, "ExecStartPre=-/bin/sh -c '"+swBin+"/"+step) {
+		t.Errorf("the Linker's unit:\n%s", linker)
+	}
 	want := "\nExec=runner --podman " + swBin + "/podman --systemd-cat " + swBin + "/systemd-cat "
 	if runner := f.read("sealab-runner"); !strings.Contains(runner, want) {
 		t.Errorf("the Runner's unit lacks %q:\n%s", want, runner)
 	}
 }
 
-// Each of the three programs is checked in the one directory that holds
-// podman.
+// The install checks each program that a unit names, but systemd-creds, which
+// the secrets alone need.
+func TestTheInstallNeedsEachProgramThatAUnitNames(t *testing.T) {
+	named := regexp.MustCompile(`/usr/bin/([a-z0-9-]+)`)
+	f := newFake(t)
+	programs := map[string]bool{}
+	for _, text := range []string{f.h.LinkerUnit, f.h.RunnerUnit, f.h.TelemetryUnit} {
+		for _, m := range named.FindAllStringSubmatch(text, -1) {
+			programs[m[1]] = true
+		}
+	}
+	if !programs["systemd-creds"] {
+		t.Fatalf("no unit names systemd-creds: %v", programs)
+	}
+	delete(programs, "systemd-creds")
+	// A host that lacks systemd-creds installs, as the fake does.
+	f.must(Options{})
+	for program := range programs {
+		t.Run(program, func(t *testing.T) {
+			f := newFake(t)
+			os.Remove(filepath.Join(f.h.Root, "usr/bin", program))
+			got := f.refused(Options{})
+			if len(got) != 1 || !strings.Contains(got[0], "/usr/bin/"+program) {
+				t.Errorf("%q", got)
+			}
+		})
+	}
+}
+
+// Each program is checked in the one directory that holds podman.
 func TestAProgramIsCheckedInTheDirectoryOfPodman(t *testing.T) {
 	f := newFake(t)
 	f.nixos()

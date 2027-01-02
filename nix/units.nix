@@ -252,9 +252,17 @@ let
     # "=" keeps an empty path in the one word of its flag.
     + lib.optionalString (cfg.caFile != null) "--ca-file=${cfg.caFile} ";
 
-  # With no telemetry, the Linker gets no socket of it.
+  # The programs of the step that decrypts the key of the store, which the
+  # Linker's unit alone has. With no telemetry, the Linker gets no socket of it.
   linkerText = unitText "sealab-linker.container" (
-    lib.optionalAttrs (!cfg.telemetry.enable) {
+    lib.listToAttrs (
+      map (program: lib.nameValuePair "/usr/bin/${program} " "${hostProgram program} ") [
+        "rm"
+        "timeout"
+        "systemd-creds"
+      ]
+    )
+    // lib.optionalAttrs (!cfg.telemetry.enable) {
       " --telemetry %t/sealab/telemetry/telemetry.sock" = "";
     }
   );
