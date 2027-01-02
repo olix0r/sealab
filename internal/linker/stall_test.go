@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -215,5 +217,27 @@ func TestARefusalBelowManyRealmsThatReachNothingCostsLittle(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A path grows at each realm below binds that put it further down, far past
+// each left side of the realm. A check that looks up each prefix of such a path
+// costs the square of its length, and holds l.mu for seconds.
+func TestATakenPathCostsNoMoreThanTheLongestLeftSide(t *testing.T) {
+	// A map of this size hashes each key that it looks up.
+	r := &paths.Realm{ByLeft: map[string]paths.Bind{"a/b": {Right: parsePath("/sys")}}}
+	for i := range 64 {
+		r.ByLeft[fmt.Sprintf("a/b%d", i)] = paths.Bind{Right: parsePath("/sys")}
+	}
+	key := "a" + strings.Repeat("/p", 1<<20)
+	start := time.Now()
+	if takenBelow(r, "a", key, longestLeft(r)) {
+		t.Error("the path is taken, want not: no left side is on it")
+	}
+	if took := time.Since(start); took > mostHold {
+		t.Errorf("one path of %d bytes took %v, want at most %v", len(key), took, mostHold)
+	}
+	if !takenBelow(r, "a", "a/b63/c", longestLeft(r)) {
+		t.Error("the bind of a/b63, the longest left side, does not take a/b63/c, want taken")
 	}
 }

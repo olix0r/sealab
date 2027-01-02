@@ -234,6 +234,7 @@ func (t upTree) leadingTo(svc string) []string {
 	r := t.root
 	for depth := 0; ; depth++ {
 		var next []string
+		longest := longestLeft(r)
 		for left, b := range r.ByLeft {
 			if len(b.Right.Parts()) == 0 {
 				continue
@@ -255,7 +256,7 @@ func (t upTree) leadingTo(svc string) []string {
 				if !under(above, right) {
 					continue
 				}
-				if key := left + strings.TrimPrefix(above, right); !takenBelow(r, left, key) {
+				if key := left + strings.TrimPrefix(above, right); !takenBelow(r, left, key, longest) {
 					next = append(next, key)
 				}
 			}
@@ -271,10 +272,25 @@ func (t upTree) leadingTo(svc string) []string {
 	}
 }
 
+// longestLeft returns the length of the longest left side of a bind of r.
+func longestLeft(r *paths.Realm) int {
+	n := 0
+	for left := range r.ByLeft {
+		n = max(n, len(left))
+	}
+	return n
+}
+
 // takenBelow reports whether a bind of r with a left side below left takes the
-// path key, which is left or below it.
-func takenBelow(r *paths.Realm, left, key string) bool {
-	for at := key; len(at) > len(left); at = at[:strings.LastIndexByte(at, '/')] {
+// path key, which is left or below it. longest is longestLeft(r). A path can be
+// far longer than each left side, and a lookup of each of its prefixes costs the
+// square of its length.
+func takenBelow(r *paths.Realm, left, key string, longest int) bool {
+	at := key
+	if len(at) > longest {
+		at = at[:strings.LastIndexByte(at[:longest+1], '/')]
+	}
+	for ; len(at) > len(left); at = at[:strings.LastIndexByte(at, '/')] {
 		if len(r.ByLeft[at].Right.Parts()) > 0 {
 			return true
 		}
