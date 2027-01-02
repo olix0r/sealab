@@ -1009,7 +1009,8 @@ A removal does not end a connection that the Linker handed to a server: the clie
   A held realm whose record does not parse refuses no call.
   A held realm whose record holds the intent to remove refuses no call either: the operator asked for its removal.
   A held daemon or task keeps the words that it names, and a held task the tethers that it started with, as "A change of a realm" says.
-- The other rules of a change of a realm hold too: a realm at any depth below that would lose something, and more than 64 rules of tethers in a realm refuse the call.
+- The other rules of a change of a realm hold too: a realm at any depth below whose source would no longer hold the right side of a bind, and more than 64 rules of tethers in a realm, refuse the call.
+  A realm below whose source still holds a path above that right side refuses nothing: its bind can then lead nowhere ("A change of a realm").
   The volume service without the realm service refuses it for the realm that the call names.
 
 The call is refused with `invalid_argument` while something uses what it takes away, and the message names one user.

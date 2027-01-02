@@ -528,6 +528,7 @@ An inward bind with an empty target stays while a daemon or task of that realm s
 With no NAME, removing a name is accepted while tasks are running.
 Removing a bind takes effect on the next ask: any open connection stays open until one end closes it.
 If unbinding would cause a realm below to lose something it has, the call is refused and the message says what to unbind there first; however, a root name can be unbound even while a realm has it.
+A realm below that reaches the removed path through a shorter bind of the realm between them does not stop the call: its bind is then broken, and `realm show NAME` marks it.
 Unbinding cannot remove what a held realm, daemon, or task has: retire it first (see `docs/reference/tasks.md`, "A reboot").
 Therefore, unbind from the deepest realm upward, and on the host unbind from the root last.
 
