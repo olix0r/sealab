@@ -114,3 +114,22 @@ func TestAWholeSubtreeLeavesNoPartBelow(t *testing.T) {
 		}
 	}
 }
+
+// Each realm of a chain has many names of one set, and holds the volume service
+// and the realm service at as many paths as the Linker keeps. A check that
+// follows each path from the root holds l.mu for seconds and allocates GBs.
+func TestAChangeDeepBelowManyNamesOfTheVolumeServiceCostsLittle(t *testing.T) {
+	d := newDaemonTest(t)
+	newNamed(t, d.root, `{"name":"x","bind":{"/set/v":"/sys/volume","/set/r":"/sys/realm"}}`)
+	var names binds
+	for i := range 64 {
+		names = append(names, [2]string{fmt.Sprintf("/set/k%02d", i), "/set"})
+	}
+	name := "x"
+	for range 8 {
+		name += "/d"
+		newNamed(t, d.root, `{"name":"`+name+`","bind":`+names.String()+`}`)
+	}
+	costs(t, d.l, d.root, `{"realm":"`+name+`","bind":{"/added":"/set"}}`)
+	costs(t, d.l, d.root, `{"realm":"`+name+`","unbind":{"bind":["/added"]}}`)
+}

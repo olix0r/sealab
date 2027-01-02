@@ -10,6 +10,20 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: a `Bind` checks the volume service with one step at each realm
+
+### New
+
+A `Bind` no longer follows each path from the root to check the volume service.
+In a deep tree with many names of one set, that held the Linker's lock for many seconds.
+The `Bind` refuses the same calls with the same messages, but for a realm below one with more than 256 paths to one service of the system.
+Such a realm keeps the first 256.
+A path of a realm below that reaches the service through a longer bind, to a path beyond those, no longer counts, also when a shorter bind gives the same name.
+
+### Do
+
+Install.
+
 ## 2027-01-02: a `Bind` checks the lock of all locked realms in one walk
 
 ### New
