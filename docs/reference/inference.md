@@ -692,7 +692,7 @@ The `localhost/sealab-tinker:dev` image contains the SDK (`images/tinker/Contain
 It starts from the `lower` stage of the base image with the Debian packages `ca-certificates` and `python3-venv`, a venv at `/opt/tinker` containing the packages from `images/tinker/requirements.txt` (tinker 0.43.0, tml-renderers 0.5.2, torch 2.15.0+cpu for CPU, and their dependencies, each with its hashes), and the base image binary layered above them.
 The build runs `pip install --require-hashes` and requires network access.
 The image sets `PATH`, `TINKER_BASE_URL=http://127.0.0.1:11813`, `TINKER_API_KEY=tml-sealab-placeholder`, and `TINKER_TELEMETRY=0`, and runs as user `1000:1000`.
-Because the base image's entry point is the proxy, the `tinker` kind serves the SDK when the realm has the service.
+Its entry point is `sealab proxy /s/tinker --`, which serves the SDK while the program of the task runs (`docs/reference/agents.md`, "The address of one service").
 Build the base image and its `lower` stage first (see `docs/reference/install.md`, "Install"), then run from the repository root:
 
 ```
@@ -707,9 +707,8 @@ sealab realm new R --bind /s/tinker=/tinker --image tinker
 sealab task run -i --realm R tinker -- python3 - < program.py
 ```
 
-The entry point is `sealab-proxy --` without `--require tinker`.
-In a realm without a service at `/s/tinker`, the SDK gets a refused connection at `127.0.0.1:11813` and no message naming the missing bind.
-Running `sealab-proxy --require tinker -- python3 - < program.py` fails at startup instead, with a line naming `/s/tinker`.
+In a realm without a service at `/s/tinker`, the task fails before the program starts, with a line naming `/s/tinker`.
+The entry point names the path, so `SEALAB_PROXY_TINKER_SERVICE` does not choose another one.
 
 The image is 1.2 GB, mostly torch.
 

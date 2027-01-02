@@ -185,7 +185,7 @@ func TestTheContainerWithTethersIsWhatSealabTetherNeeds(t *testing.T) {
 		}
 	})
 	t.Run("the processes are the task's own", func(t *testing.T) {
-		if got := one(t, "pid1"); got != "sh" {
+		if got := one(t, "pid1"); got != "podman-init" {
 			t.Errorf("pid 1 is %q", got)
 		}
 	})
@@ -262,7 +262,8 @@ func TestAStopOfATaskWithTethersLeavesNothing(t *testing.T) {
 		if !stopTask(t, e.h, "/", stopped) {
 			t.Fatalf("the stop of %s is not done", stopped)
 		}
-		wantStatus(t, e.waitState(t, id, StateStopped, 30*time.Second), StateStopped, 137)
+		// sleep has no handler for SIGTERM, which podman's init passes on.
+		wantStatus(t, e.waitState(t, id, StateStopped, 30*time.Second), StateStopped, 143)
 		if log := e.logAfterAWhile(t, id); strings.Contains(log, tetherEnded) {
 			t.Errorf("of the realm %v: the log is %q", ofRealm, log)
 		}

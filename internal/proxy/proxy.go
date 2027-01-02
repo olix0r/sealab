@@ -1,8 +1,8 @@
-// Package proxy is the entry wrapper of a task's container, for the programs
-// that need a provider's address. It serves a local address for each kind of
+// Package proxy is the wrapper of a program of a task that needs a provider's
+// address. It serves a local address for each kind of
 // provider that the realm holds, and maps each call to a call of the realm's
-// name on the realm socket. Then it runs one command as a child, stays the
-// container's first process, and exits with the command's status.
+// name on the realm socket. Then it runs one command as a child, and exits with
+// the command's status.
 // docs/epochs/2026-11-20-cornelius.md, "Decisions", "A model call", gives the
 // rule of the mapping. The package knows no program that it serves: a Kind
 // holds the facts of one provider, with the provider's own handler of its
@@ -10,8 +10,8 @@
 // kind. A further kind is one entry of Kinds. It needs a handler of its own only
 // when its wire is no call of a method and a path that a Call states.
 //
-// A program that is not the entry point serves addresses for the program that it
-// runs: "sealab proxy" the fixed ones, and a front addresses of its own. See
+// "sealab proxy" and the fronts serve addresses for the program that they run
+// too: "sealab proxy" the fixed ones, and a front addresses of its own. See
 // Local and Await.
 package proxy
 
@@ -1047,12 +1047,7 @@ func Run(ctx context.Context, c Config) (int, error) {
 	return status, nil
 }
 
-// certVariables name a file of certificate authorities to the programs that
-// read them: SSL_CERT_FILE to Go and to OpenSSL, and GIT_SSL_CAINFO to git,
-// which in Debian uses GnuTLS and reads no SSL_CERT_FILE.
-var certVariables = []string{"SSL_CERT_FILE", "GIT_SSL_CAINFO"}
-
-// pointAtCerts returns env, never nil, with each of certVariables naming the
+// pointAtCerts returns env, never nil, with each of runner.CertVariables naming the
 // file at path, when the file is there. A variable that env holds stays as it
 // is, also an empty one: the image or the task set it.
 func pointAtCerts(env []string, path string) []string {
@@ -1060,7 +1055,7 @@ func pointAtCerts(env []string, path string) []string {
 	if _, err := os.Stat(path); err != nil {
 		return env
 	}
-	for _, name := range certVariables {
+	for _, name := range runner.CertVariables {
 		if !slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, name+"=") }) {
 			env = append(env, name+"="+path)
 		}

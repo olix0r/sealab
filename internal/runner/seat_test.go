@@ -32,7 +32,7 @@ func seatCommand(r *Runner, out string) Command {
 			"--network=none", "--pull=never", "--log-driver=passthrough",
 			"--read-only", "--read-only-tmpfs=true", "--image-volume=ignore",
 			"--no-healthcheck",
-			"--systemd=false", "--passwd=false",
+			"--systemd=false", "--init", "--passwd=false",
 			"--cap-drop=all", "--security-opt=no-new-privileges",
 			"--security-opt=seccomp=" + filepath.Join(out, "seccomp.json"),
 			"--label=io.containers.capabilities=",

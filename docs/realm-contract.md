@@ -59,7 +59,7 @@ The format of a body, the format of an answer and a service's errors are that se
 - A task's container mounts its directory, read-only, at `/run/sealab`. The socket is then at `/run/sealab/sealab.sock`.
   A task that its caller starts with `serve` also has the directory `serve` of its own directory, read-write, at `/run/sealab/serve`, and no other task has it.
   The directory `serve` must be a directory, and no link, in the task's own directory; the Runner refuses a start otherwise.
-- On a host whose Runner has the flag `--sealab-image`, a task also has the image `sealab` at `/run/sealab-bin`, read-only, and the proxy there starts its command (`docs/reference/images.md`).
+- On a host whose Runner has the flag `--sealab-image`, a task also has the image `sealab` at `/run/sealab-bin`, read-only, with its programs on the `PATH` (`docs/reference/images.md`).
   There, a `Run` or a `Spawn` with no `args` of an image that names no command, and one of an image that runs as root with a malformed label `devcontainer.metadata`, get `invalid_argument`.
 - A task with a network or with tethers also has the host's bundle of certificate authorities, one file, read-only, at `/run/sealab-certs/ca-certificates.crt`, unless the Runner turns this off or the host has no such file at the start.
   A task with neither has nothing there (`docs/reference/images.md`, "The certificates of the host").
@@ -521,8 +521,7 @@ A word has the form of an image's word, and the rules on a missing word, on the 
 - A podman bridge joins every task on it: two realms that hold the same bridge reach each other, outside the Linker.
   With `pasta`, each task has a network of its own.
 - A task with a network has the host's bundle of certificate authorities at `/run/sealab-certs/ca-certificates.crt`, and so has a task with tethers, on a host that gives it ("The socket").
-  `sealab-proxy` points `SSL_CERT_FILE` and `GIT_SSL_CAINFO` at it, and keeps each of the two that the image or the task sets.
-  A container without the proxy has the file and no variable (`docs/reference/images.md`, "The certificates of the host").
+  The Runner points `SSL_CERT_FILE` and `GIT_SSL_CAINFO` at it, and keeps each of the two that the image, the realm or the task sets (`docs/reference/images.md`, "The certificates of the host").
 - `Show` and `List` of `/sys/realm` and `/sys/service/List` give a realm's networks in the member `networks`, sorted by word, each with `network`, the word, and `source`, the host's source.
   `Show`, `List` and `Wait` of `/sys/task`, and `ShowDaemon` and `ListDaemons`, give the word in `network`, absent for none.
 
@@ -1150,7 +1149,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - Its socket and its directory go at its end, and it can make and run nothing more.
 - Each task that it ran with no realm named ends with it, as `stopped` when it still ran, and stays.
 - A realm that it made, and a task that it ran in a named realm, stay: each belongs to its realm, and not to the task.
-- The exit status is always shown when the task has one: 0 for `exited`; the task's own status for `failed`, such as 137 when the kernel killed it at the memory limit; and for `stopped` the status with which it ended. A stop sends SIGTERM, and SIGKILL 10 seconds later, so that status is 143 or another of the task's own when the task ended on SIGTERM, and 137 when SIGKILL ended it. With the image `sealab`, the program gets the image's `STOPSIGNAL` in place of SIGTERM (`docs/reference/images.md`, "What runs").
+- The exit status is always shown when the task has one: 0 for `exited`; the task's own status for `failed`, such as 137 when the kernel killed it at the memory limit; and for `stopped` the status with which it ended. A stop sends SIGTERM, and SIGKILL 10 seconds later, so that status is 143 or another of the task's own when the task ended on SIGTERM, and 137 when SIGKILL ended it. An image that names a `STOPSIGNAL` gets that signal in place of SIGTERM (`docs/reference/images.md`, "What runs").
   A task that a stop ended before it ran, and a task that a signal ended with no status, have none.
 - The reason of an end is `self` when the task ended by itself, `stopped` when a stop ended it, `tether` when the program that carried the task's streams failed or never ran, or when the network of the task ended while it ran, and `lost` when the host no longer holds the task ("A reboot"). The first of the Runner's event of the end and an answer about the task decides the state, the status and the reason, and none of them changes after, until the Runner loses the task: see "A reboot".
 - A task is one unit, attached or detached, with tethers or with none, whose main process is `sealab-tether` in the place of podman's monitor: it carries both streams, holds the task's network when the task has tethers, and ends with the task's status after the last byte.

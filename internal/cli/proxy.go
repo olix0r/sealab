@@ -20,21 +20,21 @@ import (
 var proxyUsage = `usage: ` + proxy.Name + ` [--require KIND]... [--stop-signal NAME] [--] COMMAND [ARG]...
 
 Runs COMMAND in a task, with the addresses of the providers that the realm
-holds. This is the entry point of an image that runs a program which needs
-a provider's address: the image's own ENV lines give the program that address.
+holds, for a program which needs a provider's address: the ENV lines of its
+image give the program that address. The Runner puts no proxy in front of a
+task: the entry point of an image names the proxy, or a command does.
 A front serves an address of its own, and gives its harness that one.
 
-The proxy stays the container's first process. It runs COMMAND as a child with
-the standard input, output and error of the task and the proxy's own
-environment, as it is. It passes TERM, INT, QUIT, HUP, USR1, USR2, WINCH and
-the real-time signals from SIGRTMIN+1 on to COMMAND. TERM, INT and QUIT are
-stops: the proxy kills COMMAND 8 seconds after the first. The others start no
-wait, because they can ask for a reload. Before COMMAND starts, a stop ends the
-proxy, and the proxy drops the others. While COMMAND runs, the proxy reaps every
-process that COMMAND leaves. It ends when COMMAND ends. When COMMAND fails, the lines about
-calls that failed go to standard error. Each such line is for one code of
-sealab's own that the realm socket answered, and it comes once for each kind
-and code.
+The proxy runs COMMAND as a child with the standard input, output and error of
+the task and the proxy's own environment, as it is. It passes TERM, INT, QUIT,
+HUP, USR1, USR2, WINCH and the real-time signals from SIGRTMIN+1 on to COMMAND.
+TERM, INT and QUIT are stops: the proxy kills COMMAND 8 seconds after the first.
+The others start no wait, because they can ask for a reload. Before COMMAND
+starts, a stop ends the proxy, and the proxy drops the others. As the
+container's first process, the proxy reaps every process that COMMAND leaves.
+It ends when COMMAND ends. When COMMAND fails, the lines about calls that failed
+go to standard error. Each such line is for one code of sealab's own that the
+realm socket answered, and it comes once for each kind and code.
 
 At its start the proxy reads once what the realm holds at the path of each kind.
 It serves a local address for each kind of provider that the realm holds. The
@@ -60,8 +60,6 @@ kind:
                line, except when the realm holds no default path, and COMMAND
                runs either way.
 
-The entry point of the agent image requires no kind: a front that it runs
-serves the address that its harness needs.
 When the realm socket gives no answer and no kind is required, no kind is
 served, and COMMAND runs. An address that another proxy of the container serves
 already, for the same kind and the same path of the realm, is left as it is:

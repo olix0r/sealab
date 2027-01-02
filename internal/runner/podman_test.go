@@ -370,29 +370,16 @@ func isExit(err error, code int) bool {
 	return errors.As(err, &ee) && ee.ExitCode() == code
 }
 
-// waitChild waits until the process pid has a child.
-func waitChild(t *testing.T, pid int, within time.Duration) {
-	t.Helper()
-	deadline := time.Now().Add(within)
-	for {
-		b, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/task/" + strconv.Itoa(pid) + "/children")
-		if strings.TrimSpace(string(b)) != "" {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("process %d has no child after %v", pid, within)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-}
+// ignoresTerm is a command that prints "started" and then sleeps with SIGTERM
+// ignored, which a stop ends with SIGKILL after stopGrace.
+var ignoresTerm = []string{"sh", "-c", "trap '' TERM; echo started; exec sleep 300"}
 
-// A process that is pid 1 of its pid namespace ignores every signal for
-// which it has no handler, so a plain "sleep" ignores SIGTERM.
+// A stop ends a program that ignores SIGTERM with SIGKILL, after stopGrace.
 func TestAContainerThatIgnoresSIGTERMStopsWithinTheGracePeriodAndLeavesNothing(t *testing.T) {
 	t.Parallel()
 	e := testPodman(t)
 	id := e.newRun(t)
-	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sleep", "300"}})
+	e.start(t, StartInput{ID: id, Image: testImage, Args: ignoresTerm})
 	e.waitState(t, id, "running", 30*time.Second)
 	c := e.inspect(t, id)
 
@@ -408,11 +395,15 @@ func TestAContainerThatHandlesSIGTERMStopsAtOnceAndLeavesNothing(t *testing.T) {
 	t.Parallel()
 	e := testPodman(t)
 	id := e.newRun(t)
-	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", `trap "exit 0" TERM; sleep 300 & wait`}})
+	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", `trap "exit 0" TERM; sleep 300 & echo ready; wait`}})
 	e.waitState(t, id, "running", 30*time.Second)
 	c := e.inspect(t, id)
-	// The shell sets its trap before it starts sleep.
-	waitChild(t, c.PID, 10*time.Second)
+	// The shell sets its trap before it prints.
+	for deadline := time.Now().Add(10 * time.Second); string(e.outputOf(t, id)) != "ready\n"; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the task did not print")
+		}
+	}
 
 	took := e.stop(t, id)
 	t.Logf("Stop took %v", took)
@@ -592,7 +583,7 @@ func TestAStopLeavesOnlyWhatTheRunPrintedInItsOutput(t *testing.T) {
 	for _, outside := range []bool{false, true} {
 		id := e.newRun(t)
 		from := e.cursor(t)
-		e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", "echo started; exec sleep 300"}})
+		e.start(t, StartInput{ID: id, Image: testImage, Args: ignoresTerm})
 		e.waitState(t, id, "running", 30*time.Second)
 		deadline := time.Now().Add(10 * time.Second)
 		for string(e.outputOf(t, id)) != "started\n" && time.Now().Before(deadline) {
@@ -940,7 +931,7 @@ func TestAStopLeavesTheTaskStoppedAndReadableUntilARemove(t *testing.T) {
 	e := testPodman(t)
 	id := e.newRun(t)
 	from := e.cursor(t)
-	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", "echo started; exec sleep 300"}})
+	e.start(t, StartInput{ID: id, Image: testImage, Args: ignoresTerm})
 	e.waitState(t, id, "running", 30*time.Second)
 	c := e.inspect(t, id)
 	deadline := time.Now().Add(10 * time.Second)
@@ -1004,11 +995,11 @@ func TestAStopOfARealmEndsEveryRunBelowItAtOnceAndLeavesNothing(t *testing.T) {
 	t.Parallel()
 	e := testPodman(t)
 	a, b, c := e.newRun(t), e.newRun(t), e.newRun(t)
-	e.start(t, StartInput{ID: a, Image: testImage, Args: []string{"sleep", "300"}})
+	e.start(t, StartInput{ID: a, Image: testImage, Args: ignoresTerm})
 	e.waitState(t, a, "running", 30*time.Second)
-	e.startIn(t, "/"+a, StartInput{ID: b, Image: testImage, Args: []string{"sleep", "300"}})
+	e.startIn(t, "/"+a, StartInput{ID: b, Image: testImage, Args: ignoresTerm})
 	e.waitState(t, b, "running", 30*time.Second)
-	e.startIn(t, "/"+a+"/"+b, StartInput{ID: c, Image: testImage, Args: []string{"sleep", "300"}})
+	e.startIn(t, "/"+a+"/"+b, StartInput{ID: c, Image: testImage, Args: ignoresTerm})
 	e.waitState(t, c, "running", 30*time.Second)
 	containers := []container{e.inspect(t, a), e.inspect(t, b), e.inspect(t, c)}
 
@@ -1122,13 +1113,13 @@ func TestARunWhoseUserIsNotRootEndsAndStopsAsARunOfRootDoes(t *testing.T) {
 		// A stop of a task that ignores SIGTERM.
 		id = e.newRun(t)
 		from := e.cursor(t)
-		e.start(t, StartInput{ID: id, Image: c.image, Args: []string{"sleep", "300"}})
+		e.start(t, StartInput{ID: id, Image: c.image, Args: ignoresTerm})
 		e.waitState(t, id, "running", 30*time.Second)
 		ctr := e.inspect(t, id)
 		took := e.stop(t, id)
-		t.Logf("%s: the stop of sleep took %v", c.image, took)
+		t.Logf("%s: the stop took %v", c.image, took)
 		if limit := stopGrace + 3*time.Second; took > limit {
-			t.Errorf("%s: the stop of sleep took %v, more than %v", c.image, took, limit)
+			t.Errorf("%s: the stop took %v, more than %v", c.image, took, limit)
 		}
 		if ev, _ := e.waitEnd(t, from, id); ev.Reason != ReasonStopped || ev.State != StateStopped {
 			t.Errorf("%s: the end of a stopped run is %s", c.image, showEvents([]Event{ev}))

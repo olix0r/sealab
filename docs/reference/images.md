@@ -1,7 +1,7 @@
 # A task of an image of your own
 
 With the Runner's `--sealab-image` flag, a task runs any Linux image for the host's processor unchanged, except those noted in "What runs", "The user", and "The mount and the variables".
-The Runner mounts the `sealab` image read-only into each task, and the proxy in that mount starts the task image's program.
+The Runner mounts the `sealab` image read-only into each task, with its programs on the `PATH`.
 The task's image does not need any part of sealab.
 Without the flag, the image contains sealab itself, as `images/base` does.
 
@@ -51,17 +51,22 @@ The example removes that user so `agent` gets UID 1000, matching the base image'
 ## What runs
 
 The task runs the image's entry point followed by the arguments after `--`, or followed by the image's own command if you do not pass arguments.
-The mounted proxy runs as process 1 (PID 1) and starts that command (`docs/reference/agents.md`, "The proxy").
-If the first word of the entry point has the base name `sealab-proxy`, the task runs the mounted proxy instead and keeps the entry point's other words.
+No program of sealab stands in front of it.
+podman's `--init` is process 1 (PID 1) of every task, with and without the mount.
+It is `catatonit` of the host: it starts that command, passes each signal on to it, reaps every process that the task leaves, and ends with the command's status, or 128 plus the number of the signal that ended it.
+If the program is not found or cannot start, the task exits with status 1, and its log has a line such as `ERROR (catatonit:363): failed to exec pid1: No such file or directory`.
 If an image defines neither an entry point nor a command and you do not pass arguments, starting the task fails with `invalid_argument`: `the image names no command: give one after --`.
 
-The Runner passes the image's `STOPSIGNAL` to the proxy, and the proxy sends that signal to the program when the task stops.
+A stop sends the program the image's `STOPSIGNAL`, or SIGTERM when the image names none.
+A program with no handler for the signal ends at once.
+When the caller of an attached task leaves, `sealab-tether` sends SIGTERM, whatever the image names.
+
+If the first word of the entry point has the base name `sealab-proxy`, as in an image built for an earlier sealab, the task runs the mounted proxy in place of that word and keeps the entry point's other words (`docs/reference/agents.md`, "The proxy").
 
 An image whose program must run as PID 1, such as one using s6, does not run.
 Give it a different entry point.
 
-The proxy listens on `127.0.0.1:4318` in a realm with telemetry, and on `127.0.0.1:11811`, `11812`, and `11813` in a realm with the `openai`, `antigravity`, and `tinker` kinds.
-Programs in the image cannot listen on those addresses.
+A task has no address of a provider or of telemetry unless a program of it serves one: a harness front, `sealab-proxy`, or `sealab proxy` (`docs/reference/agents.md`, "The proxy").
 
 ## The user
 
@@ -114,9 +119,8 @@ A task with a network or tethers has the host's certificate authority (CA) bundl
 A task with neither a network nor tethers does not receive that file or the certificate environment variables.
 This applies with and without `--sealab-image`.
 
-When that file exists, `sealab-proxy` sets `SSL_CERT_FILE` (read by Go and OpenSSL) and `GIT_SSL_CAINFO` (read by git) for the program it starts.
-If the image or task already sets either variable, including to an empty value, `sealab-proxy` leaves it unchanged.
-A container that runs without the proxy has the file but does not get either variable.
+When a task has that file, the Runner sets `SSL_CERT_FILE` (read by Go and OpenSSL) and `GIT_SSL_CAINFO` (read by git) to its path.
+It sets neither where the task, the realm, or the image sets it, also to an empty value.
 
 The task then trusts the same CAs as its host, including a company's private CA, and can read that CA's name.
 A program that reads either variable uses the host's bundle instead of its default certificate file.

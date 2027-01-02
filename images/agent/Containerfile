@@ -1,7 +1,7 @@
 # The image of the agents: the files of the base image, with three harnesses,
 # Claude Code, the Codex CLI and the Antigravity CLI agy, the program of the
 # login of agy, sealab-agy-login, and the skill of Claude Code.
-# Its entry point is that of the base image, the proxy, so a task names the
+# It has no entry point, as the base image, so a task names the
 # program that it runs: `sealab task run agent -- claude 'TASK'` starts an
 # agent, and `sealab task run agent -- sh -c 'CMD'` runs a command
 # (docs/reference/agents.md, "The agent image").
@@ -149,4 +149,3 @@ COPY --from=sealab /usr/local/bin/sealab /usr/local/bin/sealab
 USER 0:0
 RUN CLAUDE_CONFIG_DIR=/etc/claude-code/.claude /usr/local/bin/sealab skill setup
 USER 1000:1000
-ENTRYPOINT ["/usr/local/bin/sealab-proxy", "--"]

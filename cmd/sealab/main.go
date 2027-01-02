@@ -1,7 +1,7 @@
 // Command sealab runs the Linker and the Runner, and calls the root realm.
 // Under the name git-remote-sealab, it is git's helper for a remote
 // sealab::NAME (docs/reference/git.md, "The git service"). Under the name sealab-proxy,
-// it is the entry wrapper of a task's container (docs/reference/agents.md, "The proxy").
+// it is the proxy of a program of a task (docs/reference/agents.md, "The proxy").
 // Under the name of a harness it is the front of that harness, and under the
 // name sealab-claude-inbox the command of a hook (docs/reference/agents.md,
 // "The fronts").

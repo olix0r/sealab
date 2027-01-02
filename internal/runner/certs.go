@@ -12,9 +12,32 @@ import (
 // distributions differ, and some pass a link, which checkImage refuses.
 const (
 	certsDir = "/run/sealab-certs"
-	// CAPath is where the proxy of a task looks for the bundle.
+	// CAPath is where a task has the bundle.
 	CAPath = certsDir + "/ca-certificates.crt"
 )
+
+// CertVariables name a file of certificate authorities to the programs that
+// read them: SSL_CERT_FILE to Go and to OpenSSL, and GIT_SSL_CAINFO to git,
+// which in Debian uses GnuTLS and reads no SSL_CERT_FILE.
+var CertVariables = []string{"SSL_CERT_FILE", "GIT_SSL_CAINFO"}
+
+// certOptions returns the options of podman that point a task with the bundle
+// at it: each of CertVariables that neither env, the task's own with its
+// realm's, nor image sets. A variable that is set and empty stays. image is nil
+// for a start whose image podman does not hold.
+func certOptions(env map[string]string, image *taskImage) []string {
+	var options []string
+	for _, name := range CertVariables {
+		_, set := env[name]
+		if !set && image != nil {
+			_, set = imageEnv(image.Env, name)
+		}
+		if !set {
+			options = append(options, "--env="+name+"="+CAPath)
+		}
+	}
+	return options
+}
 
 // caScript says "yes" for a file that the user of the Runner can read, at the
 // path of its argument, and "no" for anything else. It runs on the host: the

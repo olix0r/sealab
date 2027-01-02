@@ -304,5 +304,5 @@ All `realm` verbs except `apply`, along with the `task`, `daemon`, and `volume` 
 
 `sealab runner` and `sealab linker` run the system's own parts in their units (see `docs/reference/install.md`, "Install").
 `sealab linker --check` does not start anything; it reports whether the Linker can start (see `docs/reference/host.md`, "The records of the Linker").
-When invoked as `sealab-proxy`, the binary acts as an image's entry wrapper (see `docs/reference/agents.md`, "The proxy").
+When invoked as `sealab-proxy`, the binary acts as the proxy of a program that needs a provider's address (see `docs/reference/agents.md`, "The proxy").
 `sealab --help` and the `sealab skill` guide do not name the runner commands or `sealab-proxy`, except in the upgrade steps and `CHANGES.md` entries that the guide prints.

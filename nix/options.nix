@@ -141,8 +141,8 @@ in
       description = ''
         Whether the Runner has the flag `--sealab-image` with the image of
         `image`, `localhost/sealab:dev`. Each task then gets that image at
-        `/run/sealab-bin`, and the proxy there starts the program of the
-        task's own image, which needs no part of sealab.
+        `/run/sealab-bin`, with its programs on the `PATH`, and the task's
+        own image needs no part of sealab.
       '';
     };
 

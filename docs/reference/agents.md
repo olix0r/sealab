@@ -44,7 +44,7 @@ In a task with no device, or with only `/dev/kvm`, the root filesystem is read-o
 See `docs/realm-contract.md`, "The socket", for where a task can write.
 A task has no capabilities and cannot gain any, so setuid files such as `su` or `passwd` grant no extra privileges.
 The image does not contain credentials or host settings.
-Its entry point is `["/usr/local/bin/sealab-proxy", "--"]`, so everything after `--` in `sealab task run IMAGE -- ...` is always treated as a command.
+It has no entry point and no command, so everything after `--` in `sealab task run IMAGE -- ...` is the command, and a task that names none is refused.
 
 `images/agent/Containerfile` builds `localhost/sealab-agent:dev` from `ARG BASE=localhost/sealab-base-lower:dev` using the binary from `ARG SEALAB=localhost/sealab-base:dev` (see "The agent image").
 The image includes three harnesses (Claude Code, the Codex CLI, and the Antigravity CLI `agy`), links to `sealab` under their names, and the `sealab` skill at `/etc/claude-code/.claude/skills/sealab/SKILL.md`, the managed place of Claude Code, which `sealab skill setup` writes during the build (see "The guide and the skill").
@@ -209,10 +209,10 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
 `images/agent/Containerfile` builds one image for three harnesses: Claude Code, the Codex CLI, and the Antigravity CLI `agy`.
 The image does not include harness settings: each front sets its own, as listed in that harness's section.
 
-The image inherits the base image's entry point, so each task names the program it runs.
+The image has no entry point, as the base image, so each task names the program it runs.
 `sealab task run agent -- claude 'TASK'` starts an agent (with `codex` or `agy` in place of `claude`), and `sealab task run agent -- sh -c 'CMD'` runs a command.
 The image has no per-harness tags.
-If a task's first argument is not a program, the proxy exits with status 127 and prints one line stating that a task's first argument names the program it runs.
+If a task's first argument is not a program, the task exits with status 1, with the line of podman's init (`docs/reference/images.md`, "What runs").
 
 `claude`, `codex`, `agy`, and `sealab-claude-inbox` in `/usr/local/bin` are links to `sealab` (see "The fronts").
 Each vendor's program is at `/usr/local/libexec/sealab/NAME`, and none is on the path.
@@ -224,7 +224,7 @@ The SHA-256 digest of the Codex package is a build argument with no default.
 The release of `agy` is 1.6.1, verified by the SHA-512 digest of each archive in the Containerfile.
 The same image handles renewing the `agy` login (see `docs/reference/inference.md`, "The Antigravity service").
 The image includes public certificate authorities as of the day the base image was built.
-A task with a network or tethers also gets the host's certificates (unless the host provides none), and the proxy points `SSL_CERT_FILE` and `GIT_SSL_CAINFO` at them (`docs/reference/images.md`, "The certificates of the host").
+A task with a network or tethers also gets the host's certificates (unless the host provides none), and the Runner points `SSL_CERT_FILE` and `GIT_SSL_CAINFO` at them (`docs/reference/images.md`, "The certificates of the host").
 A host container that speaks TLS directly to a server, such as the login container, mounts the host's certificate bundle read-only so that it follows host updates.
 
 ## The fronts
@@ -279,7 +279,7 @@ When given a task, a front performs these steps in order:
 4. It starts the harness headless with sealab's flags and system prompt, using `/dev/null` as standard input.
 
 The `claude` and `agy` fronts remain the parent of the harness.
-Because a proxy that is PID 1 exits when its child exits (ending the container and every process in it), a filter beside the harness could exit before writing the final message.
+Because a task ends when its first program exits (ending the container and every process in it), a filter beside the harness could be ended before writing the final message.
 The front reads the harness's events itself until every process holding the harness's standard output has closed it.
 It writes one line per step to standard error and only the final message to standard output.
 It passes signals on to the harness, as "The addresses of a front" says, and exits with the harness's status, or 128 plus the number of the signal that ended it.
@@ -311,6 +311,7 @@ The front sets each of these variables only where the environment has none.
 A harness that a harness starts so inherits the addresses that its environment names, and has them only while the outer front runs.
 When the outer front ends first, as with a harness that was left in the background, the calls of the inner one to these addresses fail.
 An inner `codex` keeps the address of its model, because the address is in its arguments.
+A front that `sealab proxy PATH` runs takes the path of its model from its variable and not from PATH, so `SEALAB_PROXY_ANTHROPIC_SERVICE=PATH claude` chooses the service of Claude Code's model.
 A `claude` that the shell of a `claude` starts inherits no address of OTLP, and so names its own.
 A caller gives an inner harness an address of its own by taking the variable away, as `env -u ANTHROPIC_UNIX_SOCKET claude TASK` does.
 A front that is stopped, as by Ctrl-Z, answers no call at its addresses until it goes on, so each program that uses them waits.
@@ -320,6 +321,7 @@ With other arguments, the front prints that line and starts the program all the 
 A front that serves no address of its kind names the kind's fixed address (see "The proxy") in the variable, and gives Codex no setting.
 
 A front that serves an address remains the parent of the harness until the harness ends, and then removes its addresses.
+A front that SIGKILL ends leaves its socket on the task's own tmpfs, and the next front serves its own.
 A front that serves none, and has no events to read, replaces itself with the vendor's program.
 A front that remains the parent keeps the harness in its own process group, so the terminal's foreground group holds both.
 It passes TERM, HUP, USR1, USR2, and the real-time signals from `SIGRTMIN+1` on to the harness, and also INT, QUIT, and WINCH when it is not in the foreground of a terminal.
@@ -328,7 +330,7 @@ The front catches TSTP, TTIN, and TTOU and does not pass them on, because the te
 After the harness ended, it ignores TTIN and TTOU, so that its last lines reach a terminal with `tostop` from the background.
 It starts no timer that kills the harness.
 When the harness stops on a terminal, by Ctrl-Z or by its own act, the front stops itself with `SIGSTOP`, and it continues the harness when it goes on.
-As PID 1, it reaps every process that the harness leaves.
+In a task, podman's init reaps every process that the harness leaves.
 With arguments that are no task, a harness that INT, TERM, HUP, or KILL ended ends the front by the same signal, unless the front is PID 1, and any other end gives the front the same status, or 128 plus the number of the signal.
 When the harness fails, the lines about calls that failed go to standard error, as those of `sealab-proxy` do.
 
@@ -473,7 +475,7 @@ A maker can change `ANTHROPIC_MODEL` or `CLAUDE_CODE_MAX_RETRIES` with `--env` o
 The front rejects any `CLAUDE_CODE_MAX_RETRIES` value that is not a whole number from 0 to 99 with no leading zero.
 Against the stand-in, writes by the harness under its home fail with no message, and the harness still answers.
 A tool's write there fails with `Read-only file system`, and the model reads that line.
-The proxy does not remove any variable and sets only `SSL_CERT_FILE` and `GIT_SSL_CAINFO`, in tasks that have the host's certificates (`docs/reference/images.md`, "The certificates of the host").
+sealab removes no variable, and the Runner sets `SSL_CERT_FILE` and `GIT_SSL_CAINFO` in tasks that have the host's certificates (`docs/reference/images.md`, "The certificates of the host").
 The harness refuses a Bash command that starts with a long `sleep` (such as `sleep 25; echo done`), and the model receives a tool error.
 
 A maker keeps Claude Code session records in a volume by setting `--env CLAUDE_CONFIG_DIR=DIR` on `sealab realm new` or `sealab task run`, where `DIR` is a directory in that volume that the agent can write to.
@@ -782,7 +784,9 @@ It is not a command of `sealab`, and neither `sealab --help` nor the `sealab ski
 The fronts serve their own addresses ("The addresses of a front"), and `sealab proxy` serves the address of one service ("The address of one service").
 Run `sealab-proxy --help` for its own help.
 It wraps a container's entry point for programs that need a provider address: its code knows nothing about specific programs and does not reference any flag, variable, or path of a harness.
-With the Runner's `--sealab-image` flag, it serves as the entry point of every task (`docs/reference/images.md`).
+The Runner puts no proxy in front of a task: the entry point of an image names the proxy, or a command does.
+A program with no front that calls one of the addresses below runs under `sealab proxy PATH --` or `sealab-proxy --`.
+An image whose entry point is `sealab-proxy`, as one built for an earlier sealab, runs the proxy of the mount (`docs/reference/images.md`, "What runs").
 Omitting a command or giving an unknown kind is a usage error.
 
 A realm has a model's service at `/s/NAME`, such as `/s/messages`: the table below gives the default path of each kind.
@@ -896,8 +900,8 @@ A kind whose client does not send a warm-up has no warm-up path.
    A path the system cannot look up (such as one under an unreadable directory) counts as a command not found.
    When a command is not found, the line says that the first argument is not a program in the image and that a task's first argument names the program it runs.
    Because the command may actually be task text, each 126 or 127 error line includes at most its first 40 characters.
-   While the command runs, the proxy acts as the container's PID 1, reaps every process left by the command, and exits when the command ends.
-   Stopping `sleep 600` therefore ends the task immediately: the kernel delivers to PID 1 only signals that it handles, so a command must not replace the proxy.
+   The proxy exits when the command ends.
+   As a container's PID 1, it also reaps every process left by the command; in a task, podman's init is PID 1 and does that.
 
 Harnesses expect the provider's error format and misread sealab's `{"code","message"}` as a wrong model.
 When the realm socket returns a sealab error for a model call, the proxy returns an error in the provider's format with the same status, such as `not_found_error` for 404 and `api_error` for 503 for `anthropic`.

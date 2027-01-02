@@ -10,6 +10,29 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: a task runs with no proxy in front of it
+
+### New
+
+The Runner puts no `sealab-proxy` in front of a task.
+A task runs the entry point and the command of its image, with podman's `--init` as its process 1 and with the `STOPSIGNAL` of its image.
+A stop reaches the program of a task at once.
+An entry point whose first word has the base name `sealab-proxy` still runs the proxy, so an image that you built before works.
+The images `base` and `agent` have no entry point, and `tinker` starts its program with `sealab proxy /s/tinker -- COMMAND`.
+So a task of `tinker` needs the service at `/s/tinker`, and `SEALAB_PROXY_TINKER_SERVICE` does not choose another path for it.
+A task whose program is not found or cannot start ends with the status 1 and a line of `catatonit`, and not with 127 or 126.
+When the caller of an attached task leaves, the program gets SIGTERM, also where its image has another `STOPSIGNAL`.
+The Runner sets `SSL_CERT_FILE` and `GIT_SSL_CAINFO` to its file of certificates when the task has that file, each only where neither the task, the realm nor the image sets it.
+A command that Claude Code runs has no address for OTLP, since Claude Code removes the `OTEL_` variables: `sealab.span` needs none, and another exporter uses `sealab proxy /s/telemetry -- COMMAND`.
+An inner `claude` or `agy` loses its model when the outer front ends first.
+`sealab proxy PATH claude` does not choose the service of the model: `SEALAB_PROXY_ANTHROPIC_SERVICE=PATH claude` does.
+
+### Do
+
+A program with no front that called `127.0.0.1:4318`, `11811` to `11813` or `anthropic.sock` now needs `sealab proxy PATH -- COMMAND` to run it.
+Install, and build the images again.
+The host needs `catatonit`, which podman's `--init` runs.
+
 ## 2027-01-02: a change runs the tests near it before the merge
 
 ### New
