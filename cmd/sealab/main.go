@@ -19,7 +19,7 @@ import (
 
 func main() {
 	name := filepath.Base(os.Args[0])
-	if name == proxy.Name || name == "sealab" && len(os.Args) > 1 && os.Args[1] == "proxy" {
+	if name == proxy.Name || len(os.Args) > 1 && os.Args[1] == "proxy" {
 		proxy.UnblockStops()
 	}
 	switch {
