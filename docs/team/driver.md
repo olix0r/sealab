@@ -140,7 +140,10 @@ Where this file gives a name, a path or a number, this file holds.
    The call stays open until the result, so run it in the background, as a wait.
    A call that ends early does not stop the run: call again.
    `sealab service describe /s/gate/Check` says what the answer holds.
-   Read `result`, `failures`, and `covers.host` and `covers.no_nix`, which say what no run of the gate covered: the host must still run it.
+   Read `result`, `failures`, `machine`, `not_run` and `covers.host`.
+   `covers.host` has the checks that the host must still run.
+   `machine` says whether the machine part ran, and `not_run` counts the tests that did not run, or that skipped in each place that ran them.
+   `sealab service call /s/gate/Log commit=ID` names each of these tests with its reason: when the change needs one of them, the host must still run it.
    When `result` is `failed`, begin your report with the line "OPEN FINDINGS" and the failures.
    When your realm does not hold `/s/gate`, or the call gives an error, say so in your report, with what the gate did not run.
 
@@ -175,5 +178,5 @@ Your last message is the report, whole, and nothing else: the one who started yo
 - What each reviewer found, and what the worker did about it.
   With lenses, give the verdict of each lens in each round.
 - What no agent could test in a realm.
-- The result of the gate and the commit that it tested, or why there was no call, and what the host must still run: each entry of `covers.host`, and `covers.no_nix`.
+- The result of the gate and the commit that it tested, or why there was no call, and what the host must still run: each entry of `covers.host`, and each test that the change needs and that the gate did not run.
 - What else the text of your task asks of the report, above the change.

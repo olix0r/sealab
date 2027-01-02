@@ -25,7 +25,7 @@ On the host, while `sealab/merge` serves the gate, bind it in `sealab`:
     sealab realm bind sealab --bind /s/gate=./merge/gate/gate
 
 Then run `nix run .#work-env -- TRACK` for each track.
-Without that bind, the command cannot give the name to a track.
+Without that bind, also on a host that serves no gate, the command ends with status 1, and makes or changes no track.
 
 ### Going back
 

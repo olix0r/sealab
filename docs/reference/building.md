@@ -1080,7 +1080,7 @@ The host binds it in `sealab`, while `sealab/merge` serves the gate:
 sealab realm bind sealab --bind /s/gate=./merge/gate/gate
 ```
 
-Without that bind, the command cannot give the name to a track.
+Without that bind, also on a host that serves no gate, the command ends with status 1, and makes or changes no track.
 Each task of a track can call `/s/gate/Check` and `/s/gate/List`, so the driver of a team runs the tests that its realm cannot run (`docs/team/driver.md`).
 
 These commands on the host make the tethers, and give them to `sealab`:
