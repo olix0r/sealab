@@ -19,7 +19,7 @@ People read it, and the gate reads it from the commit that it tests (see `docs/r
 | Services whose tests the build with Nix runs | `cmd/sealab-svc-anthropic/` `cmd/sealab-svc-antigravity/` `cmd/sealab-svc-git/` `cmd/sealab-svc-items/` `cmd/sealab-svc-openai/` `cmd/sealab-svc-telemetry/` `internal/gitservice/` `internal/itemservice/` `internal/telemetry/` | `nix:svc-anthropic-image` `nix:svc-antigravity-image` `nix:svc-git-image` `nix:svc-items-image` `nix:svc-openai-image` `nix:svc-telemetry-image` | |
 | The version of a build | `internal/version/` | `./release` | |
 | Tether | `tether/` | `./internal/linker:^TestAnAskedRun` `./internal/runner` `./internal/host/install:^TestTheReferenceOfTheTether` `./service:^TestTheReferenceOfTheTether` `cargo:tether` `nix:sealab-tether` `nix:tethers` `nix:sealab-tether-two-machines` `nix:sealab-tether-host` `nix:sealab-tether-debug` | |
-| Bridge | `bridge/` | `./internal/linker:^TestACallCrossesABridge` `cargo:bridge` `nix:sealab-bridge` `nix:nixos` | `bridge/try.sh` |
+| Bridge | `bridge/` | `./internal/linker:^TestACallCrossesABridge` `cargo:bridge` `nix:sealab-bridge` `nix:tethers` `nix:nixos` | |
 | Versions of the Rust programs | `tether/Cargo.*` `bridge/Cargo.*` | `.` `cargo:tether` `cargo:bridge` | |
 | Units | `units/` | `.` `./internal/cli` `./internal/host/install` | |
 | Nix | `nix/` `flake.*` | `.` `./internal/cli` `./images/agent` `./ci/gate:^TestTheImageOf` `./ci/gate:^TestTheTableOfTheRepository$` `nix:switch` `nix:attrs-refused` `nix:fragments` `nix:runsc` `nix:work-env` `nix:dev-image` `nix:tethers` `nix:sealab-tether-two-machines` `nix:sealab-tether-host` `nix:nixos` `nix:profile` | |

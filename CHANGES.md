@@ -10,6 +10,13 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: a change of the bridge leaves no check for the host
+
+### New
+
+The check `tethers` of the flake runs `bridge/try.sh` in its machine: a bridge between two realms through two tethers, and an outage of the far end.
+The gate runs this check for each change of `bridge/`, so no change leaves a check to do by hand.
+
 ## 2027-01-02: the gate names the slow parts of a run
 
 ### New

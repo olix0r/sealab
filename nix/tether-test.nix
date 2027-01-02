@@ -3,7 +3,8 @@
 # admits to a daemon of a realm when the peer comes from outside the host.
 # `sealab-tether` has a test of its own for each source and each family; this
 # one holds that sealab gives `sealab-tether` the text, and that the firewall of the
-# machine stays the operator's.
+# machine stays the operator's. It also runs `bridge/try.sh` on the host: a bridge
+# between two realms through two tethers, and an outage of the far end.
 #
 # `nix build .#checks.x86_64-linux.tethers` runs it, and needs KVM.
 { self, pkgs }:
@@ -129,6 +130,16 @@ pkgs.testers.runNixOSTest {
     with subtest("a text that sealab-tether refuses is refused, with its path"):
         refused = sealab("realm bind --tether /bad='in tcp 8081 from any'", check=False)
         assert "/bad" in refused and "sealab-tether" in refused, refused
+
+    with subtest("a bridge through two tethers carries a call, and comes back after an outage"):
+        sealab("volume new bridge")
+        sealab("realm bind --tether /iroh-in='in udp 47842 from host' --tether /iroh-out='out udp to host:47842'")
+        sealab("realm new fill --image base --volume bridge:bridge")
+        sealab("task run -i --realm fill base -- sh -c 'cat > /vol/bridge/sealab-bridge && chmod 755 /vol/bridge/sealab-bridge' < ${packages.sealab-bridge}/bin/sealab-bridge")
+        sealab("realm remove fill")
+        said = host.succeed("su - sealab -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); sh ${../bridge/try.sh} bridge' 2>&1")
+        print(said)
+        assert said.rstrip().endswith("PASS"), said
 
     with subtest("after a boot, the daemon answers the same peer"):
         daemon("in tcp 8080 from 192.168.1.0/24")

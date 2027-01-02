@@ -236,6 +236,7 @@ The first build fetches the crates listed in `bridge/Cargo.lock`; once those cra
 The tests run both ends in one process over loopback, using Unix sockets in the temporary directory, and do not use any other network.
 The second command links the C library statically so the binary can run in an image with no library, such as the one built by `images/bridge/Containerfile`.
 `bridge/try.sh` runs an end-to-end test in a realm with two tethers (see the comment at the top of the script).
+The check `tethers` of the flake runs it in a machine, and so the gate runs it for each change of `bridge/`.
 When `SEALAB_TEST_BRIDGE` is set to the absolute path of the built binary, the `internal/linker` test that joins two Linkers with a bridge runs two instances of that binary over loopback.
 If the variable is unset, the test skips.
 
