@@ -3,11 +3,13 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -15,11 +17,14 @@ import (
 	"golang.org/x/sys/unix"
 
 	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
-	"tangled.org/olix0r.net/sealab/internal/find/findtest"
 	"tangled.org/olix0r.net/sealab/internal/front"
 	"tangled.org/olix0r.net/sealab/internal/gitservice"
 	"tangled.org/olix0r.net/sealab/internal/proxy"
+	"tangled.org/olix0r.net/sealab/service"
 )
+
+// otherName is a name of the binary that main does not know.
+const otherName = "sealab-other"
 
 // TestMain runs main when the test binary runs under one of the binary's
 // other names, as the binary sealab runs in an image under its links. A
@@ -30,7 +35,7 @@ func TestMain(m *testing.M) {
 	switch filepath.Base(os.Args[0]) {
 	case gitservice.HelperName, proxy.Name, "claude", "codex", "agy", front.HookName:
 		main()
-	case "sealab":
+	case otherName:
 		main()
 	case "blocked":
 		// The arguments run with the stops of a terminal blocked, as podman's
@@ -146,19 +151,57 @@ func TestUnderTheProxysNameTheBinaryRunsTheCommandAndExitsWithItsStatus(t *testi
 // program inherits that: Ctrl-Z would do nothing to a job below the proxy.
 // The shell reads its own mask: dash gives a program that it starts an empty one.
 func TestACommandOfAProxyHasNoBlockedStop(t *testing.T) {
-	realm := connecttest.New(t)
-	realm.Realm(&findtest.Stand{Layout: findtest.Paths})
-	for _, args := range [][]string{
-		{linked(t, proxy.Name), proxy.Name, "--"},
-		{linked(t, "sealab"), "sealab", "proxy", "/s/messages", "--"},
-	} {
-		cmd := exec.Command(linked(t, "blocked"), append(args, "sh", "-c", `echo $PPID; while read -r k v; do [ "$k" != SigBlk: ] || echo "$v"; done < /proc/$$/status`)...)
-		cmd.Env = []string{"PATH=/usr/bin:/bin", "SEALAB_SOCKET=" + realm.Socket}
-		out, err := cmd.CombinedOutput()
-		if want := fmt.Sprintf("%d\n0000000000000000\n", cmd.Process.Pid); err != nil || string(out) != want {
-			t.Errorf("%q: %v, %q, want %q", args[1:], err, out, want)
-		}
+	cmd := exec.Command(linked(t, "blocked"), linked(t, proxy.Name), proxy.Name, "--", "sh", "-c",
+		`echo $PPID; while read -r k v; do [ "$k" != SigBlk: ] || echo "$v"; done < /proc/$$/status`)
+	cmd.Env = proxyEnv()
+	out, err := cmd.Output()
+	if want := fmt.Sprintf("%d\n0000000000000000\n", cmd.Process.Pid); err != nil || string(out) != want {
+		t.Errorf("%v, %q, want %q", err, out, want)
 	}
+}
+
+// "sealab proxy" has none blocked itself when it first asks the realm, whatever
+// the name of the binary, and Go gives its command the mask that it started
+// with. The realm then holds no such service, so the run makes none of the fixed
+// addresses, which another program of the host can hold.
+func TestSealabProxyHasNoBlockedStop(t *testing.T) {
+	pid, mask := make(chan int, 1), make(chan string, 1)
+	var once sync.Once
+	realm := connecttest.New(t)
+	realm.Realm(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { mask <- blockedOf(<-pid) })
+		service.WriteError(w, service.Errorf(service.NotFound, "the stand-in holds no such name"))
+	}))
+	cmd := exec.Command(linked(t, "blocked"), linked(t, otherName), otherName, "proxy", "/s/messages", "--", "true")
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "SEALAB_SOCKET=" + realm.Socket}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid <- cmd.Process.Pid
+	cmd.Wait()
+	select {
+	case got := <-mask:
+		if got != "0000000000000000" {
+			t.Errorf("sealab proxy has the signals %s blocked", got)
+		}
+	default:
+		t.Error("sealab proxy did not ask the realm")
+	}
+}
+
+// blockedOf returns the blocked signals of the first thread of pid. Go blocks
+// every signal for a moment while it starts a thread, so a mask that is not
+// empty is read again for a while.
+func blockedOf(pid int) (mask string) {
+	for range 100 {
+		status, _ := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+		_, after, _ := strings.Cut(string(status), "SigBlk:\t")
+		if mask, _, _ = strings.Cut(after, "\n"); mask == "0000000000000000" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return mask
 }
 
 func TestTheProxyStaysTheParentOfItsCommand(t *testing.T) {
