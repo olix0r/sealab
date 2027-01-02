@@ -1119,8 +1119,10 @@ The command exits with status 3 if any difference remains, and lists each remain
 - While a task runs in `sealab/team/TRACK` or in a realm below it, the Linker refuses any change that removes something from the realm, leaving the realm unchanged.
 - While a task runs in any track, the Linker likewise refuses such a change of `sealab/team`.
 - While any track has something that the text of `sealab/team` removes, the Linker refuses the change of `sealab/team` even when no task is running.
-  The command changes `sealab/team` before the track, so the first run after such a removal always ends with status 3.
+  The command changes `sealab/team` before the track, so the first run after a change that only removes something ends with status 3.
   Run the command once for each track, and then once more for any one of them.
+  When the new text also adds something to `sealab/team` that the track takes, the refusal leaves out the addition too, and each run ends with status 1 and leaves the realm of the track as it was.
+  In that case, first add it on the host, for example with `sealab realm bind sealab/team --bind /NAME`, and then run the command once for each track and once more.
 - While a realm below `sealab/team/TRACK` has something that the text removes, such as the `agent` word or the `gomod` volume of an earlier team, the Linker refuses the change even when no task is running.
   The `work` and `review` realms from an earlier team are examples of this: after reading their reports, remove them with `sealab realm remove sealab/team/TRACK/work` and `sealab realm remove sealab/team/TRACK/review`.
 
