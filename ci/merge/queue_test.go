@@ -32,6 +32,18 @@ type standin struct {
 	answer func(n int, commit string, w http.ResponseWriter)
 	// hold, when not nil, holds each call until it closes.
 	hold chan struct{}
+	// list is the answer of List, and "" that of a gate that cannot say.
+	list string
+}
+
+// mainFails is a List of a gate whose newest whole run of main failed.
+const mainFails = `{"running":null,"main_failed":{"commit":"0123456789012345678901234567890123456789","at":"2027-01-01T10:00:00Z","failures":[{"package":"p","test":"TestBad"}]}}`
+
+// says sets the answer of List.
+func (s *standin) says(list string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.list = list
 }
 
 func pass(w http.ResponseWriter, commit string) {
@@ -42,6 +54,15 @@ func (s *standin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Commit string }
 	body, _ := io.ReadAll(r.Body)
 	json.Unmarshal(body, &in)
+	if r.URL.Path == "/List" {
+		s.mu.Lock()
+		list := s.list
+		s.mu.Unlock()
+		if list != "" {
+			io.WriteString(w, list)
+			return
+		}
+	}
 	if r.URL.Path != "/Check" || len(in.Commit) != 40 {
 		service.WriteError(w, service.Errorf(service.InvalidArgument, "%s %s", r.URL.Path, body))
 		return
@@ -500,7 +521,7 @@ func TestAGateThatCannotTellEndsTheTry(t *testing.T) {
 // The queue tells a run that broke from a gate that is away by the words of
 // the gate.
 func TestTheGateSaysThatARunBrokeInTheseWords(t *testing.T) {
-	src, err := os.ReadFile("../gate/gate.go")
+	src, err := os.ReadFile("../gate/lane.go")
 	if err != nil || !strings.Contains(string(src), `"`+brokeForm+`: %v"`) {
 		t.Errorf("ci/gate has no %q: %v", brokeForm, err)
 	}
@@ -1101,5 +1122,139 @@ exec %[2]s "$@"
 	}
 	if parents := h.in(h.remote, "log", "-1", "--format=%P", "main"); parents != other+" "+id {
 		t.Errorf("the parents: %s", parents)
+	}
+}
+
+// While the newest whole run of main failed, a branch keeps its place, and List
+// says why.
+func TestAMainThatFailsHoldsTheLine(t *testing.T) {
+	h := newHarness(t)
+	h.gate.says(mainFails)
+	id, main := h.diverged()
+	got := h.ask(mergeInput{Commit: id, Message: "x"})
+	await(t, "trouble", func() bool {
+		u := h.list().UnderWay
+		return u != nil && strings.Contains(u.Trouble, "TestBad")
+	})
+	time.Sleep(100 * time.Millisecond)
+	if u := h.list().UnderWay; u == nil || u.Commit != id || h.tip("main") != main || len(h.gate.calls()) != 0 {
+		t.Fatalf("%+v, main %s, ran %v", u, h.tip("main"), h.gate.calls())
+	}
+	h.gate.says(`{"tested":null}`)
+	if r := <-got; r.err != nil || r.a.Result != merged || r.a.Main != h.tip("main") {
+		t.Errorf("%+v", r)
+	}
+}
+
+// A main that fails during the run of a commit stops its push.
+func TestAMainThatFailsDuringTheRunStopsThePush(t *testing.T) {
+	h := newHarness(t)
+	id, main := h.diverged()
+	before := len(h.pushes())
+	h.gate.answer = func(_ int, commit string, w http.ResponseWriter) {
+		h.gate.says(mainFails)
+		pass(w, commit)
+	}
+	got := h.ask(mergeInput{Commit: id, Message: "x"})
+	await(t, "trouble", func() bool {
+		u := h.list().UnderWay
+		return u != nil && strings.Contains(u.Trouble, "TestBad")
+	})
+	if h.tip("main") != main || len(h.pushes()) != before {
+		t.Fatalf("main %s, the pushes %v", h.tip("main"), h.pushes())
+	}
+	h.gate.says("")
+	if r := <-got; r.err != nil || r.a.Result != merged || len(h.gate.calls()) != 1 {
+		t.Errorf("%+v, ran %v", r, h.gate.calls())
+	}
+}
+
+// A repair goes before a branch that waits for a main that fails, and lands.
+func TestARepairOfMainGoesFirstAndLands(t *testing.T) {
+	h := newHarness(t)
+	h.gate.says(mainFails)
+	id, _ := h.diverged()
+	other := h.commit("dev/y", map[string]string{"z.go": "package a\n"})
+	first := h.ask(mergeInput{Commit: id, Message: "x"})
+	await(t, "trouble", func() bool { u := h.list().UnderWay; return u != nil && u.Trouble != "" })
+	a := h.merge(mergeInput{Branch: "dev/y", Commit: other, Message: "repair", RepairsMain: true})
+	if a.Result != merged || a.Main != h.tip("main") || h.in(h.remote, "rev-list", "--count", "main", "--", "x.go") != "0" {
+		t.Errorf("%+v", a)
+	}
+	if u := h.list().UnderWay; u == nil || u.Commit != id {
+		t.Errorf("the branch lost its place: %+v", h.list())
+	}
+	h.gate.says("")
+	if r := <-first; r.err != nil || r.a.Result != merged {
+		t.Errorf("%+v", r)
+	}
+}
+
+// A repair does not wait for a run that is under way, and goes behind a repair
+// that came first. A second call with repairs_main moves a branch that waits.
+func TestTheOrderOfTheRepairs(t *testing.T) {
+	h := newHarness(t)
+	hold := make(chan struct{})
+	h.gate.hold = hold
+	var ids []string
+	h.commit("main", map[string]string{"m.go": "package a\n"})
+	for _, name := range []string{"a", "b", "c", "d"} {
+		ids = append(ids, h.commit("dev/"+name, map[string]string{name + "_.go": "package a\n"}))
+	}
+	var all []<-chan reply
+	ask := func(i int, repairs bool) {
+		all = append(all, h.ask(mergeInput{Commit: ids[i], Message: "x", RepairsMain: repairs}))
+	}
+	line := func() (got []string) {
+		l := h.list()
+		if l.UnderWay != nil {
+			got = append(got, l.UnderWay.Commit)
+		}
+		for _, p := range l.Waiting {
+			got = append(got, p.Commit)
+		}
+		return got
+	}
+	ask(0, false)
+	await(t, "call", func() bool { return len(h.gate.calls()) == 1 })
+	ask(1, false)
+	await(t, "line", func() bool { return len(line()) == 2 })
+	ask(2, true)
+	await(t, "the repair first", func() bool { return slices.Equal(line(), []string{ids[2], ids[0], ids[1]}) })
+	ask(3, false)
+	await(t, "line", func() bool { return len(line()) == 4 })
+	ask(3, true)
+	await(t, "the second repair", func() bool { return slices.Equal(line(), []string{ids[2], ids[3], ids[0], ids[1]}) })
+	close(hold)
+	for _, c := range all {
+		if r := <-c; r.err != nil || r.a.Result != merged {
+			t.Errorf("%+v", r)
+		}
+	}
+}
+
+// A full line takes a repair, and has a bound on the repairs too.
+func TestAFullLineTakesARepair(t *testing.T) {
+	h := newHarness(t)
+	h.gate.says(mainFails)
+	h.stop()
+	id := h.commit("dev/x", map[string]string{"x.go": "package a\n"})
+	for i := range maxLine {
+		h.q.st.Line = append(h.q.st.Line, &entry{Commit: fmt.Sprintf("%040x", i)})
+	}
+	in := mergeInput{Branch: "dev/x", Commit: id}
+	if _, _, err := h.q.enter(t.Context(), in); code(err) != service.Unavailable {
+		t.Errorf("a branch in a full line: %v", err)
+	}
+	in.RepairsMain = true
+	if c, _, err := h.q.enter(t.Context(), in); c == nil || err != nil || h.q.st.Line[0].Commit != id {
+		t.Errorf("a repair in a full line: %v, first %s", err, h.q.st.Line[0].Commit)
+	}
+	for _, e := range h.q.st.Line {
+		e.Repairs = true
+	}
+	in.Commit = h.commit("dev/y", map[string]string{"y.go": "package a\n"})
+	if _, _, err := h.q.enter(t.Context(), in); code(err) != service.Unavailable {
+		t.Errorf("a repair beside %d repairs: %v", len(h.q.st.Line), err)
 	}
 }

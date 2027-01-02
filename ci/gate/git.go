@@ -89,6 +89,16 @@ func (m *mirror) resolve(ctx context.Context, rev string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
+// holds says whether the history of rev has commit.
+func (m *mirror) holds(ctx context.Context, rev, commit string) (bool, error) {
+	_, err := git(ctx, "-C", m.dir, "merge-base", "--is-ancestor", commit, rev)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // commits gives the number of commits whose ids start with prefix.
 func (m *mirror) commits(ctx context.Context, prefix string) (int, error) {
 	out, err := git(ctx, "-C", m.dir, "rev-parse", "--disambiguate="+prefix)
