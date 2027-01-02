@@ -155,11 +155,14 @@ func TestASubtreeWithAHoleLeavesNoPartOfTheSetsBefore(t *testing.T) {
 // Each leaf below a chain runs a task, or a daemon, and one of them reaches the
 // bind that x adds or takes away: the one with the greatest id, so a refusal
 // asks of it last. A check that walks once for each realm until one reaches
-// allocates GBs in a tree that is larger still. The bound is on what a refused
-// call allocates beyond the call that is taken while no realm reaches. Once the
-// leaf with the least id reaches too, the refusal names that one.
+// allocates GBs in a tree that is larger still. The bound on the refused removal
+// is on what it allocates beyond the removal that is taken while no realm
+// reaches. No name or bind below /a leads to the bind that the add makes, and a
+// walk that still follows them allocates hundreds of MBs, as the taken add
+// does: the bound on the refused add is fixed. Once the leaf with the least id
+// reaches too, the refusal names that one.
 func TestARefusalBelowManyRealmsThatReachNothingCostsLittle(t *testing.T) {
-	const depth, leaves, most = 6, 60, 100 << 20
+	const depth, leaves, most, mostAdd = 6, 60, 100 << 20, 30 << 20
 	var mid binds
 	long := deepParts(29)
 	for i := range 124 {
@@ -196,12 +199,12 @@ func TestARefusalBelowManyRealmsThatReachNothingCostsLittle(t *testing.T) {
 					last, reaching = id, realm
 				}
 			}
-			added := costsWithin(t, d.l, d.root, add, mostBytes)
+			costs(t, d.l, d.root, add)
 			callOK(t, d.root, "/sys/realm/Bind", `{"realm":"x","unbind":{"bind":["/z/new"]}}`)
 			removed := costsWithin(t, d.l, d.root, remove, mostBytes)
 			callOK(t, d.root, "/sys/realm/Bind", `{"realm":"x","bind":{"/z/two":"/sys"}}`)
 			callOK(t, d.root, "/sys/realm/Bind", `{"realm":"`+reaching+`","bind":{"/r":"/z"}}`)
-			for body, bound := range map[string]uint64{add: added + most, remove: removed + most} {
+			for body, bound := range map[string]uint64{add: mostAdd, remove: removed + most} {
 				_, a := costsAnswer(t, d.l, d.root, body, http.StatusBadRequest, bound)
 				wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
 				if !strings.Contains(messageOf(a), " runs in the realm "+reaching+": ") {

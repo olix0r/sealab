@@ -329,6 +329,10 @@ func (p *proposal) changesAbove(s *heldSet) bool {
 // reports whether it did. was is the bind before the change, and is the one
 // after it; one of them is zero for a bind that the change adds or removes.
 //
+// A path that the change cannot alter takes no bind that changes, and hides
+// none of the binds that it takes. The walk leaves out each name and left side
+// that moved does not list: in a large tree that is most of them.
+//
 // It walks up from all of from at once, the deepest realm first, and keeps at
 // each realm one set: the paths that arrive there from the names of the realms
 // of from at or below it. The set grows with the binds on the way, and a list
@@ -364,9 +368,16 @@ func (p *proposal) takes(from []*heldSet, f func(s *heldSet, left string, was, i
 		for _, s := range sets {
 			arrive := at(s)
 			delete(arrived, s)
+			moved := p.moved(s)
+			alterable := func(path string) bool {
+				first, _, _ := strings.Cut(path, "/")
+				return moved[first]
+			}
 			if named[s] {
 				for _, name := range s.load().names {
-					arrive.at(strings.Split(name, "/")).add(&pathSet{in: true})
+					if alterable(name) {
+						arrive.at(strings.Split(name, "/")).add(&pathSet{in: true})
+					}
 				}
 			}
 			was := s.load().bound
@@ -377,7 +388,7 @@ func (p *proposal) takes(from []*heldSet, f func(s *heldSet, left string, was, i
 			// A bind with no right side is no bind.
 			var lefts []string
 			for left, b := range was {
-				if len(b.Right.Parts()) > 0 {
+				if len(b.Right.Parts()) > 0 && alterable(left) {
 					lefts = append(lefts, left)
 				}
 			}
