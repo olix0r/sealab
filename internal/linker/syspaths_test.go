@@ -415,7 +415,8 @@ func TestTheLinkerDoesNotStartOverAPathOfTheSystems(t *testing.T) {
 
 // For each service, a realm keeps the first maxReached paths that lead to it.
 // A path beyond them calls the service, and a realm below that holds the
-// service through such a path alone holds it for no check.
+// service through such a path alone holds it for no check, also when a shorter
+// bind of that realm gives the same name.
 func TestARealmKeepsTheFirstPathsThatLeadToOneService(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
@@ -442,6 +443,12 @@ func TestARealmKeepsTheFirstPathsThatLeadToOneService(t *testing.T) {
 	}
 	if got := reached(d); len(got) != 0 {
 		t.Errorf("d keeps %v, want none", got)
+	}
+	// The longer bind of e takes the path that its shorter bind gives first,
+	// and leads it to a path that b does not keep.
+	e := newNamed(t, root, `{"name":"m/b/e","bind":{"/w":"/s1","/w/a000":"/s3/a099"}}`)
+	if got := reached(e); len(got) != 99 || got[0] != "w/a001" {
+		t.Errorf("e keeps %d paths, from %q, want 99, from w/a001", len(got), got[0])
 	}
 	callOK(t, f.taskIn(t, "m/b/d"), "/t/List", `{}`)
 }

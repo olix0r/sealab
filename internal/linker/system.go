@@ -222,38 +222,41 @@ func (r *reach) stands(h *heldSet) bool {
 const maxReached = maxListed
 
 // leadingTo returns the keys of the paths of the realm of the tree that lead
-// to the service of sys at the key svc. It goes down from the root: a path of a
-// realm leads there when a bind of the realm puts it on a path of the realm
-// above that leads there, or on the local path of the root that does. Each path
-// is then resolved, so a longer bind that takes the path elsewhere drops it.
+// to the service of sys at the key svc. It goes down from the root, one step at
+// each realm: a path of a realm leads there when a bind of the realm puts it on
+// a path that the realm above keeps for svc, or on the local path of the root
+// that does, and no longer bind of the realm takes it. Do not resolve each path
+// from the root: many names of one set in each realm of a deep chain make that
+// hold l.mu for seconds.
 func (t upTree) leadingTo(svc string) []string {
 	way := systemWay(svc)
-	leads := func(depth int, key string) bool {
-		steps, _ := paths.Explain(t.root, t.ids[:depth], parsePath("/"+key))
-		if len(steps) == 0 {
-			return false
-		}
-		last := steps[len(steps)-1]
-		return last.Path.Local() && fromRoot(len(last.Realm), last.Bind) && strings.Join(last.Path.Parts(), "/") == way
-	}
 	var at []string
 	r := t.root
 	for depth := 0; ; depth++ {
 		var next []string
+		longest := longestLeft(r)
 		for left, b := range r.ByLeft {
 			if len(b.Right.Parts()) == 0 {
 				continue
 			}
 			from := at
-			if b.Right.Local() {
+			switch {
+			case b.Right.Local():
 				if !fromRoot(depth, b) {
 					continue
 				}
 				from = []string{way}
+			case b.Own:
+				// A bind that the realm made for itself has no realm that
+				// lends its given right side: it leads to nothing.
+				continue
 			}
 			right := strings.Join(b.Right.Parts(), "/")
 			for _, above := range from {
-				if key := left + strings.TrimPrefix(above, right); under(above, right) && leads(depth, key) {
+				if !under(above, right) {
+					continue
+				}
+				if key := left + strings.TrimPrefix(above, right); !takenBelow(r, left, key, longest) {
 					next = append(next, key)
 				}
 			}
@@ -267,6 +270,32 @@ func (t upTree) leadingTo(svc string) []string {
 		}
 		r = r.Realms[t.ids[depth]]
 	}
+}
+
+// longestLeft returns the length of the longest left side of a bind of r.
+func longestLeft(r *paths.Realm) int {
+	n := 0
+	for left := range r.ByLeft {
+		n = max(n, len(left))
+	}
+	return n
+}
+
+// takenBelow reports whether a bind of r with a left side below left takes the
+// path key, which is left or below it. longest is longestLeft(r). A path can be
+// far longer than each left side, and a lookup of each of its prefixes costs the
+// square of its length.
+func takenBelow(r *paths.Realm, left, key string, longest int) bool {
+	at := key
+	if len(at) > longest {
+		at = at[:strings.LastIndexByte(at[:longest+1], '/')]
+	}
+	for ; len(at) > len(left); at = at[:strings.LastIndexByte(at, '/')] {
+		if len(r.ByLeft[at].Right.Parts()) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // fromRoot reports whether the local right side of b, a bind of the realm at

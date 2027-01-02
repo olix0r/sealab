@@ -101,6 +101,21 @@ func (tree *costTree) build(t *testing.T) *daemonTest {
 // it holds l.mu longer than mostHold or allocates more than mostBytes.
 func costs(t *testing.T, l *Linker, c caller, body string) {
 	t.Helper()
+	costsWithin(t, l, c, body, mostBytes)
+}
+
+// costsWithin is costs with the most bytes that the call allocates. It returns
+// the bytes that the call allocated.
+func costsWithin(t *testing.T, l *Linker, c caller, body string, bytes uint64) uint64 {
+	t.Helper()
+	made, _ := costsAnswer(t, l, c, body, http.StatusOK, bytes)
+	return made
+}
+
+// costsAnswer is costsWithin for a Bind that must answer status. It returns the
+// answer too.
+func costsAnswer(t *testing.T, l *Linker, c caller, body string, status int, bytes uint64) (uint64, answer) {
+	t.Helper()
 	most := mostHold
 	if raceDetector {
 		most *= 10
@@ -134,9 +149,11 @@ func costs(t *testing.T, l *Linker, c caller, body string) {
 		}
 		answered <- a
 	}()
+	var got answer
 	select {
 	case a := <-answered:
-		if a.status != http.StatusOK {
+		got = a
+		if a.status != status {
 			t.Fatalf("%.60s: answer %d %s", body, a.status, a.body)
 		}
 		t.Logf("%.60s: the answer is %d bytes", body, len(a.body))
@@ -152,9 +169,10 @@ func costs(t *testing.T, l *Linker, c caller, body string) {
 	if held > most {
 		t.Errorf("%.60s held l.mu for %v, want at most %v", body, held, most)
 	}
-	if made > mostBytes {
-		t.Errorf("%.60s allocated %d MB, want at most %d", body, made>>20, mostBytes>>20)
+	if made > bytes {
+		t.Errorf("%.60s allocated %d MB, want at most %d", body, made>>20, bytes>>20)
 	}
+	return made, got
 }
 
 // each is the tree whose realms of the chain, and whose leaves, all have b.
@@ -230,7 +248,7 @@ func treeRenamedSets() *costTree {
 }
 
 // Trees as above that hold the volume service, so that the check of the volume
-// service resolves their paths.
+// service runs over their paths.
 func treeVolumeLongNames() *costTree {
 	var top, all binds
 	for i := range 127 {
@@ -499,7 +517,7 @@ func TestTheCostOfAChangeAboveALargeTreeWithASecret(t *testing.T) {
 }
 
 // Each of many realms below the chain is locked, and a task above them changes
-// the binds of the top of the chain, so the lock walks up from each. The realms
+// the binds of the top of the chain, so the lock walks up from them all. The realms
 // have binds below sets, and the lock asks of each whether the change puts it
 // below a server. In the last tree a locked realm takes the longer binds of the
 // chain alone, and the change moves the paths above them, so the lock asks of

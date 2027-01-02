@@ -10,6 +10,47 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: a `Bind` checks the volume service with one step at each realm
+
+### New
+
+A `Bind` no longer follows each path from the root to check the volume service.
+In a deep tree with many names of one set, that held the Linker's lock for many seconds.
+The `Bind` refuses the same calls with the same messages, but for a realm below one with more than 256 paths to one service of the system.
+Such a realm keeps the first 256.
+When a longer bind of a realm below leads a path beyond those, and a shorter bind of that realm gives the same name, the path no longer counts; without the shorter bind, it did not count before either.
+
+### Do
+
+Install.
+
+## 2027-01-02: a `Bind` checks the lock of all locked realms in one walk
+
+### New
+
+A `Bind` no longer walks the realms above once for each locked realm.
+In a tree with many locked realms, those walks held the Linker's lock for many seconds.
+The `Bind` refuses the same calls.
+A call that meets both a running task and the lock can now answer 403 for the lock, where it answered 400 for the task.
+
+### Do
+
+Install.
+
+## 2027-01-02: a `Bind` finds the running tasks that it waits for with less work
+
+### New
+
+A `Bind` that adds or removes a bind no longer lists each path to it to find the running tasks that it must wait for.
+In some large trees of realms, that list held the Linker's lock for many seconds and used gigabytes of memory.
+The `Bind` now also takes a change that it refused before, when a longer bind two or more realms above a task takes the task's path first, so the path does not reach the changed bind.
+It refuses the other calls.
+The message of such a refusal can name another task or daemon than before.
+
+### Do
+
+Install.
+
 ## 2027-01-02: Ctrl-Z stops a job below a front again
 
 ### New
