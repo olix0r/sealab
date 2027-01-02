@@ -43,7 +43,8 @@ Install.
 A `Bind` that adds or removes a bind no longer lists each path to it to find the running tasks that it must wait for.
 In some large trees of realms, that list held the Linker's lock for many seconds and used gigabytes of memory.
 The `Bind` now also takes a change that it refused before, when a longer bind two or more realms above a task takes the task's path first, so the path does not reach the changed bind.
-It refuses the other calls with the same messages.
+It refuses the other calls.
+The message of such a refusal can name another task than before.
 
 ### Do
 

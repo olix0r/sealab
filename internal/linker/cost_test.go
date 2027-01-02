@@ -108,6 +108,14 @@ func costs(t *testing.T, l *Linker, c caller, body string) {
 // the bytes that the call allocated.
 func costsWithin(t *testing.T, l *Linker, c caller, body string, bytes uint64) uint64 {
 	t.Helper()
+	made, _ := costsAnswer(t, l, c, body, http.StatusOK, bytes)
+	return made
+}
+
+// costsAnswer is costsWithin for a Bind that must answer status. It returns the
+// answer too.
+func costsAnswer(t *testing.T, l *Linker, c caller, body string, status int, bytes uint64) (uint64, answer) {
+	t.Helper()
 	most := mostHold
 	if raceDetector {
 		most *= 10
@@ -141,9 +149,11 @@ func costsWithin(t *testing.T, l *Linker, c caller, body string, bytes uint64) u
 		}
 		answered <- a
 	}()
+	var got answer
 	select {
 	case a := <-answered:
-		if a.status != http.StatusOK {
+		got = a
+		if a.status != status {
 			t.Fatalf("%.60s: answer %d %s", body, a.status, a.body)
 		}
 		t.Logf("%.60s: the answer is %d bytes", body, len(a.body))
@@ -162,7 +172,7 @@ func costsWithin(t *testing.T, l *Linker, c caller, body string, bytes uint64) u
 	if made > bytes {
 		t.Errorf("%.60s allocated %d MB, want at most %d", body, made>>20, bytes>>20)
 	}
-	return made
+	return made, got
 }
 
 // each is the tree whose realms of the chain, and whose leaves, all have b.
@@ -238,7 +248,7 @@ func treeRenamedSets() *costTree {
 }
 
 // Trees as above that hold the volume service, so that the check of the volume
-// service resolves their paths.
+// service runs over their paths.
 func treeVolumeLongNames() *costTree {
 	var top, all binds
 	for i := range 127 {

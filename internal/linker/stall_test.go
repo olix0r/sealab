@@ -149,3 +149,71 @@ func TestASubtreeWithAHoleLeavesNoPartOfTheSetsBefore(t *testing.T) {
 		t.Errorf("the node keeps %d parts after 10000 sets and %d after 10, want no more", many, few)
 	}
 }
+
+// Each leaf below a chain runs a task, or a daemon, and one of them reaches the
+// bind that x adds or takes away: the one with the greatest id, so a refusal
+// asks of it last. A check that walks once for each realm until one reaches
+// allocates GBs in a tree that is larger still. The bound is on what a refused
+// call allocates beyond the call that is taken while no realm reaches. Once the
+// leaf with the least id reaches too, the refusal names that one.
+func TestARefusalBelowManyRealmsThatReachNothingCostsLittle(t *testing.T) {
+	const depth, leaves, most = 6, 60, 100 << 20
+	var mid binds
+	long := deepParts(29)
+	for i := range 124 {
+		mid = append(mid, [2]string{fmt.Sprintf("/a%d%s", i, long), fmt.Sprintf("/g/b%d%s", i, long)})
+	}
+	mid = append(mid, [2]string{"/g", "/g"})
+	chain := append(mid[:len(mid):len(mid)], [2]string{"/z", "/z"})
+	const add, remove = `{"realm":"x","bind":{"/z/new":"/sys"}}`, `{"realm":"x","unbind":{"bind":["/z/two"]}}`
+	for _, what := range []string{"task", "daemon"} {
+		t.Run(what, func(t *testing.T) {
+			d := newDaemonTest(t, func(c *Config) { c.MaxRealms = 511 })
+			newNamed(t, d.root, `{"name":"e"}`)
+			newNamed(t, d.root, `{"name":"x","bind":{"/g":"./e","/z":"/sys","/z/two":"/sys"}}`)
+			name := "x"
+			for range depth {
+				name += "/d"
+				newNamed(t, d.root, `{"name":"`+name+`","bind":`+chain.String()+`}`)
+			}
+			var least, last, first, reaching string
+			for n := range leaves {
+				realm := fmt.Sprintf("%s/w%d", name, n)
+				newNamed(t, d.root, `{"name":"`+realm+`","bind":`+mid.String()+`}`)
+				var id string
+				if what == "task" {
+					id = spawnIn(t, d.root, `{"realm":"`+realm+`","image":"img"}`)
+				} else {
+					id = callOK(t, d.root, taskSvc+"/NewDaemon", `{"name":"n","realm":"`+realm+`","image":"img","args":["run"]}`)["id"].(string)
+					d.starts(n + 1)
+				}
+				if least == "" || id < least {
+					least, first = id, realm
+				}
+				if id > last {
+					last, reaching = id, realm
+				}
+			}
+			added := costsWithin(t, d.l, d.root, add, mostBytes)
+			callOK(t, d.root, "/sys/realm/Bind", `{"realm":"x","unbind":{"bind":["/z/new"]}}`)
+			removed := costsWithin(t, d.l, d.root, remove, mostBytes)
+			callOK(t, d.root, "/sys/realm/Bind", `{"realm":"x","bind":{"/z/two":"/sys"}}`)
+			callOK(t, d.root, "/sys/realm/Bind", `{"realm":"`+reaching+`","bind":{"/r":"/z"}}`)
+			for body, bound := range map[string]uint64{add: added + most, remove: removed + most} {
+				_, a := costsAnswer(t, d.l, d.root, body, http.StatusBadRequest, bound)
+				wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+				if !strings.Contains(messageOf(a), " runs in the realm "+reaching+": ") {
+					t.Errorf("the refusal is %s, want one that names the %s of %s", a.body, what, reaching)
+				}
+			}
+			callOK(t, d.root, "/sys/realm/Bind", `{"realm":"`+first+`","bind":{"/r":"/z"}}`)
+			for _, body := range []string{add, remove} {
+				a := mustCall(t, d.root, "POST", "/sys/realm/Bind", body)
+				wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+				if !strings.Contains(messageOf(a), " runs in the realm "+first+": ") {
+					t.Errorf("the refusal is %s, want one that names the %s of %s", a.body, what, first)
+				}
+			}
+		})
+	}
+}

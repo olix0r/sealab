@@ -591,7 +591,7 @@ func (l *Linker) planRoot(rec *record, in bindInput, read map[string]runner.Imag
 		return nil, err
 	}
 	delete(sets, nil)
-	if err := l.hindered(nil, nil, func(r *child) bool { return holdsChanged(r, old, next) }, "only a change that adds a word or a tether, or that changes one that the realm does not hold,"); err != nil {
+	if err := l.hindered(nil, nil, firstThat(func(r *child) bool { return holdsChanged(r, old, next) }), "only a change that adds a word or a tether, or that changes one that the realm does not hold,"); err != nil {
 		return nil, err
 	}
 	return sets, nil
@@ -873,7 +873,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		}
 		return ch, nil
 	}
-	if err := l.hindered(x, b, func(*child) bool { return true }, waitingChange); err != nil {
+	if err := l.hindered(x, b, firstThat(func(*child) bool { return true }), waitingChange); err != nil {
 		return change{}, err
 	}
 	if err := l.followBelow(x, b, &ch); err != nil {
@@ -969,15 +969,16 @@ func nestedIn(had map[string]paths.Bind, next boundNames) []string {
 	return out
 }
 
-// reachingLocked returns the report of whether a realm at or below x reaches a
-// path of binds, the left sides that a change adds to x or takes from it. A
-// realm reaches one when a path of it takes that bind on the way up, and takes
-// no longer bind of a realm between: see takes. x counts as one that reaches
-// them, and so does a realm that is being removed.
+// reachingLocked returns the search for the first of some realms at or below x
+// that reaches a path of binds, the left sides that a change adds to x or takes
+// from it: it returns the index of that realm, or -1. A realm reaches one when a
+// path of it takes that bind on the way up, and takes no longer bind of a realm
+// between: see takes. x counts as one that reaches them, and so does a realm
+// that is being removed.
 //
 // A realm reaches the change too when a path of it takes a bind that the change,
 // which makes the held sets next, puts below a server. The caller holds l.mu.
-func (l *Linker) reachingLocked(x *child, binds []string, next map[*child]*held) func(*child) bool {
+func (l *Linker) reachingLocked(x *child, binds []string, next map[*child]*held) func([]*child) int {
 	p := &proposal{l: l, changed: map[*heldSet]*held{}}
 	for c, h := range next {
 		p.changed[c.held] = h
@@ -995,36 +996,68 @@ func (l *Linker) reachingLocked(x *child, binds []string, next map[*child]*held)
 	for _, d := range l.realmsBelow(x) {
 		asked[d] = true
 	}
-	// hindered asks of a realm once for each task and daemon there. One walk
-	// from all realms that have a task answers for the realms that reach
-	// nothing, which can be all of them. A realm is asked for itself only
-	// when one of them reaches.
-	var some *bool
-	walked := map[*child]bool{}
-	return func(r *child) bool {
-		if !asked[r] {
+	// A walk from several realms reaches the change when a walk from one of
+	// them does. So one walk answers no for all of them, and halving finds the
+	// first that reaches with few walks. clear holds the realms that a walk
+	// answered no for.
+	clear := map[*child]bool{}
+	some := func(realms []*child) bool {
+		var from []*heldSet
+		for _, r := range realms {
+			if !clear[r] {
+				from = append(from, r.held)
+			}
+		}
+		if reaches(from...) {
 			return true
 		}
-		if some == nil {
-			var from []*heldSet
+		for _, r := range realms {
+			clear[r] = true
+		}
+		return false
+	}
+	walked := false
+	return func(realms []*child) int {
+		// A realm that is not asked counts, so the search ends before the
+		// first of them.
+		other := slices.IndexFunc(realms, func(r *child) bool { return !asked[r] })
+		if other >= 0 {
+			realms = realms[:other]
+		}
+		if len(realms) == 0 {
+			return other
+		}
+		// The first search walks once from all realms that have a task: most
+		// often none of them reaches, and no search then walks again.
+		if !walked {
+			walked = true
+			var all []*child
 			for _, d := range l.liveTasksLocked(x) {
 				if c := d.inRealm(); asked[c] {
-					from = append(from, c.held)
+					all = append(all, c)
 				}
 			}
-			out := reaches(from...)
-			some = &out
+			some(all)
 		}
-		if !*some {
-			return false
+		low, high := 0, len(realms)
+		for high-low > 1 {
+			if mid := (low + high) / 2; some(realms[low:mid]) {
+				high = mid
+			} else {
+				low = mid
+			}
 		}
-		out, ok := walked[r]
-		if !ok {
-			out = reaches(r.held)
-			walked[r] = out
+		if some(realms[low:high]) {
+			return low
 		}
-		return out
+		return other
 	}
+}
+
+// firstThat returns the search for the first of some realms that in takes: it
+// returns the index of that realm, or -1.
+func firstThat(in func(realm *child) bool) func([]*child) int {
+	return func(realms []*child) int { return slices.IndexFunc(realms, in) }
 }
 
 // merged returns a new map of old with each entry of in.
@@ -1166,39 +1199,59 @@ func (l *Linker) keptOwn(x *child) map[string]string {
 }
 
 // hindered returns the refusal of a change of the realm x, or of the root for a
-// nil x, while a task that runs or starts is in a realm at or below x that in
-// takes, or nil. The refusal names one of them: the
-// daemon with the least id, or the first of liveTasksLocked. b is the base of the
-// caller, and taken says which change does not wait. The caller holds l.mu.
-func (l *Linker) hindered(x, b *child, in func(realm *child) bool, taken string) error {
-	if d := l.daemonBelow(x, in); d != nil {
+// nil x, while a task that runs or starts is in a realm at or below x that the
+// change concerns, or nil: first returns the index of the first such realm of a
+// list, or -1. The refusal names one task: the daemon with the least id, or the
+// first of liveTasksLocked. b is the base of the caller, and taken says which
+// change does not wait. The caller holds l.mu.
+func (l *Linker) hindered(x, b *child, first func([]*child) int, taken string) error {
+	tasks := l.liveTasksLocked(x)
+	if d := l.daemonBelow(x, tasks, first); d != nil {
 		return service.Errorf(service.InvalidArgument, "the daemon %s runs in the realm %s: %s is taken while a task runs; stop the daemon with daemon stop", d.part, d.inRealm().nameFrom(b), taken)
 	}
-	for _, d := range l.liveTasksLocked(x) {
-		if !in(d.inRealm()) {
-			continue
-		}
-		var label string
-		if d.label != "" {
-			label = " (label " + d.label + ")"
-		}
-		return service.Errorf(service.InvalidArgument, "the task %s%s runs in the realm %s: %s is taken while a task runs", d.id, label, d.inRealm().nameFrom(b), taken)
+	realms := make([]*child, len(tasks))
+	for i, d := range tasks {
+		realms[i] = d.inRealm()
 	}
-	return nil
+	i := first(realms)
+	if i < 0 {
+		return nil
+	}
+	d := tasks[i]
+	var label string
+	if d.label != "" {
+		label = " (label " + d.label + ")"
+	}
+	return service.Errorf(service.InvalidArgument, "the task %s%s runs in the realm %s: %s is taken while a task runs", d.id, label, d.inRealm().nameFrom(b), taken)
 }
 
 // daemonBelow returns a daemon in the realm x, or in a realm below it, that is
-// not stopped, has a task that runs or starts, and whose realm in takes, the one
-// with the least id, or nil. A daemon that waits does not count: its next task
-// starts with the realm as it is then. The caller holds l.mu.
-func (l *Linker) daemonBelow(x *child, in func(realm *child) bool) *child {
-	var found *child
-	for _, d := range l.allLocked() {
-		if d.isDaemon() && !d.closing && !d.rec.Stopped && x.realmPath().Contains(d.path) && in(d.parent) && (found == nil || d.id < found.id) && len(l.liveTasksLocked(d)) > 0 {
-			found = d
+// not stopped, has one of tasks, the tasks at or below x that run or start, and
+// whose realm first finds: the one with the least id, or nil. A daemon that
+// waits does not count: its next task starts with the realm as it is then. The
+// caller holds l.mu.
+func (l *Linker) daemonBelow(x *child, tasks []*child, first func([]*child) int) *child {
+	busy := map[*child]bool{}
+	for _, c := range tasks {
+		for p := c.parent; p != nil; p = p.parent {
+			busy[p] = true
 		}
 	}
-	return found
+	var daemons []*child
+	for _, d := range l.allLocked() {
+		if d.isDaemon() && !d.closing && !d.rec.Stopped && busy[d] && x.realmPath().Contains(d.path) {
+			daemons = append(daemons, d)
+		}
+	}
+	slices.SortFunc(daemons, func(a, b *child) int { return strings.Compare(a.id, b.id) })
+	realms := make([]*child, len(daemons))
+	for i, d := range daemons {
+		realms[i] = d.parent
+	}
+	if i := first(realms); i >= 0 {
+		return daemons[i]
+	}
+	return nil
 }
 
 // followBelow resolves each realm below x again, parents first, against the
