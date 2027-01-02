@@ -10,8 +10,8 @@
 #
 # The certificate authorities are the building host's, at the path where Go reads
 # them. A daemon of a realm uses them as they were at the build. On a host whose
-# Runner has the flag --sealab-image and gives a bundle, it also uses the host's
-# bundle, which the proxy names in SSL_CERT_FILE.
+# Runner gives a bundle, it also uses the host's bundle, which the Runner names
+# in SSL_CERT_FILE.
 #
 # The image names no user, so the service runs as root of the container. In
 # rootless podman that root is the host user, which owns the key file, of

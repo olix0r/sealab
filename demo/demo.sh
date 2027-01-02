@@ -22,7 +22,7 @@
 # exits with status 1 if a check failed. A failed step of the set-up stops it
 # with status 2.
 #
-# Every model call goes through the proxy of the image of the agents, as a task of
+# Every model call goes through the front of the image of the agents, as a task of
 # that image. A call by hand is only one that the Linker answers by itself,
 # which never reaches the provider.
 #
@@ -76,7 +76,7 @@ VOL_main=demo.main VOL_team=demo.team
 SVC_IMAGE=demo-svc
 TETHER=/demo/provider
 # The agent's task of a model call. Every model call of the demo goes through
-# the proxy of the image of the agents: a call by hand sends no header anthropic-version, and
+# the front of the image of the agents: a call by hand sends no header anthropic-version, and
 # the provider refuses it. The stand-in's script demo/provider/ping.json plays
 # this task.
 PONG='demo: say pong'
@@ -197,7 +197,7 @@ end_of() {
   "$S" task wait --for 30s "$1" >/dev/null 2>&1
   "$S" task show "$1" --json 2>/dev/null | jq -r '"\(.state) \(.exit_code // "none") \(.reason // "none")"'
 }
-# pong NAME LABEL   runs the agent's task PONG through the proxy, as a task
+# pong NAME LABEL   runs the agent's task PONG through the front, as a task
 # of the realm with the label LABEL, and shows what it printed. PONG_J is the
 # journal's cursor and PONG_R the record's count of lines before it, and
 # PONG_ID the task's id.
@@ -808,8 +808,8 @@ eq "the command exits 0, and the same task, with no restart, ran its helper: bot
   "$(status_of bind6) $(end_of "$TW") $(end_of "$TWH")" "0 exited 0 self exited 0 self"
 pause
 
-note "A task of $R calls /s/messages, which it holds, through the proxy: a task of the image agent, which runs claude with the agent's task."
-note "The harness speaks the provider's format, and the proxy gives it the name /s/messages. A call by hand lacks what the provider requires, such as the header anthropic-version."
+note "A task of $R calls /s/messages, which it holds, through the front: a task of the image agent, which runs claude with the agent's task."
+note "The harness speaks the provider's format, and the front gives it the name /s/messages. A call by hand lacks what the provider requires, such as the header anthropic-version."
 pong pong6 pong
 TP6=$PONG_ID J6P=$PONG_J R6=$PONG_R
 eq "the agent's task ends with status 0$MARK" "$(status_of pong6) $(end_of "$TP6")" "0 exited 0 self"
@@ -1013,7 +1013,7 @@ cmd "sealab realm bind --bind /$SVC_team=./$SVC_main/main"
 "$S" realm bind --bind "/$SVC_team=./$SVC_main/main" || halt 2 "the root does not bind /$SVC_team"
 MADE_NAME_team=yes
 wait_for 15 listed "$SVC_team"
-note "The same realm's agent calls /s/messages again, through the proxy."
+note "The same realm's agent calls /s/messages again, through the front."
 pong swap9 swap
 eq "the agent's task ends with status 0$MARK" "$(status_of swap9) $(end_of "$PONG_ID")" "0 exited 0 self"
 check "the Linker's line of its connection: status 101, host_service=$SVC_team" pong_call
@@ -1052,7 +1052,7 @@ eq "the tasks that ended are there, as before" "$("$S" task list --realm "$R" --
 check "what the failed task printed on standard output is there, byte for byte" cmp -s "$T/fails10.before" "$T/fails10.after"
 check "what the failed task printed on standard error is there, byte for byte" cmp -s "$T/fails10.errbefore" "$T/fails10.errafter"
 eq "the task that lived across the restart still runs" "$(state_of "$TX")" running
-note "A new agent in the same realm calls /s/messages, through the proxy:"
+note "A new agent in the same realm calls /s/messages, through the front:"
 pong after10 after
 eq "after the restart, an agent runs in the realm, and its task ends with status 0$MARK" "$(status_of after10) $(end_of "$PONG_ID")" "0 exited 0 self"
 check "the new Linker's line of its connection: status 101, host_service=$SVC_team" pong_call

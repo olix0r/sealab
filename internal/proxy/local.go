@@ -35,8 +35,8 @@ type addressError struct{ error }
 
 func (addressError) Is(target error) bool { return target == ErrNoAddress }
 
-// Local says which addresses a program that is not the task's entry point, a
-// front or "sealab proxy", serves for the program that it runs. It serves them
+// Local says which addresses a front or "sealab proxy" serves for the program
+// that it runs. It serves them
 // with the handlers and the bounds of sealab-proxy, and another program of the
 // task knows them as a proxy's.
 type Local struct {

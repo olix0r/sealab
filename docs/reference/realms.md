@@ -427,7 +427,7 @@ Environment values are not secrets: other processes of the host user can read th
 sealab sets `TRACEPARENT` in each task to the trace of the ask or call that started the task (`docs/realm-contract.md`, "What the Linker does").
 A maker that puts a trace context in `TRACEPARENT` chooses the trace for every task in the realm.
 When the Runner uses `--sealab-image`, sealab also sets `PATH` and `PYTHONPATH`, prepending a sealab directory ahead of the value from the task, realm, or image (`docs/reference/images.md`, "The mount and the variables").
-With that flag, a task with a network or tethers also gets `SSL_CERT_FILE` and `GIT_SSL_CAINFO`, unless the image, realm, or task sets them (`docs/reference/images.md`, "The certificates of the host").
+A task with a network or tethers also gets `SSL_CERT_FILE` and `GIT_SSL_CAINFO`, unless the image, realm, or task sets them (`docs/reference/images.md`, "The certificates of the host").
 `sealab` and the `sealab` Python module send `TRACEPARENT` from their environment on every ask, keeping a traced program's calls in its trace.
 `sealab task show` prints the trace id on the `trace` line.
 `git-remote-sealab`, `sealab-proxy`, `sealab top`, and `sealab view` also send `TRACEPARENT` on every connection they ask for.
@@ -776,7 +776,7 @@ The Linker enforces a changed `--live` limit at the next start.
 A task cannot have a limit of its own: its realm's limits apply to it, so run a task that needs a tighter limit in a realm with that limit.
 For example, a task in a realm with `--memory 4G` has a 4 GiB limit, and every task has a memory limit above it because every realm directly below the root has one.
 If the kernel cannot reclaim enough memory to keep a realm within its limit, it may kill a process in the realm or below it.
-If the kernel kills a task's first process, the task fails, most often with exit status 137.
+If the kernel kills a task's program, the task fails, most often with exit status 137.
 Sometimes the kernel also kills another process in the realm, such as the podman process watching the task, causing the task to fail with no exit status.
 A task can be at most 16 levels below the root.
 No realm can be deeper than 15 levels.

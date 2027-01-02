@@ -369,7 +369,7 @@ func TestStartAsksOfTheImageAndRunsNoHealthCheck(t *testing.T) {
 		return append([]string{"/usr/bin/podman", "unshare", "/bin/sh", "-c", script, "sh", "/usr/bin/podman", "localhost/client:dev"}, args...)
 	}
 	want := [][]string{script(imageScript, "/run/sealab", "/run/sealab/serve", "/vol/src",
-		"/dev", "/dev/shm", "/dev/pts", "/dev/mqueue", "/proc", "/sys", "/tmp", "/var/tmp", "/run", "/run/secrets", "/run/.containerenv",
+		"/dev", "/dev/shm", "/dev/pts", "/dev/mqueue", "/proc", "/sys", "/tmp", "/var/tmp", "/run", "/run/secrets", "/run/.containerenv", "/run/podman-init",
 		"/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/srv")}
 	if !reflect.DeepEqual(f.imageAsks, want) {
 		t.Errorf("the Runner asked %q, want %q", f.imageAsks, want)

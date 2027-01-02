@@ -1,7 +1,7 @@
 # The image of a task that works on sealab's code in a realm: the base
 # image, with git, patch, jj, Go, a C compiler and sealab's modules.
 # A task has no network by default, so the image holds every module that "go build ./..." and
-# "go test" read. Its entry point is the base's: the arguments after -- are a
+# "go test" read. It has no entry point, as the base: the arguments after -- are a
 # command (docs/reference/agents.md, "The image for the work"). The image of an agent that
 # works on sealab is images/agent built on the stage lower of this one.
 #

@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -89,7 +88,7 @@ func standInRealm(t *testing.T) (dir string, calls func() map[string]string) {
 // TestTheBuiltImageRunsACommandAndEachAgent runs the programs of the image that
 // SEALAB_TEST_AGENT_IMAGE names, built from this tree by
 // images/agent/Containerfile, each with the arguments that a task gives after
-// "--", under the image's entry point, on a read-only root and with no network.
+// "--", on a read-only root and with no network.
 // It skips without the variable, so that it judges no image of an earlier
 // build, and without podman.
 func TestTheBuiltImageRunsACommandAndEachAgent(t *testing.T) {
@@ -109,8 +108,8 @@ func TestTheBuiltImageRunsACommandAndEachAgent(t *testing.T) {
 		t.Fatalf("podman image inspect: %v", err)
 	}
 	var entry []string
-	if err := json.Unmarshal(out, &entry); err != nil || !slices.Equal(entry, []string{"/usr/local/bin/sealab-proxy", "--"}) {
-		t.Errorf("the entry point of the image: %s", out)
+	if err := json.Unmarshal(out, &entry); err != nil || len(entry) != 0 {
+		t.Errorf("the image has the entry point %s, want none", out)
 	}
 	// run runs a task of the image with options of podman and the arguments
 	// after the image, and returns its standard output and what it wrote.

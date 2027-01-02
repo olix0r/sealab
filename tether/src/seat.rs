@@ -86,8 +86,7 @@ pub mod var {
 const NETWORK_WAIT: Duration = Duration::from_secs(5);
 
 /// How long a task has after the end of its client's connection, from the
-/// SIGTERM to the SIGKILL. Process 1 of a task ignores a SIGTERM that it has no
-/// handler for.
+/// SIGTERM to the SIGKILL. A program of a task can ignore SIGTERM.
 const LEFT_WAIT: Duration = Duration::from_secs(10);
 
 /// How long a full receiver has after the task, when a SIGTERM has come.

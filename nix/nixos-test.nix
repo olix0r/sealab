@@ -5,6 +5,7 @@
 #
 # - a boot makes the description, its unit says the build of the Linker, and
 #   the log of a task comes back from its file;
+# - podman finds the init that its flag `--init` gives a container;
 # - a switch is refused, and starts nothing again, when the new Linker cannot
 #   start on the host;
 # - telemetry, the third unit of the system, answers with a span of the Linker;
@@ -447,6 +448,11 @@ pkgs.testers.runNixOSTest {
             runs(first)
             before = ids()
             assert len(before) == 2, before
+
+        # Podman's flag --init needs an init of the host, which is catatonit.
+        with subtest(f"{account}: podman finds its init"):
+            first_process = machine.succeed(user("podman run --rm --init --pull=never --network=none --entrypoint= localhost/sealab-base:dev cat /proc/1/cmdline"))
+            assert first_process.startswith("/run/podman-init"), first_process
 
         with subtest(f"{account}: the telemetry service takes the span of a call"):
             # The root holds the two paths of the service, and the read

@@ -70,7 +70,7 @@ podman follows symbolic links in the image to reach those targets.
 Therefore, no component of the following paths can be a symbolic link in the image, regardless of where the link points:
 
 - the task's mounts: `/run/sealab`, `/run/sealab/serve`, each `/vol/NAME`, `/run/sealab-bin` (when the Runner runs with `--sealab-image`), and `/run/sealab-certs/ca-certificates.crt` (in a task that has the host's certificates);
-- podman's mounts: `/dev`, `/dev/shm`, `/dev/pts`, `/dev/mqueue`, `/proc`, `/sys`, `/tmp`, `/var/tmp`, `/run`, `/run/secrets`, `/run/.containerenv`, `/etc/hosts`, `/etc/hostname`, and `/etc/resolv.conf`;
+- podman's mounts: `/dev`, `/dev/shm`, `/dev/pts`, `/dev/mqueue`, `/proc`, `/sys`, `/tmp`, `/var/tmp`, `/run`, `/run/secrets`, `/run/.containerenv`, `/run/podman-init`, `/etc/hosts`, `/etc/hostname`, and `/etc/resolv.conf`;
 - the working directory: the `--workdir` of the task or its realm, or otherwise the image's `WORKDIR`.
 
 Starting a task from an image with a symbolic link on any of these paths returns `invalid_argument`, with a message naming the link and its target.

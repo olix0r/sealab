@@ -28,14 +28,17 @@ A realm's maker binds each name separately, so a realm that sends telemetry cann
 To install it manually, see the commands in "The image and the unit".
 A Nix installation includes it by default using the same unit (`docs/reference/install.md`, "Install with Nix").
 A program in a task reaches the intake through a proxy of the task, which serves the OpenTelemetry Protocol (OTLP) over HTTP address in a realm that has the service: `sealab-proxy`, a front, or `sealab proxy` (see `docs/reference/agents.md`, "The proxy").
-`sealab.span` of the module for Python calls `/s/telemetry` itself.
+The Runner puts no proxy in front of a task, so a task has such an address only while one of these runs.
+A front serves a port of its own and names it in `OTEL_EXPORTER_OTLP_ENDPOINT`.
+Claude Code removes the `OTEL_` variables from the environment of the commands that it runs, so they have no address: an exporter there runs under `sealab proxy /s/telemetry --`.
+`sealab.span` of the module for Python calls `/s/telemetry` itself, and needs no address.
 
 Claude Code exports telemetry when a realm's maker sets these variables in the realm's environment: `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_TRACES_EXPORTER=otlp`, `OTEL_METRICS_EXPORTER=otlp`, `OTEL_LOGS_EXPORTER=otlp`, and `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` or `http/protobuf`.
 Exporting spans also requires `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1`.
 With `CLAUDE_CODE_PROPAGATE_TRACEPARENT=1`, the server's span for a model call appears under Claude Code's own span for that call, and a task started by a Bash tool command appears under that tool.
 Without it, both appear under the task, alongside its turns.
 Claude Code then sends telemetry to the address in `OTEL_EXPORTER_OTLP_ENDPOINT`, which its front sets to its own port (`docs/reference/agents.md`, "The addresses of a front").
-With no such variable, it sends to `127.0.0.1:4318`, the default exporter address.
+With no such variable, it sends to `127.0.0.1:4318`, the default exporter address, which only a `sealab-proxy` or `sealab proxy` serves.
 It sends a span for each prompt, model call, and tool call, a log record for each step, and token and cost counts as metrics.
 `OTEL_LOG_USER_PROMPTS=1` includes prompt text, and `OTEL_LOG_TOOL_CONTENT=1` includes tool output.
 `CLAUDE_CODE_OTEL_CONTENT_MAX_LENGTH=4096` truncates each tool output at 4,096 characters.

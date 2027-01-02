@@ -124,8 +124,8 @@ func TestAStartUnderSandboxHasNoImageMountAndGivesTheScriptTheImage(t *testing.T
 	if i < 0 || argv[i+3] != sealabID {
 		t.Fatalf("the command %q does not give the script of the sandbox the image %s", argv, sealabID)
 	}
-	if got := options(argv, "--entrypoint"); !slices.Equal(got, []string{"--entrypoint=/run/sealab-bin/sealab-proxy"}) {
-		t.Errorf("the run under sandbox has the entry point %q", got)
+	if got := options(argv, "--entrypoint"); len(got) != 0 {
+		t.Errorf("the run under sandbox has the entry point %q, want the image's own", got)
 	}
 	plain := m.run(t, `,"args":["true"]`)
 	if got, want := options(plain, "--mount"), []string{"--mount=type=image,src=" + sealabID + ",dst=/run/sealab-bin"}; !slices.Equal(got, want) {

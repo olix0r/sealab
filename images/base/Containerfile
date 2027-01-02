@@ -1,9 +1,11 @@
 # The base image of a task: the sealab binary and its names sealab-proxy and
 # git-remote-sealab, a shell, curl, jq, python3 with the module sealab, sleep,
 # and the certificates of the public authorities.
-# Its entry point is the proxy, so a task of this image runs the arguments after -- as a command, always
-# (docs/reference/agents.md, "The proxy"). The image of the agents, images/agent,
-# holds the files of this one, with the harnesses, and has its entry point.
+# It has no entry point and no command, so the arguments after -- of a task are
+# the program that it runs. A task that names none does not run: the Runner
+# refuses it when it has the flag --sealab-image, and podman fails it otherwise.
+# The image of the agents, images/agent, holds the files of this one, with the
+# harnesses.
 #
 # Each task image copies sealab above its packages and tools. Only the image
 # of the agents adds a layer above it, for the skill. The layers below the
@@ -32,7 +34,7 @@
 FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS lower
 # curl, jq and python3 for a task's shell; bash, sh and sleep are in Debian.
 # A task with a network or with tethers has the host's bundle of certificate
-# authorities, which sealab-proxy names in SSL_CERT_FILE and GIT_SSL_CAINFO.
+# authorities, which the Runner names in SSL_CERT_FILE and GIT_SSL_CAINFO.
 # ca-certificates is for a program that reads neither, and for a host or a
 # container that gives no bundle.
 # The packages are those of Debian's release on the day of the build.
@@ -44,8 +46,8 @@ RUN apt-get update \
 COPY --chmod=0644 sealab.py /usr/local/lib/python3.13/dist-packages/sealab.py
 # The one binary answers to the name that it runs under: git runs the helper
 # of a remote sealab::NAME as git-remote-sealab (docs/reference/git.md, "The git service"),
-# and the entry point is sealab-proxy. The links are in the stage lower, so
-# that they change seldom; there they point at no file, and each task image
+# and sealab-proxy is the proxy (docs/reference/agents.md, "The proxy"). The
+# links are in the stage lower, so that they change seldom; there they point at no file, and each task image
 # adds the file above its packages and tools.
 RUN ln -s sealab /usr/local/bin/git-remote-sealab \
  && ln -s sealab /usr/local/bin/sealab-proxy
@@ -57,7 +59,8 @@ RUN useradd --uid 1000 --user-group --create-home --home-dir /home/sealab --shel
 USER 1000:1000
 ENV HOME=/home/sealab TMPDIR=/tmp
 WORKDIR /work
-ENTRYPOINT ["/usr/local/bin/sealab-proxy", "--"]
+# Debian's image names bash, which a task would run with no argument.
+CMD []
 
 FROM lower
 COPY sealab /usr/local/bin/sealab

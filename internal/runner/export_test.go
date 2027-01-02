@@ -33,6 +33,8 @@ import (
 // test binary again, under "podman unshare", which serves a Runner in place of
 // the tests when helperEnv is set: see TestMain.
 
+const TestImage = testImage
+
 // helperEnv holds the helperConfig of the Runner that the test binary serves.
 const helperEnv = "SEALAB_TEST_RUNNER"
 

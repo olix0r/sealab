@@ -190,8 +190,49 @@ func TestTheScriptOfTheCertificatesTellsAFile(t *testing.T) {
 	}
 }
 
+// A task that has the bundle gets SSL_CERT_FILE and GIT_SSL_CAINFO with its
+// path, each only where neither the task, which holds what its realm sets, nor
+// the image sets it. A variable that is set and empty stays. A task with no
+// bundle gets neither, with and without the image sealab.
+func TestStartPointsATaskAtTheHostsCertificates(t *testing.T) {
+	const ssl, git = "--env=SSL_CERT_FILE=", "--env=GIT_SSL_CAINFO="
+	const at = "/run/sealab-certs/ca-certificates.crt"
+	for _, c := range []struct {
+		name        string
+		image       []string
+		more, there string
+		want        []string
+	}{
+		{"neither sets them", []string{"SSL_CERT_FILES=/x"}, `,"network":"pasta"`, "yes\n", []string{git + at, ssl + at}},
+		{"with tethers", nil, `,"tethers":["out tls to example.com:443"]`, "yes\n", []string{git + at, ssl + at}},
+		{"the task sets one", nil, `,"network":"pasta","env":{"SSL_CERT_FILE":"/mine"}`, "yes\n", []string{ssl + "/mine", git + at}},
+		{"the image sets one", []string{"GIT_SSL_CAINFO=/its"}, `,"network":"pasta"`, "yes\n", []string{ssl + at}},
+		{"each set and empty", []string{"GIT_SSL_CAINFO="}, `,"network":"pasta","env":{"SSL_CERT_FILE":""}`, "yes\n", []string{ssl}},
+		{"no file", nil, `,"network":"pasta"`, "no\n", nil},
+		{"no network", nil, ``, "yes\n", nil},
+	} {
+		for _, sealab := range []bool{true, false} {
+			t.Run(c.name, func(t *testing.T) {
+				m, there := certified(t)
+				*there = c.there
+				m.image = map[string]any{"Env": c.image}
+				if !sealab {
+					m.r.SealabImage = ""
+				}
+				got := options(m.run(t, c.more), ssl, git)
+				want := slices.Clone(c.want)
+				slices.Sort(got)
+				slices.Sort(want)
+				if !slices.Equal(got, want) {
+					t.Errorf("with the image sealab %v the run has %q, want %q", sealab, got, want)
+				}
+			})
+		}
+	}
+}
+
 // The mount of the certificates does not hang on the image sealab: without it,
-// a container of an image that holds no proxy has the file too.
+// a container of an image that holds nothing of sealab has the file too.
 func TestStartGivesTheCertificatesWithoutASealabImageToo(t *testing.T) {
 	_, f, _ := newRunner(t, "ef56")
 	f.answer = func([]string) ([]byte, error) { return []byte("yes\n"), nil }

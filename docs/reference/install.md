@@ -21,6 +21,7 @@
 - Without Nix, and only for tethers (which give a task its network): `nft` and `ip` ("Tethers").
 
 sealab runs on a host with systemd 259 and podman 5.7; older versions are not tested.
+Each task runs with podman's `--init`, which needs `catatonit` on the host.
 
 The store of secrets needs a TPM, and the `systemd-creds` of the host (`docs/reference/volumes.md`, "A secret that the host stores").
 A host that stores no secret needs neither.
@@ -84,7 +85,7 @@ The first command gives the root the word `base` for the image; a realm directly
 Without `--memory` or `--processes`, `realm new` gives a realm directly below the root 2 GiB of memory and 512 processes (see `docs/reference/realms.md`, "Names, labels, limits and depth").
 Because no daemon serves a name yet, the root has only the system names: those below `/sys`, plus `/telemetry/read` and `/telemetry/write`.
 No install makes a name below `/s`: see "The names below /s".
-When a task then starts, the Linker's log shows `connection` lines with `status=404` and an empty `service` while the task's proxy checks for `/sys/service`, a model, and telemetry; this is not a fault.
+When a task then starts, the Linker's log shows `connection` lines with `status=404` and an empty `service` while a front or a proxy in the task checks for `/sys/service`, a model, and telemetry; this is not a fault.
 
 Commands in these documents appear as `bin/sealab` or `sealab`: to use the second form, link the binary into a directory in your `PATH`, as `ln -s "$PWD/bin/sealab" ~/.local/bin/sealab` does.
 
@@ -553,7 +554,7 @@ Each fragment gives the root its service at `/svc/NAME`, and also at `/NAME`, wh
 On a host whose module runs the telemetry service, each fragment binds `/s/telemetry=/sys/telemetry/write` in `svc`, and `/s/telemetry` in the service's realm, so that its server sends the span for each call.
 `sealab realm new reef --bind /s/messages=/svc/anthropic --bind /sys/service --image agent` and `sealab task run --realm reef agent -- claude 'What can you reach from here?'` then work.
 The `agent` image then includes the Claude Code harness, using the build named in `images/agent/Containerfile`.
-Its entry point is the proxy, and `claude` inside it is the front (see `docs/reference/agents.md`, "The fronts").
+It has no entry point, and `claude` inside it is the front (see `docs/reference/agents.md`, "The fronts").
 
 The service reaches only its provider's host, through a tether.
 Because the Runner does not start on a kernel older than Linux 6.12, no fragment daemon starts on an older kernel.
@@ -636,7 +637,7 @@ Nix does not fetch any harness that the description does not include.
 When no harness is stated, an agent image includes the harnesses its package builds and Nix fetches those: all three for `dev-image`, and Claude Code for every other image unless its `sealab.lib.shellImage` call specifies others.
 Stated harnesses replace that default.
 Therefore, if your description runs a harness without using its fragment, declare that harness alongside the fragments: for example, a description that serves Anthropic with its own daemon and adds the `openai` fragment sets `services.sealab.harnesses = [ "claude" ];`.
-Dropping a fragment also drops its harness: the old service's realm stays because a switch does not remove realms, while the images lose the program so any task that runs it exits with status 127.
+Dropping a fragment also drops its harness: the old service's realm stays because a switch does not remove realms, while the images lose the program, so any task that runs it exits with status 1, or with status 127 when `services.sealab.sealabImage` is true, because the front of the mount then finds no program.
 An image that a caller changed with `override` stays as it is.
 
 The `git` fragment defines the git service for one remote so that a task without a key or network can clone, fetch, and push (`docs/reference/git.md`):

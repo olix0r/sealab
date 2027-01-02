@@ -102,16 +102,17 @@ func TestATaskThatEndsAtOnceHasItsStatus(t *testing.T) {
 	}
 }
 
-// A start that fails reads as failed by itself, with podman's status. The
-// task's standard error holds the runtime's line for a command that is not
-// there, and podman's line for an image that is not there.
+// A start that fails reads as failed by itself. A command that is not there
+// ends it with the status of podman's init, and the task's standard error holds
+// the line of that init, which does not name the command. An image that is not
+// there ends it with podman's status and podman's line.
 func TestAStartThatFailsReadsAsAFailedTask(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		image, command, says string
 		status               int
 	}{
-		"a command that is not there": {image: testImage, command: "/no/such/command", says: "/no/such/command", status: 127},
+		"a command that is not there": {image: testImage, command: "/no/such/command", says: "failed to exec pid1: No such file or directory\n", status: 1},
 		"an image that is not there":  {image: "localhost/no-such-image:none", command: "true", says: "no-such-image", status: 125},
 	} {
 		t.Run(name, func(t *testing.T) {

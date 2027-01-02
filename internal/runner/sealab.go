@@ -44,9 +44,13 @@ func (r *Runner) FindSealabImage(ctx context.Context) error {
 }
 
 // withSealab returns the arguments of podman for a task of image with the image
-// sealab mounted. The image needs no part of sealab: the proxy of the mount is
-// the entry point, and starts what the image would have started. It runs the
-// image by its id.
+// sealab mounted. The image needs no part of sealab, and no program of the mount
+// stands before its own: podman runs the entry point and the command of the
+// image, and stops the task with the image's STOPSIGNAL. The run names the image
+// by its id.
+//
+// An image whose entry point is the proxy, as one built for an earlier sealab,
+// runs the proxy of the mount with the entry point's other words.
 func (r *Runner) withSealab(in StartInput, image *taskImage) ([]string, error) {
 	invalid := func(message string) ([]string, error) {
 		return nil, service.Errorf(service.InvalidArgument, "%s", message)
@@ -56,34 +60,22 @@ func (r *Runner) withSealab(in StartInput, image *taskImage) ([]string, error) {
 	if len(entry) == 1 && entry[0] == "" {
 		entry = nil
 	}
-	args := in.Args
-	if len(args) == 0 {
-		args = image.Cmd
-	}
-	if len(entry) == 0 && len(args) == 0 {
+	if len(entry) == 0 && len(in.Args) == 0 && len(image.Cmd) == 0 {
 		return invalid("the image names no command: give one after --")
 	}
-	var command []string
-	if image.StopSignal != "" {
-		command = []string{"--stop-signal", image.StopSignal}
-	}
-	// An entry point that is a proxy keeps its other words.
+	command := in.Args
+	var options []string
 	if len(entry) > 0 && path.Base(entry[0]) == ProxyName {
-		command = append(command, entry[1:]...)
-	} else {
-		command = append(append(command, "--"), entry...)
+		args := in.Args
+		if len(args) == 0 {
+			args = image.Cmd
+		}
+		command = slices.Concat(entry[1:], args)
+		options = []string{"--entrypoint=" + sealabMount + "/" + ProxyName}
 	}
-	command = append(command, args...)
-
-	options := []string{
-		"--entrypoint=" + sealabMount + "/" + ProxyName,
-		"--mount=type=image,src=" + r.sealabID + ",dst=" + sealabMount,
-		// The proxy gets TERM, and sends the command the image's own signal.
-		"--stop-signal=SIGTERM",
-	}
-	if in.Sandbox {
-		// sandboxScript binds the image in place of this mount.
-		options = slices.Delete(options, 1, 2)
+	// sandboxScript binds the image in place of this mount.
+	if !in.Sandbox {
+		options = append(options, "--mount=type=image,src="+r.sealabID+",dst="+sealabMount)
 	}
 	if isRoot(image.User) {
 		user, ok := labelUser(image.Label)

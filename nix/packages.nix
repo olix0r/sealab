@@ -154,10 +154,7 @@ let
       contents ? [ ],
       commands ? "",
       env ? [ ],
-      entrypoint ? [
-        "/bin/sealab-proxy"
-        "--"
-      ],
+      entrypoint ? [ ],
     }:
     pkgs.dockerTools.streamLayeredImage {
       name = "localhost/${name}";
@@ -410,8 +407,8 @@ let
     go mod download
   '';
 
-  # The image of the agents with the harnesses that the caller names. Its
-  # entry point is the proxy, as in the base image, so a task names the
+  # The image of the agents with the harnesses that the caller names. It has
+  # no entry point, as the base image, so a task names the
   # program that it runs: `claude 'TASK'` starts an agent, and any other
   # program of the image runs as it is.
   #
@@ -610,7 +607,7 @@ in
       config.Entrypoint = [ "/sealab" ];
     };
 
-    # The base image of a task. Its entry point is the proxy.
+    # The base image of a task. It has no entry point and no command.
     base-image = taskImage { name = "sealab-base"; };
 
     agent-image = agentImage { };
