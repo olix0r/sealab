@@ -235,6 +235,7 @@ A task therefore starts an agent with `claude`, `codex`, or `agy` as its program
 
 Both `NAME TASK` (where TASK does not start with `-`) and `NAME -- TASK` pass a task to a front.
 With any other arguments, the front starts the vendor's program with them and with its own standard streams, terminal, and environment with the harness's settings: for example, `claude --version`, or a start of `claude` at a terminal.
+The `codex` front also puts the settings of its provider before these arguments (see "The addresses of a front").
 
 The front starts the first program it finds in this order: `/usr/local/libexec/sealab/NAME`, then `NAME` in each absolute directory on `PATH`, and then `$HOME/.local/bin/NAME`.
 It skips itself and any link leading to a file named `sealab`.
@@ -287,21 +288,36 @@ The `codex` front remains its parent when it serves an address, and else replace
 
 ### The addresses of a front
 
-A front serves the local address of its harness's kind, for the path of the kind (see "The proxy"), with the handler, the bounds, and the rules of `sealab-proxy`.
-It serves `127.0.0.1:4318` too when the realm holds `/s/telemetry` with the protocol of OTLP.
+A front serves an address of its own for its harness's kind, for the path of the kind, with the handler and the bounds of `sealab-proxy` (see "The proxy").
+It serves an address of its own for OTLP too when the realm holds `/s/telemetry` with the protocol of OTLP.
+No other program serves these addresses, also not another front of the task, so a front that ends takes nothing from another one.
 It reads both descriptions once, at its start, and waits at most 7 seconds for each.
 A task so needs no `sealab-proxy` to run a harness.
 
-An address that a proxy of the task serves already for the same kind and path is left to it, as when a harness starts another, or when `sealab-proxy` is the entry point of the task.
-The front then removes nothing.
-The address goes with the program that serves it: a front that uses it loses it when that program ends, also when the front was not started by it.
-Fronts that start at once take turns under a lock in `/tmp/sealab-proxy`, so that one serves the address and each other one uses it.
-A front that is stopped, as by Ctrl-Z, answers no call at its addresses until it goes on, so each other program that uses them waits.
-A proxy at its bound of connections cannot say its path, so a front leaves it the address of the kind and starts the harness.
-A program that holds the address of the kind and is no such proxy, or a proxy of another path, fails a task with one line and status 1.
-A holder that does not answer within 1 second, as a proxy that is stopped, fails a task in the same way.
+The front gives the harness each address:
+
+- `claude`: the unix socket `/tmp/sealab-proxy/anthropic-PID.sock`, where PID is the front's process id, in `ANTHROPIC_UNIX_SOCKET`.
+- `codex`: a port of `127.0.0.1` that the system picks.
+  Codex reads no variable for the address of a provider that its settings define, so the front names it in the setting `model_providers.sealab.base_url` of Codex's arguments.
+  With arguments that are no task, the front puts the four settings that define the provider `sealab` before them, each as `-c KEY=VALUE`.
+  It does not choose the provider: `-c model_provider="sealab"` or the same line in `config.toml` does.
+  These settings win over those of `config.toml`, and a later `-c` of the caller wins over them.
+- `agy`: a port of `127.0.0.1` that the system picks, in `CLOUD_CODE_URL`.
+- OTLP: a port of `127.0.0.1` that the system picks, in `OTEL_EXPORTER_OTLP_ENDPOINT`, the variable that an exporter of OTLP reads.
+  The `agy` front also names it in `ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT`.
+  Claude Code 2.1.354 takes this variable out of the environment of the commands that it runs, so they do not get the front's port.
+
+The front sets each of these variables only where the environment has none.
+A harness that a harness starts so inherits the addresses that its environment names, and has them only while the outer front runs.
+When the outer front ends first, as with a harness that was left in the background, the calls of the inner one to these addresses fail.
+An inner `codex` keeps the address of its model, because the address is in its arguments.
+A `claude` that the shell of a `claude` starts inherits no address of OTLP, and so names its own.
+A caller gives an inner harness an address of its own by taking the variable away, as `env -u ANTHROPIC_UNIX_SOCKET claude TASK` does.
+A front that is stopped, as by Ctrl-Z, answers no call at its addresses until it goes on, so each program that uses them waits.
+
+A task whose address cannot be made fails with one line and status 1.
 With other arguments, the front prints that line and starts the program all the same; it also starts the program when the realm holds no service for the kind, and then prints nothing.
-A front leaves `127.0.0.1:4318` to any program that holds it, prints nothing about it, and starts the harness.
+A front that serves no address of its kind names the kind's fixed address (see "The proxy") in the variable, and gives Codex no setting.
 
 A front that serves an address remains the parent of the harness until the harness ends, and then removes its addresses.
 A front that serves none, and has no events to read, replaces itself with the vendor's program.
@@ -438,11 +454,12 @@ With this setting, an agent with an inbox ends when a `Stop` hook does not recei
 
 The front gives the harness these variables:
 
-- Address: `ANTHROPIC_BASE_URL=http://localhost` and `ANTHROPIC_UNIX_SOCKET=/tmp/sealab-proxy/anthropic.sock`, the address for the `anthropic` kind (see "The proxy").
+- Address: `ANTHROPIC_BASE_URL=http://localhost` and `ANTHROPIC_UNIX_SOCKET=/tmp/sealab-proxy/anthropic-PID.sock`, the front's own socket (see "The addresses of a front").
   Because the harness speaks to a Unix socket directly, the proxy does not need a loopback port.
   The socket goes with the address: an environment with another `ANTHROPIC_BASE_URL` does not get the socket.
 - Credential: `ANTHROPIC_API_KEY=sealab-placeholder-not-a-key`, which is not a key.
   The inference service removes it and sets its own.
+- Telemetry address: `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:PORT`, when the front serves OTLP.
 - Other requests disabled: `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and nine other variables from `claudeSettings` in `internal/front`, among them `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING`, and `DISABLE_AUTOUPDATER`.
 - Retries: `CLAUDE_CODE_MAX_RETRIES=4`.
   Against the stand-in, a task whose every call failed immediately ended in about 9 seconds.
@@ -502,8 +519,8 @@ It starts `codex exec` with these flags:
   One removes the block that Codex adds to the developer message when its sandbox is off (which says the network is on): `include_permissions_instructions=false`.
   One keeps commands out of a login shell: `allow_login_shell=false`.
   The prompt says that the container has no network by default.
-  Five configure the provider: `model_provider="sealab"`, and under `model_providers.sealab` the keys `name="sealab"`, `base_url="http://127.0.0.1:11811/v1"`, `wire_api="responses"`, and `env_key="SEALAB_KEY"`.
-  That address is the address of the `openai` kind (see "The proxy").
+  Five configure the provider: `model_provider="sealab"`, and under `model_providers.sealab` the keys `name="sealab"`, `base_url="http://127.0.0.1:PORT/v1"`, `wire_api="responses"`, and `env_key="SEALAB_KEY"`.
+  That address is the front's own (see "The addresses of a front").
 - Retries: `request_max_retries=0` and `stream_max_retries=N`, where `N` is the value of `CODEX_MAX_RETRIES`.
 - System prompt addition: `developer_instructions`.
   It is the prompt from "The fronts", word for word.
@@ -512,6 +529,7 @@ It starts `codex exec` with these flags:
 
 The front gives the harness these variables:
 
+- Telemetry address: `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:PORT`, when the front serves OTLP.
 - Credential: `SEALAB_KEY=sealab-placeholder-not-a-key`, which is not a key.
   The inference service removes every credential on a call and sets its own.
 - Retries: `CODEX_MAX_RETRIES=4`.
@@ -617,13 +635,13 @@ The front passes signals on to `agy` as "The addresses of a front" says, and rem
 
 The front gives the harness these variables:
 
-- Address: `CLOUD_CODE_URL=http://127.0.0.1:11812`, the address for the `antigravity` kind (see "The proxy").
-  `TestTheFrontSetsTheSettingsOfItsHarness` keeps the two in sync.
+- Address: `CLOUD_CODE_URL=http://127.0.0.1:PORT`, the front's own port (see "The addresses of a front").
 - `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
 - Retries: `AGY_CLI_MODEL_API_MAX_RETRIES=4`.
-- Span address for `agy`: `ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`, which is `OTLPAddress` (see "The proxy").
+- Span address for `agy`: `ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:PORT`, the front's own port for OTLP, or `OTLPAddress` when it serves none.
   `agy` does not read any other variable for this address, and ignores `OTEL_EXPORTER_OTLP_ENDPOINT`.
   The front does not set `ANTIGRAVITY_OTEL_ENABLED`.
+- Telemetry address: `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:PORT`, when the front serves OTLP, for the programs that `agy` runs.
 
 A maker can change these variables, and set `AGY_MODEL`, `AGY_EFFORT`, and `AGY_HOME`, using `--env` on `sealab task run` or `sealab realm new`.
 To turn on telemetry for `agy`, the realm needs the `/s/telemetry` service and the maker sets `ANTIGRAVITY_OTEL_ENABLED=true` with `--env`, analogous to `CLAUDE_CODE_ENABLE_TELEMETRY` for Claude Code.
@@ -834,7 +852,7 @@ A kind whose client does not send a warm-up has no warm-up path.
      The command runs unless the kind is required.
    - `--require KIND` makes an unserved kind an error before the command starts, printing the same line.
 3. It serves each address before starting the command, so programs started later can find it.
-   Each address is fixed and identical in every task, so a front or image can set variables in advance and later processes need nothing from the proxy's environment.
+   Each address is fixed and identical in every task, so an image can set variables in advance and later processes need nothing from the proxy's environment.
    Sockets live in `/tmp/sealab-proxy`, which the proxy creates with mode 0700.
    If the directory is a symbolic link or is owned by another user, the proxy rejects it with one line.
    `/tmp` is a tmpfs that every task can write (see "The images"), and it is the task's own, so no two tasks share the path.
@@ -922,6 +940,8 @@ If another program in the container already listens on that address, the proxy l
 It asks for PATH, reads the protocol that the service declares, and serves the address of that protocol alone: that of the kind with the protocol, or `127.0.0.1:4318` for `opentelemetry.io/otlp/v1`.
 The protocol only chooses the adapter, and grants nothing.
 An address that a proxy of the task serves already for PATH is left to it.
+A front that `sealab proxy` runs serves an address of its own all the same, for the path of its own kind and not for PATH ("The addresses of a front").
+The variable of the kind gives the front another path (see "The proxy").
 COMMAND gets the environment, the standard streams, the terminal, and the signals as a harness gets them from a front ("The addresses of a front"), and `sealab proxy` sets no variable for it.
 `sealab proxy` ends with the status of COMMAND.
 Before COMMAND starts, a PATH that the realm does not hold, a protocol with no address, and an address that cannot be made are one line on standard error and status 1.

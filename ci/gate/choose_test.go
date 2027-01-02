@@ -588,7 +588,7 @@ func (h *harness) daily(t *testing.T, commit string, age time.Duration) bool {
 	t.Helper()
 	h.g.cfg.Daily = time.Hour
 	h.g.st.Whole = whole{commit, time.Now().Add(-age)}
-	return h.g.daily(t.Context())
+	return h.g.lane(true).daily(t.Context())
 }
 
 func TestAMainThatDidNotMoveGetsNoSecondRun(t *testing.T) {

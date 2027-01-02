@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -51,6 +52,11 @@ type Local struct {
 	Telemetry string
 	// OTLPAddress is the address of OTLP; OTLPAddress when "".
 	OTLPAddress string
+	// Private makes each address one of this program alone, in place of the
+	// kind's and of OTLPAddress: a unix socket with the process id in its name,
+	// and a port that the system picks. Served says where each one is. Nobody
+	// else listens there, so Serve takes no lock and asks no holder.
+	Private bool
 	// Stderr gets one line when the address of OTLP cannot be made beside a
 	// kind; nil drops it.
 	Stderr io.Writer
@@ -61,6 +67,9 @@ type Local struct {
 
 // Served are the addresses that Local.Serve made.
 type Served struct {
+	// Address is the address of the kind, and OTLP that of OTLP, each "" when
+	// this program serves none.
+	Address, OTLP string
 	// Notes are the lines about calls that failed.
 	Notes   *Notes
 	closers []func()
@@ -106,10 +115,10 @@ func Protocol(ctx context.Context, socket, trace, path string) (string, error) {
 }
 
 // Serve reads the description of Path and of Telemetry, and serves each address
-// that the realm describes. An address that another proxy of the task serves
-// for the same kind and path, or for the same path of OTLP, is left to it. So is
-// the address of a kind whose proxy is at its bound of connections: its path
-// cannot be read.
+// that the realm describes. Without Private, an address that another proxy of
+// the task serves for the same kind and path, or for the same path of OTLP, is
+// left to it. So is the address of a kind whose proxy is at its bound of
+// connections: its path cannot be read.
 //
 // The error is that of the kind, or, with no kind, that of the address of OTLP.
 // Served is never nil, and can serve the address of OTLP beside an error of the
@@ -140,6 +149,10 @@ func (l Local) Serve(ctx context.Context) (*Served, error) {
 		if l.BeforeListen != nil {
 			l.BeforeListen()
 		}
+		if l.Private {
+			locked = true
+			return nil
+		}
 		u, err := lockDir(dir)
 		if err != nil {
 			return addressError{err}
@@ -150,6 +163,10 @@ func (l Local) Serve(ctx context.Context) (*Served, error) {
 
 	var kindErr error
 	if k := l.Kind; k != nil {
+		if l.Private {
+			own := k.private()
+			k = &own
+		}
 		addr := k.LocalAddress(dir)
 		var problem error
 		if err := held.Failed[l.Path]; err != nil {
@@ -163,6 +180,10 @@ func (l Local) Serve(ctx context.Context) (*Served, error) {
 		case problem != nil:
 			// The realm cannot describe the path now, and an address that a
 			// proxy serves for it already stays good.
+			if l.Private {
+				kindErr = problem
+				break
+			}
 			kind, path, err := probe(k.Network, addr)
 			if !errors.Is(err, errFull) && (err != nil || kind != k.Name || path != l.Path) {
 				kindErr = problem
@@ -186,6 +207,7 @@ func (l Local) Serve(ctx context.Context) (*Served, error) {
 				many.HTTP2 = k.HTTP2
 				to := connectclient.Forward(many)
 				s.add(ln, serve(ln, *k, k.Handle(to, l.Path, s.Notes), linker.StillTimeout), many)
+				s.Address = ln.Addr().String()
 			}
 		}
 	}
@@ -198,11 +220,15 @@ func (l Local) Serve(ctx context.Context) (*Served, error) {
 	if e := held.entry(l.Telemetry); e != nil && e.Protocol == otlp.Protocol && e.Error == nil {
 		if otlpErr = lock(); otlpErr == nil {
 			addr := cmp.Or(l.OTLPAddress, OTLPAddress)
+			if l.Private {
+				addr = anyPort
+			}
 			ln, err := net.Listen("tcp", addr)
 			switch {
 			case err == nil:
 				c := connectclient.New(l.Socket, l.Trace)
 				s.add(ln, serve(ln, Kind{}, otlpHandler(connectclient.Forward(c), l.Telemetry), linker.StillTimeout), c)
+				s.OTLP = ln.Addr().String()
 			case errors.Is(err, syscall.EADDRINUSE) && (l.Kind != nil || otlpServed(addr, l.Telemetry)):
 				// Telemetry is no part of what the program of a kind needs,
 				// so a holder of the address is not looked at.
@@ -218,6 +244,20 @@ func (l Local) Serve(ctx context.Context) (*Served, error) {
 		fmt.Fprintf(l.Stderr, "%s: the telemetry of this realm's name %s is not served: %v\n", Name, l.Telemetry, otlpErr)
 	}
 	return s, kindErr
+}
+
+// anyPort is the address of a port of the loopback that the system picks.
+const anyPort = "127.0.0.1:0"
+
+// private is the kind with an address of this process alone.
+func (k Kind) private() Kind {
+	if k.Network == "unix" {
+		ext := filepath.Ext(k.Address)
+		k.Address = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(k.Address, ext), os.Getpid(), ext)
+	} else {
+		k.Address = anyPort
+	}
+	return k
 }
 
 func (s *Served) add(ln net.Listener, srv *http.Server, c *connectclient.Client) {

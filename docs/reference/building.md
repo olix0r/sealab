@@ -296,20 +296,20 @@ It serves one name with four endpoints. Run `sealab service describe` on the nam
 | Endpoint | What it does |
 |---|---|
 | `Check` | Returns the result for the commit `commit`, a full or short ID. It joins the run for that commit, or starts one, and keeps the call open until the result is ready. `again=true` reruns a commit that already has a result. `full=true` asks for the whole suite |
-| `List` | Returns the current run, the waiting commits in order, and the latest results |
+| `List` | Returns the current run of `Check`, the waiting commits in order, and the latest results; also `main_run`, `tested` and `main_failed` (see "The two lanes") |
 | `Log` | Returns the output of the last run of a commit: the builds, then the checks and the tests, then each skipped test and its reason, then what the machine said and each test that ran in neither place, with its reason, then what the Nix build and each test driver said. The middle is removed if the output exceeds 4 MiB |
 | `Flakes` | Returns each flaky test: how often it flaked, the number of runs, when it last flaked, on which commits, and its output |
 
 ```
-sealab service call /ci/gate/Check commit=3f9c2a1b
-sealab service call /ci/gate/Check commit=3f9c2a1b full=true
-sealab service call /ci/gate/List
-sealab service call /ci/gate/Log commit=3f9c2a1b
-sealab service call /ci/gate/Flakes
+sealab service call /gate/Check commit=3f9c2a1b
+sealab service call /gate/Check commit=3f9c2a1b full=true
+sealab service call /gate/List
+sealab service call /gate/Log commit=3f9c2a1b
+sealab service call /gate/Flakes
 ```
 
 A commit must be on a branch or a tag of the remote.
-The gate runs one commit at a time, in the order requested. Callers that request the same commit share its run.
+The gate runs the commits of `Check` one at a time, in the order requested. Callers that request the same commit share its run, also a run of `main` that the gate started itself.
 Ending a call does not stop the run.
 If the gate cannot fetch at the start of a run, it uses the commit and `main` from its own copy of the repository. If the copy lacks either one, the commit stays in the queue, and the gate retries after a delay that grows to at most 1 minute.
 
@@ -322,18 +322,56 @@ The result says in `covers` what ran, and its counts are of those tests alone.
 A kept result of a part answers a call without `full`, and not a call with it.
 A kept whole result answers both.
 
-Once a day, when `main` moved since the last such run, the gate runs the whole suite on `main` with `-race`.
-It starts this run when no other run waits.
+### The two lanes
+
+The gate has two lanes: one for the calls of `Check`, and one for its own whole runs of `main`.
+At most one run is under way in each lane.
+`running` and `waiting` of `List` are of the first, and `main_run` is the run of the second.
+
+The gate looks at `main` each minute while the second lane has no run.
+When the tip has no whole result, the gate runs the whole suite on the tip, without `-race`, and the merges that come meanwhile are tested together by the next such run.
+A whole result is one with `covers.whole` and no `covers.no_nix`.
+A whole run that a call of `Check` started on the tip counts too.
+A run that gave no result runs again, at the earliest 10 minutes after the gate started it.
+`--after-merge=false` turns these runs off.
+Once a day, when `main` moved since the last such run, the gate runs the whole suite on `main` with `-race`, in the second lane.
+
+`tested` of `List` is the newest commit of `main` that passed a whole run, and when the gate knew it.
+A later failure of `main` does not take it away.
+`main_failed` of `List` is there when the newest whole run of `main` failed: the commit and the failed tests.
+"Newest" is the order of the commits on `main`.
+A pass counts for each commit on `main`.
+A failure counts only for a run of the second lane, or for a commit that was the tip of `main`.
+A later pass of the same commit or of a newer one takes `main_failed` away, also a pass without `-race` after a failure with it.
+Both stay across a restart of the gate.
+With `--after-merge=false`, `main_failed` stays until a run passes that is the run of the day, or that a call of `Check` starts on the failed commit or a newer commit of `main`.
+When the gate keeps a whole result for that commit, the call starts a run only with `again=true`.
+
+Each lane has its own files in each volume that a run of it writes beside the other lane: the directory of the run, `gocache` and `target` in `work`, the directory of the machine in `vm`, and the crates in `crates`.
+The files of the first lane are where they are in the volume, and those of the second are in the directory `main` of the volume.
+The labels of the tasks of the second lane start with `gate-main-`.
+The suite and the machine of the second lane run in the realms `suite-main` and `machine-main` when the gate has them, and else in `suite` and `machine`.
+A realm bounds the memory and the processes of all its tasks, so the lanes take turns at a realm that they share.
+They also take turns at the whole Nix part: the disk of its build is one, and the test drivers read the closure at a fixed path.
+Until the run of a call has had its suite, the second lane does not take `suite`, and it starts no part while a run of a call waits for one.
+A part starts beside a part of the other lane only when the memory limit that binds the gate holds the realms of both and 2 GiB more, and else it waits.
+A realm with no memory limit of its own gives no figure, so a part of it never runs beside the other lane.
+The fetch of the crates does not wait: the 2 GiB hold the gate and the fetches.
+The limit does not count processes or CPUs: give the gate's realm enough of both for the two lanes.
+
+A test of one lane can write the volumes that the other lane writes.
+So a commit that sets out to deceive the gate can also forge the result of another commit, such as that of `main`.
+
 When a whole run of `main` fails, the gate files the item `main-fails` for `sealab`.
 The item names each failed test, and in how many of the runs since the last whole run of `main` the test was left out.
-The next whole run of `main` that passes closes the item.
+Only a run of the day that passes closes the item, because only that run has `-race`.
 
 ### What a run does
 
 The next paragraphs say what a whole run does.
 A run of a part does the same with its packages.
 
-A run has up to three tasks, each in a realm directly under the gate's realm: a fetch in `fetch`, the suite in `suite`, and the machine in `machine`.
+A run has up to three tasks, each in a realm directly under the gate's realm: a fetch in `fetch`, the suite in `suite`, and the machine in `machine`, or in the realms of the second lane (see "The two lanes").
 The fetch and the suite have the `dev` image.
 A run that needs a Nix check has more tasks, in `nix` and `check` (see "The Nix checks").
 A run that neither builds nor tests `sealab-tether` or `sealab-bridge` needs no fetch, as for a commit with neither `tether/Cargo.toml` nor `bridge/Cargo.toml`.
@@ -442,11 +480,12 @@ The rule for flakes is that of the suite: a failed test runs once more, alone, i
 - the machine does not boot, or the driver ends before its script;
 - a test of the list has no line in the output, or a signal ends a test binary;
 - a program of the commit does not start in the machine, which is then too old: build it again;
-- the machine has no end 40 minutes after the start of the suite.
+- the machine has no end 40 minutes after the start of the suite, not counting its wait for the other lane.
 
 The suite and the machine run at the same time when the memory limit that binds the gate holds the limits of `suite` and `machine` and 2 GiB more.
 Else the machine runs after the suite, with what is left of the 40 minutes.
-The limit of each realm above `sealab/ci` binds too.
+A machine that waits for the other lane gets that time on top.
+The limit of each realm above `sealab/merge` binds too.
 
 A whole run with KVM on a quiet host took 1007 s, and its machine was up with its images in 41 s.
 The slowest shard of the suite, of `internal/linker`, took 790 s of its 25 minutes.
@@ -484,7 +523,7 @@ The command empties it first.
 It writes the driver last, so a fill that ends early leaves a volume that holds no machine.
 
 ```
-nix run .#gate-machine-volume | sealab task run -i --realm sealab/ci/gate dev -- \
+nix run .#gate-machine-volume | sealab task run -i --realm sealab/merge/gate dev -- \
   sh -c 'cd /vol/machine && chmod -R u+w . && find . -mindepth 1 -delete && tar -x'
 ```
 
@@ -498,77 +537,85 @@ mkdir -p bin && cp images/sealab/sealab.py bin/sealab.py
 podman build --target lower -t localhost/sealab-base-lower:dev -f images/base/Containerfile bin
 for image in docker.io/library/ubuntu:24.04 localhost/sealab-nonroot:dev localhost/sealab-base-lower:dev; do
   name=${image##*/}
-  podman save "$image" | sealab task run -i --realm sealab/ci/gate dev -- sh -c "cat > /vol/machine/images/${name%:*}.tar"
+  podman save "$image" | sealab task run -i --realm sealab/merge/gate dev -- sh -c "cat > /vol/machine/images/${name%:*}.tar"
 done
 ```
 
 ### Setup
 
-The `sealab/ci` realm owns the volumes, `sealab/ci/gate` contains the daemon, `sealab/ci/gate/fetch` contains the fetches, `sealab/ci/gate/suite` contains the runs, and `sealab/ci/gate/machine` contains the machines.
-Only the tasks of `sealab/ci/gate/machine`, `sealab/ci/gate/nix` and `sealab/ci/gate/check` have the device `kvm`: the realms above hold the word to lend it.
+The `sealab/merge` realm owns the volumes, `sealab/merge/gate` contains the daemon, and the realms below `sealab/merge/gate` contain the tasks of the runs: `fetch`, `suite` and `suite-main`, and with the machine `machine` and `machine-main`.
+`sealab/merge/queue` contains the merge queue (see "The merge queue"), and `sealab/merge/run` is for one-off calls.
+Only the tasks of `machine`, `machine-main`, `nix` and `check` have the device `kvm`: the realms above hold the word to lend it.
 A gate with no `machine` realm runs no machine, and its results say so.
-`sealab/ci` has `/s/git` only so it can give it to `sealab/ci/gate`. `sealab/ci/gate/suite` does not have it, so a test cannot push.
-The tethers `/deps/go` and `/deps/crates` go down to `sealab/ci/gate/fetch`, and `sealab/ci/gate/suite` does not have them.
+`sealab/merge` has `/s/git` only so it can give it to `sealab/merge/gate`. `sealab/merge/gate/suite` does not have it, so a test cannot push.
+The tethers `/deps/go` and `/deps/crates` go down to `sealab/merge/gate/fetch`, and the realms of the suites do not have them.
 The suite reads the `crates` volume and cannot write it.
 A test can write to the runs' volume, so a result proves nothing about a commit that sets out to deceive the gate.
-The gate needs `/sys/realm` as well as `/sys/task` to run a task in `fetch`, `suite`, `machine`, `nix`, and `check` and to read their limits, and `/sys/service` to find an item list.
+The gate needs `/sys/realm` as well as `/sys/task` to run a task in the realms below it and to read their limits, and `/sys/service` to find an item list.
 The `work` volume has the same path, `/vol/work`, in each realm of the gate that has it, and so have the `crates` volume, `/vol/crates`, the `machine` volume, `/vol/machine`, and the `vm` volume, `/vol/vm`.
 
 The realm `sealab` has the word `dev`, the name `/s/git` and the tethers `/deps/go` and `/deps/crates` (see "The work environment").
-`/deps/go` reaches Go's module proxy and checksum database, so a task of `sealab/ci/gate` or `sealab/ci/gate/fetch` can fetch a module too.
-On the host, run these commands to serve `/ci/gate` in `sealab`.
+`/deps/go` reaches Go's module proxy and checksum database, so a task of `sealab/merge/gate` or `sealab/merge/gate/fetch` can fetch a module too.
+On the host, run these commands to serve `/gate` in `sealab/merge`.
 Then add the machine, as "Add the machine" says.
+The memory holds both suites and 2 GiB more.
 
 ```
-sealab realm new sealab/ci --image dev --bind /s/git --bind /sys/realm --bind /sys/service --bind /sys/task \
-  --tether /deps/go --tether /deps/crates --memory 20G --processes 2048
-sealab volume new state --realm sealab/ci
-sealab volume new work --realm sealab/ci
-sealab volume new crates --realm sealab/ci
-sealab realm new sealab/ci/gate --image dev --bind /s/git --bind /sys/realm --bind /sys/service --bind /sys/task \
+sealab realm new sealab/merge --image dev --bind /s/git --bind /sys/realm --bind /sys/service --bind /sys/task \
+  --tether /deps/go --tether /deps/crates --memory 34G --processes 8192
+sealab volume new state --realm sealab/merge
+sealab volume new work --realm sealab/merge
+sealab volume new crates --realm sealab/merge
+sealab realm new sealab/merge/gate --image dev --bind /s/git --bind /sys/realm --bind /sys/service --bind /sys/task \
   --tether /deps/go --tether /deps/crates --volume state:state --volume work:work --volume crates:crates
-sealab realm new sealab/ci/gate/fetch --image dev --tether /deps/go --tether /deps/crates --volume work:work --volume crates:crates
-sealab realm new sealab/ci/gate/suite --image dev --volume work:work --volume crates:crates:ro \
-  --cpus 6 --memory 16G --processes 1536
-sealab task run --realm sealab/ci/gate dev -- sh -c \
+sealab realm new sealab/merge/gate/fetch --image dev --tether /deps/go --tether /deps/crates --volume work:work --volume crates:crates
+for suite in suite suite-main; do
+  sealab realm new sealab/merge/gate/$suite --image dev --volume work:work --volume crates:crates:ro \
+    --cpus 6 --memory 16G --processes 1536
+done
+sealab task run --realm sealab/merge/gate dev -- sh -c \
   'git clone -q sealab::s/git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
-sealab daemon new gate --realm sealab/ci/gate --serve gate dev -- /vol/state/gate --name gate --state /vol/state
-sealab realm bind sealab --bind /ci/gate=./ci/gate/gate
+sealab daemon new gate --realm sealab/merge/gate --serve gate dev -- /vol/state/gate --name gate --state /vol/state
+sealab realm bind sealab/merge --bind /gate=./gate/gate
+sealab realm new sealab/merge/run --image dev --bind /gate --bind /sys/service
 ```
 
-- If `sealab` has the git service at a different path, give it to `sealab/ci` with an option such as `--bind /s/git=/git/sealab`.
-- To file the item, give `sealab/ci` an item list, for example with `--bind /s/items=/items/atrt`, and then give it to `sealab/ci/gate` with `--bind /s/items`.
-- To give a realm below `sealab` access to the gate, run `sealab realm bind sealab/REALM --bind /ci`, which includes every name under `/ci`.
+- To call the gate once, run `sealab task run --realm sealab/merge/run dev -- sealab service call /gate/List`.
+- If `sealab` has the git service at a different path, give it to `sealab/merge` with an option such as `--bind /s/git=/git/sealab`.
+- To file the item, give `sealab/merge` an item list, for example with `--bind /s/items=/items/atrt`, and then give it to `sealab/merge/gate` with `--bind /s/items`.
+- To give a realm below `sealab` access to the gate, run `sealab realm bind sealab --bind /gate=./merge/gate/gate`, and then `sealab realm bind sealab/REALM --bind /gate`.
 
 A gate with no `fetch` realm needs the realm, the `crates` volume and the tethers.
 Wait until `List` shows no run, and run these commands:
 
 ```
-sealab daemon stop --realm sealab/ci/gate gate
-sealab realm bind sealab/ci --tether /deps/go --tether /deps/crates
-sealab volume new crates --realm sealab/ci
-sealab realm bind sealab/ci/gate --tether /deps/go --tether /deps/crates --volume crates:crates
-sealab realm new sealab/ci/gate/fetch --image dev --tether /deps/go --tether /deps/crates --volume work:work --volume crates:crates
-sealab realm bind sealab/ci/gate/suite --volume crates:crates:ro
-sealab task run --realm sealab/ci/gate dev -- sh -c \
+sealab daemon stop --realm sealab/merge/gate gate
+sealab realm bind sealab/merge --tether /deps/go --tether /deps/crates
+sealab volume new crates --realm sealab/merge
+sealab realm bind sealab/merge/gate --tether /deps/go --tether /deps/crates --volume crates:crates
+sealab realm new sealab/merge/gate/fetch --image dev --tether /deps/go --tether /deps/crates --volume work:work --volume crates:crates
+sealab realm bind sealab/merge/gate/suite --volume crates:crates:ro
+sealab task run --realm sealab/merge/gate dev -- sh -c \
   'git clone -q sealab::s/git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
-sealab daemon start --realm sealab/ci/gate gate
+sealab daemon start --realm sealab/merge/gate gate
 ```
 
 The program requires `--name`, the name it serves, and `--state`, its state directory.
 `--work` is the runs' volume, `/vol/work` by default.
 `--realm` is the runs' realm (`suite` by default), `--fetch` is the fetches' realm (`fetch` by default), `--crates` is the volume of the crates (`/vol/crates` by default), `--image` is the word for their image (`dev` by default), and `--remote` is the git remote that has the commits (`sealab::s/git` by default).
+`--after-merge` runs the whole suite on a `main` that moved, after each merge (on by default).
 `--daily` is how often the gate runs the whole suite on a `main` that moved (`24h` by default), and 0 means never.
 `--machine` is the machines' realm (`machine` by default), `--machine-image` the word for their image (`gate-machine` by default), `--vm` the volume that they write (`/vol/vm` by default), and `--machine-files` the volume that holds the machine (`/vol/machine` by default).
+The realms of the second lane have the names of `--realm` and `--machine` with `-main` after them.
 For the Nix checks, `--nix` is the realm of the build (`nix` by default), `--check` that of the test drivers (`check` by default), `--nix-image` the word for their image (`nix` by default), `--job`, `--closure`, `--nix-out` and `--disk` the volumes (`/vol/job`, `/vol/closure`, `/vol/nixout` and `/vol/disk` by default), of which the gate's realm has the first three at these paths, `--check-closure` the path of the volume of `--closure` in the realm of the test drivers (`/vol/nix` by default), and `--tools` the store that holds qemu in the realm of the build (`/vol/nix` by default).
 
-The state directory contains the queue, the results, and the flakes.
-When the gate restarts, it reloads its queue and rejoins the tasks that were running, that of the machine too.
+The state directory contains the two queues, the results, the flakes, and what `tested` and `main_failed` say.
+When the gate restarts, it reloads its queues and rejoins the tasks that were running, of both lanes, those of the machines too.
 To deploy a new build of the gate, stop the daemon, run the build command again, and start the daemon:
 
 ```
-sealab daemon stop --realm sealab/ci/gate gate
-sealab daemon start --realm sealab/ci/gate gate
+sealab daemon stop --realm sealab/merge/gate gate
+sealab daemon start --realm sealab/merge/gate gate
 ```
 
 #### Add the machine
@@ -578,22 +625,24 @@ Build the image of its task and give the words to the root and to `sealab`, as "
 Then wait until `List` shows no run, and run these commands.
 
 ```
-sealab daemon stop --realm sealab/ci/gate gate
-sealab realm bind sealab/ci --image gate-machine --device kvm --memory 28G
-sealab volume new machine --realm sealab/ci
-sealab volume new vm --realm sealab/ci
-sealab realm bind sealab/ci/gate --image gate-machine --device kvm --volume machine:machine --volume vm:vm
+sealab daemon stop --realm sealab/merge/gate gate
+sealab realm bind sealab/merge --image gate-machine --device kvm --memory 50G
+sealab volume new machine --realm sealab/merge
+sealab volume new vm --realm sealab/merge
+sealab realm bind sealab/merge/gate --image gate-machine --device kvm --volume machine:machine --volume vm:vm
 ```
 
 Fill the volume `machine`, as "Build the machine" says.
 Then make the realm, build the gate, and start it:
 
 ```
-sealab realm new sealab/ci/gate/machine --image gate-machine --device kvm \
-  --volume work:work:ro --volume machine:machine:ro --volume vm:vm --cpus 4 --memory 8G --processes 1024
-sealab task run --realm sealab/ci/gate dev -- sh -c \
+for machine in machine machine-main; do
+  sealab realm new sealab/merge/gate/$machine --image gate-machine --device kvm \
+    --volume work:work:ro --volume machine:machine:ro --volume vm:vm --cpus 4 --memory 8G --processes 1024
+done
+sealab task run --realm sealab/merge/gate dev -- sh -c \
   'git clone -q sealab::s/git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
-sealab daemon start --realm sealab/ci/gate gate
+sealab daemon start --realm sealab/merge/gate gate
 ```
 
 ### The Nix checks
@@ -626,6 +675,7 @@ A download does not answer when the log of a build has a line of Nix or of Go wi
 
 The build runs beside the suite and the machine when the memory limit that binds the gate holds the limits of `suite`, `nix` and, when the gate has one, `machine`, and 2 GiB more.
 Else it runs after the suite, beside the machine when that fits, and else after the machine.
+It also waits while the other lane has its Nix part.
 The limit of `check` counts in place of that of `nix` when it is larger.
 At most two test drivers run at one time, and a second try runs alone.
 
@@ -650,7 +700,7 @@ A store path is named by its derivation or by the hash of its content, so a buil
 A build that breaks out of the sandbox, by a flaw of Nix or of the kernel of the machine, controls the whole disk, and through it each later run.
 After such a doubt, remove `kept.qcow2` from the volume `disk` while no run is under way.
 A test driver of the commit can write the volume `nixout`, which has no bound, and it can forge what the run of its own commit says.
-The next run that has a Nix check empties that volume and the volume `closure`.
+The next Nix part, of either lane, empties that volume and the volume `closure`.
 The gate reads the report of the build from the volume `closure`, which `check` mounts read-only, so a driver cannot write it.
 
 #### Set up the Nix checks
@@ -672,14 +722,14 @@ sealab realm bind sealab --image gate-nix --device kvm --tether /deps/nix
 Wait until `List` shows no run, and run these commands:
 
 ```
-sealab daemon stop --realm sealab/ci/gate gate
-sealab realm bind sealab/ci --image gate-nix --device kvm --tether /deps/nix --memory 38G
-sealab volume new job --realm sealab/ci
-sealab volume new closure --realm sealab/ci
-sealab volume new nixout --realm sealab/ci
-sealab volume new disk --realm sealab/ci
-sealab volume new tools --realm sealab/ci
-sealab realm bind sealab/ci/gate --image gate-nix --device kvm --tether /deps/nix \
+sealab daemon stop --realm sealab/merge/gate gate
+sealab realm bind sealab/merge --image gate-nix --device kvm --tether /deps/nix --memory 62G
+sealab volume new job --realm sealab/merge
+sealab volume new closure --realm sealab/merge
+sealab volume new nixout --realm sealab/merge
+sealab volume new disk --realm sealab/merge
+sealab volume new tools --realm sealab/merge
+sealab realm bind sealab/merge/gate --image gate-nix --device kvm --tether /deps/nix \
   --volume job:job --volume closure:closure --volume nixout:nixout --volume disk:disk --volume tools:tools
 ```
 
@@ -687,28 +737,28 @@ Fill the volume `tools`, and put the clean disk in the volume `disk`.
 Each command empties its volume first:
 
 ```
-nix run .#gate-nix-volume | sealab task run -i --realm sealab/ci/gate dev -- \
+nix run .#gate-nix-volume | sealab task run -i --realm sealab/merge/gate dev -- \
   sh -c 'cd /vol/tools && chmod -R u+w . && find . -mindepth 1 -delete && tar -x'
 nix build .#gate-nix-disk
-sealab task run -i --realm sealab/ci/gate dev -- \
+sealab task run -i --realm sealab/merge/gate dev -- \
   sh -c 'cd /vol/disk && find . -mindepth 1 -delete && cat > clean.qcow2' < result/nixos.qcow2
 ```
 
 Then make the two realms, build the gate, and start it:
 
 ```
-sealab realm new sealab/ci/gate/nix --image gate-nix --device kvm --tether /deps/go --tether /deps/crates --tether /deps/nix \
+sealab realm new sealab/merge/gate/nix --image gate-nix --device kvm --tether /deps/go --tether /deps/crates --tether /deps/nix \
   --volume job:job:ro --volume tools:nix:ro --volume closure:closure --volume nixout:nixout --volume disk:disk \
   --cpus 6 --memory 12G --processes 1024
-sealab realm new sealab/ci/gate/check --image gate-nix --device kvm \
+sealab realm new sealab/merge/gate/check --image gate-nix --device kvm \
   --volume job:job:ro --volume closure:nix:ro --volume nixout:nixout --cpus 4 --memory 12G --processes 1024
-sealab task run --realm sealab/ci/gate dev -- sh -c \
+sealab task run --realm sealab/merge/gate dev -- sh -c \
   'git clone -q sealab::s/git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
-sealab daemon start --realm sealab/ci/gate gate
+sealab daemon start --realm sealab/merge/gate gate
 ```
 
 A download that the tether refuses counts as one that does not answer, and the error of `Check` has the line of Nix, of curl or of Go.
-While the task of the build is there, `sealab task output --realm sealab/ci/gate/nix --tether TASK` names the host: add it to the tether.
+While the task of the build is there, `sealab task output --realm sealab/merge/gate/nix --tether TASK` names the host: add it to the tether.
 The gate removes the task at the end of each try.
 
 ## The merge queue
@@ -720,7 +770,7 @@ It serves one name with three endpoints. Run `sealab service describe` on the na
 
 | Endpoint | What it does |
 |---|---|
-| `Merge` | Takes `branch`, `commit` (the full ID), `message`, `author` (`Name <address>`), and `host_checked`. It joins the line, and keeps the call open until there is an answer |
+| `Merge` | Takes `branch`, `commit` (the full ID), `message`, `author` (`Name <address>`), `host_checked`, and `repairs_main`. It joins the line, and keeps the call open until there is an answer |
 | `List` | Returns the try under way and its step, the branches that wait in order, and the latest answers |
 | `Drop` | Takes the branch of `commit` out of the line, or ends its try. It cannot end the run of the gate, and says so |
 
@@ -742,7 +792,7 @@ An answer of `Merge` has the branch, its full commit, `result`, `main`, the seco
 
 ### What a try does
 
-The queue tries one branch at a time, in the order requested, with no batches. Callers that ask for the same commit share its try.
+The queue tries one branch at a time, in the order requested, with no batches, but for `repairs_main`. Callers that ask for the same commit share its try.
 Ending a call does not stop the try.
 To learn the answer after a call broke, call `Merge` again with the same commit.
 You get the kept answer while `main` is where that answer left it, and else the queue tries the commit anew.
@@ -752,6 +802,14 @@ While `main` is where that answer left it, the queue pushes the commit that the 
 A merge commit keeps its `message` and `author`, so a call that gives another one makes a new merge commit, and the gate runs it.
 When `main` has moved, the queue joins the branch with the new `main`, and the gate runs that commit.
 `host_checked=true` then holds for the new commit too: the queue does not show you what its result leaves for the host.
+
+While `main_failed` of `List` of the gate is there, the queue lands nothing: the first branch keeps its place, and `trouble` of `List` says why.
+The queue asks before the run of a commit and again before its push.
+A call with `repairs_main=true`, for the change that repairs or undoes the fault, goes first in the line and lands as before.
+It goes behind a repair that came first, and behind a push that may have landed, and else the try under way ends and starts again at its turn.
+A full line still takes a repair, up to 64 repairs.
+When the gate cannot say, as a gate that is away or has no `main_failed`, the queue goes on.
+A queue whose `--main` is not `main` does not ask.
 
 The queue takes the commit that the caller names, also when the branch moved since. The commit must be on a branch of the remote.
 `Merge` takes the full ID of the commit alone, and refuses a shorter one before it fetches.
@@ -794,23 +852,34 @@ The line holds at most 64 branches, and the queue keeps the last 200 answers.
 
 ### Setup of the queue
 
-The queue runs in the realm `sealab/ci/merge`, with `/ci/gate` and a git service.
-The git service must allow the branch that `--main` names and the working branch, as with `--allow refs/heads/main --allow refs/heads/queue/try` (`docs/reference/git.md`).
+The queue runs in the realm `sealab/merge/queue`, with `/gate` and a git service of its own.
+That service is a second one for the same remote (`docs/reference/git.md`, "Setup").
+It must allow the branch that `--main` names and the working branch, as with `--allow refs/heads/main --allow refs/heads/queue/try`.
 Give it `--forward-only refs/heads/main` too, so that no push through it rewinds `main`.
+The `/s/git` of the other realms needs no right to push `main`.
 
-**A realm that holds the queue's name can move `main`, so lend the name with care.**
-The commands below give it to `sealab` as `/merge`, outside `/ci`, so a realm that holds `/ci` does not get it.
+**A realm that holds the queue's name or its git service can move `main`, so lend both with care.**
+The commands below give the git service to `sealab` and `sealab/merge`, which only pass it down, and the name to `sealab` as `/merge`.
 
-After the gate is set up (see "Setup"), run these commands on the host:
+After the gate is set up (see "Setup"), run these commands on the host.
+`REMOTE` and `ADDRESS` are those of the first git service, and the volume `key` holds its key:
 
 ```
-sealab realm bind sealab/ci --bind /ci/gate=./gate/gate
-sealab volume new merge --realm sealab/ci
-sealab realm new sealab/ci/merge --image dev --bind /s/git --bind /ci/gate --volume merge:state
-sealab task run --realm sealab/ci/merge dev -- sh -c \
+mkdir -p -m 0700 ~/.local/state/sealab/git-merge
+sealab volume new state-merge --realm svc/git --dir ~/.local/state/sealab/git-merge
+sealab realm new svc/git/merge --image git --tether /net/git --volume key:key:ro --volume state-merge:state
+sealab daemon new merge --realm svc/git/merge --serve git git -- \
+  --name git --key /vol/key/key --state /vol/state --remote REMOTE --address ADDRESS \
+  --allow refs/heads/main --allow refs/heads/queue/try --forward-only refs/heads/main
+sealab realm bind --bind /git/merge=./svc/git/merge/git
+sealab realm bind sealab --bind /git/merge
+sealab realm bind sealab/merge --bind /git/merge
+sealab volume new merge --realm sealab/merge
+sealab realm new sealab/merge/queue --image dev --bind /s/git=/git/merge --bind /gate --volume merge:state
+sealab task run --realm sealab/merge/queue dev -- sh -c \
   'git clone -q sealab::s/git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/merge ./ci/merge'
-sealab daemon new merge --realm sealab/ci/merge --serve merge dev -- /vol/state/merge --name merge --state /vol/state
-sealab realm bind sealab --bind /merge=./ci/merge/merge
+sealab daemon new merge --realm sealab/merge/queue --serve merge dev -- /vol/state/merge --name merge --state /vol/state --gate /gate
+sealab realm bind sealab --bind /merge=./merge/queue/merge
 ```
 
 To try the queue on another branch, make the branch at the remote, and add `--main dev/merge-trial --try dev/merge-trial-try` to the arguments of the daemon.
@@ -825,8 +894,8 @@ When the queue restarts, it goes on where it was.
 To deploy a new build of the queue, stop the daemon, run the build command again, and start the daemon:
 
 ```
-sealab daemon stop --realm sealab/ci/merge merge
-sealab daemon start --realm sealab/ci/merge merge
+sealab daemon stop --realm sealab/merge/queue merge
+sealab daemon start --realm sealab/merge/queue merge
 ```
 
 ## A version
@@ -913,7 +982,7 @@ On Ubuntu, a Nix build user cannot open `/dev/kvm`, so the machines would run wi
 It is the flake's `dev-image` check, available only on `x86_64-linux`, and does not require a machine: `nix build .#checks.x86_64-linux.dev-image`.
 It does not start a container.
 
-`nix/work-env-test.sh` runs the `work-env` script with stand-in programs in place of `sealab` and `podman`, and checks the realm text for a track (see "The work environment").
+`nix/work-env-test.sh` runs the `work-env` script with stand-in programs in place of `sealab` and `podman`, and checks the realm texts for a track (see "The work environment").
 It is the flake's `work-env` check: `nix build .#checks.x86_64-linux.work-env`.
 
 `nix/switch-test.sh` uses a stand-in program in place of `sealab`, without a machine, to test the `nix/switch.sh` queue, its tethers, when it starts and stops telemetry, and what it reports for a refused realm and for the Linker build.
@@ -981,7 +1050,8 @@ sealab realm bind --image dev=localhost/sealab-dev:dev
 
 ### The work environment
 
-Work on sealab runs in one realm under `sealab` for each *track* (a line of work): `sealab/TRACK`.
+Work on sealab runs in one realm under `sealab/team` for each *track* (a line of work): `sealab/team/TRACK`.
+So `sealab realm list` and `sealab top` show the services of the project in `sealab` apart from its work in `sealab/team`.
 On the host, run this command in the checkout to create or update a track's realm:
 
 ```
@@ -990,12 +1060,14 @@ nix run .#work-env -- TRACK
 
 TRACK must start with a lowercase letter followed by lowercase letters or digits, with a maximum length of 44 bytes.
 It cannot contain `-` because `src.TRACK` is a volume name.
+The volume name also sets the maximum length: it has at most 48 bytes, and `src.` takes four of them.
+The longer realm path does not change this, because each segment of a realm's name can have 63 bytes.
 
 The root already has:
 
 - The `sealab` realm, with `/s/agy`, `/s/git`, `/s/messages`, `/s/telemetry`, `/sys/realm`, `/sys/service`, and `/sys/task`.
 - The names from before, `/git`, `/s/antigravity`, and `/telemetry/write`, in that realm too.
-  The text of a track states them, because `realm apply` removes a bind that its text omits.
+  The texts of `sealab/team` and of a track state them, because `realm apply` removes a bind that its text omits.
 - The `/deps/go` and `/deps/crates` tethers and the `trace` volume in that realm.
 
 These commands on the host make the tethers, and give them to `sealab`:
@@ -1013,13 +1085,21 @@ The command performs these steps, preserving anything that already exists:
 2. It binds the word `dev` to `localhost/sealab-dev:dev` in the root, and binds `dev` in the `sealab` realm.
    The word points to the `dev` tag rather than HASH: each commit produces a new image because its `sealab` binary includes the commit, and the Linker refuses to change a word's source while a task runs in a realm that has that word.
    The bind of this step reads the image again, so a running task keeps its current image and the next task uses the new one.
-3. It creates the `src.TRACK` volume, owned by `sealab`.
-4. For a new realm, it creates the `TRACK` directory in the `trace` volume using a temporary `sealab/TRACK-setup` realm, which it then removes.
-5. It applies the text of `nix/work-env.json` to the `sealab` realm using `sealab realm apply` without `--replace` (see `docs/reference/realms.md`, "A realm's inside as a text").
-6. If the clone does not exist yet, it clones `sealab::s/git` to `/vol/src/sealab` with git.
+3. For a new track, it creates the `team/TRACK` directory in the `trace` volume using a temporary `sealab/TRACK-setup` realm, which it then removes.
+4. It makes or changes the realm `sealab/team`, with the text `sealab` of `nix/work-env.json`.
+5. It creates the `src.TRACK` volume, owned by `sealab/team`.
+6. It makes or changes the realm of the track, with the text `sealab/team` of `nix/work-env.json`.
+7. If the clone does not exist yet, it clones `sealab::s/git` to `/vol/src/sealab` with git.
    If the clone does not have `.jj`, it runs `jj git init --colocate` in the clone.
 
-The realm has one image, `dev`, for every task: agents of any harness, plain commands, Go, and Rust.
+Each of steps 4 and 6 is `sealab realm apply` without `--replace` (see `docs/reference/realms.md`, "A realm's inside as a text").
+`apply` acts in the realm of its task, so step 4 runs in a task of `sealab` and step 6 in a task of `sealab/team`.
+
+The realm `sealab/team` holds what each track needs and lends it: the word `dev`, the names above, the two tethers, and the part `trace/team` of the `trace` volume as its volume `trace`.
+It has no daemons, variables, or limits of its own, and no work runs in it: its one task is the short `apply` of step 6.
+The limits of `sealab` and of each track apply.
+
+The realm of a track has one image, `dev`, for every task: agents of any harness, plain commands, Go, and Rust.
 The word `dev` replaces the `agent`, `work`, and `base` words used in other realms.
 The image holds the modules of `go.mod`.
 The realm holds `/deps/go`, so `go get MODULE@VERSION` fetches any other module (`docs/reference/agents.md`, "Go modules for a realm").
@@ -1030,17 +1110,23 @@ The realm has `/s/agy` for `agy` and `/s/messages` for `claude`.
 `images/agent/Containerfile` defines each harness version and the checksums for `claude` and `agy` via `ARG`, which the flake reads (`nix/packages.nix`, `containerArg`), while the two checksums for `codex` are in `nix/packages.nix`.
 A commit that changes those values produces a new image, and running `nix run .#work-env -- TRACK` in that checkout loads it.
 
-`nix run .#work-env -- --text TRACK` prints the realm text and does nothing else.
-The text specifies the exact state of `sealab/TRACK`: any variable, word, or volume that the realm has but the text omits is removed.
-To see what an existing realm has, run `sealab realm show sealab/TRACK` on the host.
+`nix run .#work-env -- --text TRACK` prints the two texts, each under the realm that it applies to, and does nothing else.
+The texts specify the exact state of `sealab/team` and of `sealab/team/TRACK`: any variable, word, or volume that a stated realm has but its text omits is removed.
+To see what an existing realm has, run `sealab realm show sealab/team/TRACK` on the host.
 
 The command exits with status 3 if any difference remains, and lists each remaining difference:
 
-- While a task runs in `sealab/TRACK` or in a realm below it, the Linker refuses any change that removes something from the realm, leaving the realm unchanged.
-- While a realm below `sealab/TRACK` has something that the text removes, such as the `agent` word or the `gomod` volume of an earlier team, the Linker refuses the change even when no task is running.
-  The `work` and `review` realms from an earlier team are examples of this: after reading their reports, remove them with `sealab realm remove sealab/TRACK/work` and `sealab realm remove sealab/TRACK/review`.
+- While a task runs in `sealab/team/TRACK` or in a realm below it, the Linker refuses any change that removes something from the realm, leaving the realm unchanged.
+- While a task runs in any track, the Linker likewise refuses such a change of `sealab/team`.
+- While any track has something that the text of `sealab/team` removes, the Linker refuses the change of `sealab/team` even when no task is running.
+  The command changes `sealab/team` before the track, so the first run after a change that only removes something ends with status 3.
+  Run the command once for each track, and then once more for any one of them.
+  When the new text also adds something to `sealab/team` that the track takes, the refusal leaves out the addition too, and each run ends with status 1 and leaves the realm of the track as it was.
+  In that case, first add it on the host, for example with `sealab realm bind sealab/team --bind /NAME`, and then run the command once for each track and once more.
+- While a realm below `sealab/team/TRACK` has something that the text removes, such as the `agent` word or the `gomod` volume of an earlier team, the Linker refuses the change even when no task is running.
+  The `work` and `review` realms from an earlier team are examples of this: after reading their reports, remove them with `sealab realm remove sealab/team/TRACK/work` and `sealab realm remove sealab/team/TRACK/review`.
 
-Run the command again after those tasks have ended and those realms are removed.
+For the other cases, run the command again after those tasks have ended and those realms are removed.
 
 To roll back to an older image, point the `:dev` tag to the older tag, and bind the word again:
 
@@ -1055,8 +1141,12 @@ The next run of `work-env` moves the tag and the word to the image of its checko
 To remove a track, remove its realm (which stops its tasks), and then remove its volume:
 
 ```
-sealab realm remove sealab/TRACK
-sealab volume remove --realm sealab src.TRACK
+sealab realm remove sealab/team/TRACK
+sealab volume remove --realm sealab/team src.TRACK
 ```
 
-The track's records remain in the `TRACK` directory of the `trace` volume.
+The track's records remain in the `team/TRACK` directory of the `trace` volume.
+
+A track that an older checkout made is the realm `sealab/TRACK`, with the volume `src.TRACK` of `sealab` and its records in `trace/TRACK`.
+`work-env` neither moves nor removes them.
+To remove such a track, run `sealab realm remove sealab/TRACK`, and then `sealab volume remove --realm sealab src.TRACK`.

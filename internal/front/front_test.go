@@ -20,7 +20,6 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
 	"tangled.org/olix0r.net/sealab/internal/find/findtest"
-	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
 // TestMain is the front when the test binary runs under the name of a harness.
@@ -30,24 +29,18 @@ import (
 func TestMain(m *testing.M) {
 	switch name := filepath.Base(os.Args[0]); name {
 	case "claude", "codex", "agy":
-		kinds := slices.Clone(proxy.Kinds)
-		for i := range kinds {
-			if kinds[i].Network == "tcp" {
-				kinds[i].Address = os.Getenv("FRONT_TCP")
-			}
-		}
 		var getuid func() int
 		if uid, err := strconv.Atoi(os.Getenv("FRONT_UID")); err == nil {
 			getuid = func() int { return uid }
 		}
-		os.Exit(Run(Config{Name: name, Args: os.Args[1:], Environ: os.Environ(), Kinds: kinds, getuid: getuid,
+		os.Exit(Run(Config{Name: name, Args: os.Args[1:], Environ: os.Environ(), getuid: getuid,
 			atInbox: func(step string) {
 				if step == os.Getenv("FRONT_AT") {
 					syscall.Kill(os.Getpid(), signals[os.Getenv("FRONT_SIGNAL")])
 					time.Sleep(200 * time.Millisecond)
 				}
 			},
-			Socket: os.Getenv("FRONT_SOCKET"), OTLPAddress: os.Getenv("FRONT_OTLP"),
+			Socket:  os.Getenv("FRONT_SOCKET"),
 			Libexec: os.Getenv("FRONT_LIBEXEC"), Dir: os.Getenv("FRONT_DIR"), ServeDir: os.Getenv("FRONT_SERVE")}))
 	}
 	os.Exit(m.Run())
@@ -61,11 +54,11 @@ const systemPrompt = "You work in a task, a container with no network by default
 // fixture is what a test gives a front: a directory of the programs of the
 // vendors with one stand-in for each name, a directory of the local addresses,
 // the socket of a realm that holds the service of each kind and the intake of
-// telemetry, free addresses for the kinds of a port and for OTLP, a directory of
-// the served names that is not there, and a directory of the record.
+// telemetry, a directory of the served names that is not there, and a directory
+// of the record.
 type fixture struct {
-	rec, libexec, dir, serve, tcp, otlp, socket string
-	realm                                       *findtest.Stand
+	rec, libexec, dir, serve, socket string
+	realm                            *findtest.Stand
 }
 
 // holding is a stand-in realm that holds the service of the kind of each
@@ -78,14 +71,6 @@ func holding(t *testing.T) (*findtest.Stand, string) {
 	l := connecttest.New(t)
 	l.Realm(stand)
 	return stand, l.Socket
-}
-
-// freeAddress is an address of the loopback that nothing listens on.
-func freeAddress(t *testing.T) string {
-	t.Helper()
-	ln := listen(t, "tcp", "127.0.0.1:0")
-	ln.Close()
-	return ln.Addr().String()
 }
 
 // shortDir is a temporary directory with a short path, because the path of a
@@ -133,7 +118,6 @@ func standIn(t *testing.T, script string) *fixture {
 		}
 	}
 	f.realm, f.socket = holding(t)
-	f.tcp, f.otlp = freeAddress(t), freeAddress(t)
 	return f
 }
 
@@ -151,8 +135,8 @@ func (f *fixture) command(t *testing.T, name string, env []string, args ...strin
 	}
 	cmd := exec.Command(link, args...)
 	cmd.Env = append([]string{"PATH=/usr/bin:/bin", "REC=" + f.rec, "FRONT_LIBEXEC=" + f.libexec,
-		"FRONT_DIR=" + f.dir, "FRONT_SERVE=" + f.serve, "FRONT_TCP=" + f.tcp,
-		"FRONT_SOCKET=" + f.socket, "FRONT_OTLP=" + f.otlp}, env...)
+		"FRONT_DIR=" + f.dir, "FRONT_SERVE=" + f.serve,
+		"FRONT_SOCKET=" + f.socket}, env...)
 	cmd.Stdin = strings.NewReader("a line\n")
 	return cmd
 }
@@ -381,6 +365,25 @@ func TestWithNoServiceOfItsKindTheFrontStartsNoHarness(t *testing.T) {
 			if r.status != 1 || r.stderr != want || f.ran() {
 				t.Errorf("%s: status %d, stderr %q, harness ran %v", name, r.status, r.stderr, f.ran())
 			}
+		}
+	}
+}
+
+// A directory of the addresses that is a link gives claude no socket, and the
+// front says so in one line. A task then starts no harness. Other arguments
+// start the program all the same.
+func TestAFrontWhoseAddressCannotBeMadeSaysSo(t *testing.T) {
+	for arg, status := range map[string]int{"task": 1, "--version": 0} {
+		f := standIn(t, recorder)
+		link := filepath.Join(shortDir(t), "link")
+		if err := os.Symlink(f.dir, link); err != nil {
+			t.Fatal(err)
+		}
+		f.dir = link
+		r := f.run(t, "claude", goodEnv, arg)
+		want := "claude: the directory of the addresses " + link + " is a link or no directory\n"
+		if r.status != status || r.stderr != want || f.ran() != (status == 0) {
+			t.Errorf("%s: status %d, stderr %q, harness ran %v", arg, r.status, r.stderr, f.ran())
 		}
 	}
 }

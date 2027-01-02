@@ -93,7 +93,7 @@ func (c *choice) setNix(src string) {
 }
 
 // hasNix says whether the gate has the realms of the Nix part.
-func (g *gate) hasNix(ctx context.Context) (bool, error) {
+func (g *lane) hasNix(ctx context.Context) (bool, error) {
 	for _, realm := range []string{g.cfg.Nix, g.cfg.Check} {
 		if _, err := g.tasks.show(ctx, realm); err != nil {
 			if isCode(err, service.NotFound) {
@@ -128,7 +128,7 @@ func (e entry) checkLabel(name string) string { return e.label() + "-check-" + n
 func (e entry) againLabel(name string) string { return e.label() + "-again-" + name }
 
 // nixTasks calls drop for each task that the Nix part of e can have.
-func (g *gate) nixTasks(e entry, drop func(c *taskClient, label string)) {
+func (g *lane) nixTasks(e entry, drop func(c *taskClient, label string)) {
 	if e.Choice == nil || len(e.Choice.Nix) == 0 {
 		return
 	}
@@ -149,9 +149,56 @@ type nixDone struct {
 	err error
 }
 
-// runNix builds the checks of e and runs their test drivers, checksAtOnce at a
+// nixFile holds what the Nix part of the run of e gave, once it ended. The
+// other lane then takes the volumes of the part, so a new start reads no report
+// there.
+func (g *gate) nixFile(e entry) string { return filepath.Join(g.cfg.State, "nix-"+e.ID+".json") }
+
+type nixEnd struct {
+	Report report `json:"report"`
+	Log    []byte `json:"log"`
+}
+
+// nixKept gives the end of the Nix part of the run of e, when it is kept.
+func (g *gate) nixKept(e entry) (nixDone, bool) {
+	var kept nixEnd
+	data, err := os.ReadFile(g.nixFile(e))
+	if err != nil || json.Unmarshal(data, &kept) != nil {
+		return nixDone{}, false
+	}
+	return nixDone{rep: kept.Report, log: kept.Log}, true
+}
+
+func (g *gate) forgetNix(e entry) { os.Remove(g.nixFile(e)) }
+
+// runNix gives the end of the Nix part of the run of e. It holds the realm of
+// the build for the whole part, and gives it up when the part has its end.
+func (g *lane) runNix(ctx context.Context, e entry) nixDone {
+	if d, ok := g.nixKept(e); ok {
+		return d
+	}
+	if _, err := g.take(ctx, e.buildLabel(), g.cfg.Nix, true); err != nil {
+		return nixDone{err: err}
+	}
+	d := g.checkNix(ctx, e)
+	if d.err != nil {
+		return d
+	}
+	data, err := json.Marshal(nixEnd{d.rep, d.log})
+	if err == nil {
+		err = replace(g.nixFile(e), data)
+	}
+	if err != nil {
+		d.err = fmt.Errorf("the gate cannot keep the end of the Nix part: %v", err)
+		return d
+	}
+	g.release(e.buildLabel())
+	return d
+}
+
+// checkNix builds the checks of e and runs their test drivers, checksAtOnce at a
 // time. A check that failed runs once more, alone, after the first tries.
-func (g *gate) runNix(ctx context.Context, e entry) (d nixDone) {
+func (g *lane) checkNix(ctx context.Context, e entry) (d nixDone) {
 	var names []nixName
 	for _, word := range e.Choice.Nix {
 		if n, ok := nixNamed(strings.TrimPrefix(word, nixWord+":")); ok {
@@ -271,12 +318,12 @@ func deadline(limit time.Duration) string {
 }
 
 // nixOut is the directory dir of the output of the Nix part of the run of e.
-func (g *gate) nixOut(e entry, dir string) string { return filepath.Join(g.cfg.NixOut, e.ID, dir) }
+func (g *lane) nixOut(e entry, dir string) string { return filepath.Join(g.cfg.NixOut, e.ID, dir) }
 
 // prepareNix gives the build its program, the names and the source of the
 // commit, from the copy of the gate: no task of the commit writes the volume
 // of these. It removes the outputs of the run before.
-func (g *gate) prepareNix(ctx context.Context, e entry, names []nixName) error {
+func (g *lane) prepareNix(ctx context.Context, e entry, names []nixName) error {
 	if err := cmp.Or(emptyDir(g.cfg.Job), emptyDir(g.cfg.NixOut)); err != nil {
 		return err
 	}
@@ -293,14 +340,18 @@ func (g *gate) prepareNix(ctx context.Context, e entry, names []nixName) error {
 	return copyProgram(filepath.Join(g.cfg.Job, binaryFile))
 }
 
-// emptyDir removes what dir holds, and not dir, which is a volume.
-func emptyDir(dir string) error {
+// emptyDir removes what dir holds but the names of keep, and not dir, which is
+// a volume.
+func emptyDir(dir string, keep ...string) error {
 	openUp(dir)
 	all, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 	for _, d := range all {
+		if slices.Contains(keep, d.Name()) {
+			continue
+		}
 		if err := removeAll(filepath.Join(dir, d.Name())); err != nil {
 			return err
 		}
@@ -312,7 +363,7 @@ func emptyDir(dir string) error {
 // from the directory dir of the output of the run. The report of the build is
 // in the volume of the closure: a driver can write each file of the outputs,
 // and a new start of the gate reads this report again.
-func (g *gate) joinTask(ctx context.Context, e entry, c *taskClient, label, dir string, log *[]byte) (report, error) {
+func (g *lane) joinTask(ctx context.Context, e entry, c *taskClient, label, dir string, log *[]byte) (report, error) {
 	var rep report
 	state, err := c.wait(ctx, label)
 	if err != nil {

@@ -34,13 +34,14 @@ Claude Code exports telemetry when a realm's maker sets these variables in the r
 Exporting spans also requires `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1`.
 With `CLAUDE_CODE_PROPAGATE_TRACEPARENT=1`, the server's span for a model call appears under Claude Code's own span for that call, and a task started by a Bash tool command appears under that tool.
 Without it, both appear under the task, alongside its turns.
-Claude Code then sends telemetry to `127.0.0.1:4318`, the default exporter address.
+Claude Code then sends telemetry to the address in `OTEL_EXPORTER_OTLP_ENDPOINT`, which its front sets to its own port (`docs/reference/agents.md`, "The addresses of a front").
+With no such variable, it sends to `127.0.0.1:4318`, the default exporter address.
 It sends a span for each prompt, model call, and tool call, a log record for each step, and token and cost counts as metrics.
 `OTEL_LOG_USER_PROMPTS=1` includes prompt text, and `OTEL_LOG_TOOL_CONTENT=1` includes tool output.
 `CLAUDE_CODE_OTEL_CONTENT_MAX_LENGTH=4096` truncates each tool output at 4,096 characters.
 Set this variable whenever you enable tool content: untruncated outputs can make an export larger than the service accepts, causing the service to reject the entire export.
 
-The Antigravity CLI `agy` sends telemetry to the same address when `ANTIGRAVITY_OTEL_ENABLED=true` is set in the realm's environment (see `agents.md`, "The Antigravity CLI").
+The Antigravity CLI `agy` sends telemetry when `ANTIGRAVITY_OTEL_ENABLED=true` is set in the realm's environment, to the address in `ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT`, which its front sets to its own port (see `agents.md`, "The Antigravity CLI").
 `agy` does not read trace context, and each of its spans starts its own trace.
 The intake moves those spans into the task's trace (see "The intake") with a link back to where each span came from.
 

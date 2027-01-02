@@ -75,7 +75,7 @@ func (h *attachedHost) sealab(stdin io.Reader, stdout, stderr io.Writer, args ..
 
 // An attached task reads its input, prints on both streams and gives its
 // status to "task run".
-func TestAnAttachedTaskReadsALineAndPrintsOnBothStreams(t *testing.T) {
+func TestCoreAnAttachedTaskReadsALineAndPrintsOnBothStreams(t *testing.T) {
 	h := newAttachedHost(t)
 	var stdout, stderr strings.Builder
 	code := h.sealab(strings.NewReader("hello\n"), &stdout, &stderr, "task", "run", "-i", "--realm", "attached", "base",
@@ -102,7 +102,7 @@ func (w *restarting) Write(b []byte) (int, error) {
 
 // A task that prints goes on while the Runner restarts, and its caller gets
 // every byte: the Runner carries none of them.
-func TestAnAttachedTaskPrintsWhileTheRunnerRestarts(t *testing.T) {
+func TestCoreAnAttachedTaskPrintsWhileTheRunnerRestarts(t *testing.T) {
 	h := newAttachedHost(t)
 	const size = 200_000_000
 	stdout := &restarting{h: h.runner}

@@ -2,7 +2,8 @@
 # (`docs/reference/building.md`, "The work environment"). `flake.nix` runs it
 # with bash, with `sealab` and `podman` of the host in PATH, and with these:
 #
-#   WORK_ENV_TEXT   the text of the realm, with @TRACK@ for the track
+#   WORK_ENV_TEXT   the texts, each under the realm that it goes to, with
+#                   @TRACK@ for the track
 #   WORK_ENV_IMAGE  the program that writes the image `sealab-dev`
 #   WORK_ENV_HASH   the store hash of that program, the tag of its content
 #
@@ -36,7 +37,7 @@ if [ -n "$textOnly" ]; then
 fi
 
 status=0
-realm=sealab/$track
+realm=sealab/team/$track
 latest=localhost/sealab-dev:dev
 image=localhost/sealab-dev:$WORK_ENV_HASH
 
@@ -65,34 +66,42 @@ if [ "$(sealab realm show sealab --json | jq -r '.images[]? | select(.image == "
   sealab realm bind sealab --image dev || keep
 fi
 
-sealab volume show --realm sealab "src.$track" >/dev/null 2>&1 ||
-  sealab volume new --realm sealab "src.$track"
-
-# The part `trace/TRACK` needs its directory before a task of the realm starts.
-# A realm below `sealab` that holds the volume whole makes it, so it does not
-# matter whether `sealab` owns the volume. No track has a "-", so the name of
-# that realm is no track's.
+# The part `trace/team` and the part `trace/team/TRACK` need their directory
+# before a task of `sealab/team` and of the track starts. A realm below `sealab`
+# that holds the volume whole makes it. No track has a "-", so the name of that
+# realm is no track's.
 if ! sealab realm show "$realm" >/dev/null 2>&1; then
-  setup=$realm-setup
+  setup=sealab/$track-setup
   sealab realm remove "$setup" >/dev/null 2>&1 || true
   sealab realm new "$setup" --volume trace:trace --image dev
-  sealab task run --realm "$setup" dev -- mkdir -p "/vol/trace/$track"
+  sealab task run --realm "$setup" dev -- mkdir -p "/vol/trace/team/$track"
   sealab realm remove "$setup"
 fi
 
-# `apply` ends with 3 when a difference is left, and it always leaves those of
-# what the text does not state: the other tracks. So the output keeps what is of
-# this track. A daemon that the text does not state is the track's own work.
-applied=0
-answer=$(text | sealab task run -i --realm sealab dev -- sealab realm apply --json -) || applied=$?
-[ "$applied" = 0 ] || [ "$applied" = 3 ] || exit "$applied"
-ours='def ours: .realm == $track or (.kind == "realm" and .name == $track) or (.kind == "volume" and .name == "src." + $track);
-  def left: .differences[] | select(ours and (.kind != "daemon" or .status != "not stated"));'
-jq -r --arg track "$track" "$ours"'
-  (.changes[]?, left) | "\([.kind, .realm, .daemon, .name] | map(select(. != null)) | join(" ")): \(.status)"' <<<"$answer"
-if [ "$(jq --arg track "$track" "$ours"' [left] | length' <<<"$answer")" != 0 ]; then
-  status=3
-fi
+# `put REALM NAME VOLUME` applies the text of REALM in a task of REALM, which is
+# where `apply` acts, and writes what is of the realm NAME below it and of the
+# volume VOLUME. `apply` ends with 3 when a difference is left, and it always
+# leaves those of what the text does not state: the other tracks, and in
+# `sealab` all else. So the output drops them. A daemon that the text does not
+# state is the realm's own work.
+put() {
+  local applied=0 answer ours
+  answer=$(text | jq --arg realm "$1" '.[$realm]' |
+    sealab task run -i --realm "$1" dev -- sealab realm apply --json -) || applied=$?
+  [ "$applied" = 0 ] || [ "$applied" = 3 ] || exit "$applied"
+  ours='def ours: .realm == $name or (.kind == "realm" and .name == $name) or (.kind == "volume" and .name == $volume);
+    def left: .differences[] | select(ours and (.kind != "daemon" or .status != "not stated"));'
+  jq -r --arg name "$2" --arg volume "$3" "$ours"'
+    (.changes[]?, left) | "\([.kind, .realm, .daemon, .name] | map(select(. != null)) | join(" ")): \(.status)"' <<<"$answer"
+  if [ "$(jq --arg name "$2" --arg volume "$3" "$ours"' [left] | length' <<<"$answer")" != 0 ]; then
+    status=3
+  fi
+}
+
+put sealab team ""
+sealab volume show --realm sealab/team "src.$track" >/dev/null 2>&1 ||
+  sealab volume new --realm sealab/team "src.$track"
+put sealab/team "$track" "src.$track"
 
 # shellcheck disable=SC2016 # The task's shell reads the script.
 sealab task run --realm "$realm" dev -- bash -c 'set -e
