@@ -133,9 +133,11 @@ Where this file gives a name, a path or a number, this file holds.
    A workspace has an empty commit on top, which is not part of the change.
    The branch is a proposal that the project's owner reads: push it also when the last review answers REPAIR, and then begin your report with the line "OPEN FINDINGS" and that review's findings, word for word.
 
-6. **The gate has run on LAST, when the change needs a test that the team's realms cannot run:** a machine test, a Nix check, or the whole suite before you ask for the merge.
+6. **The gate has run on LAST, when the change needs a test that the team's realms cannot run:** a machine test or a Nix check.
    You call the gate yourself, and you wait for nobody to call it for you:
-   `sealab service call /s/gate/Check commit=ID full=true`, where ID is LAST, whole.
+   `sealab service call /s/gate/Check commit=ID`, where ID is LAST, whole.
+   The gate picks the tests that the change needs (`docs/reference/testing.md`), and it runs the whole suite on `main` after the merge.
+   Do not ask for more with `full=true`, unless the change's text asks for it: such a run takes over 10 minutes, and each merge waits behind it.
    The gate takes only a commit on a branch or a tag of the remote, so the call comes after the push.
    The call stays open until the result, so run it in the background, as a wait.
    A call that ends early does not stop the run: call again.
