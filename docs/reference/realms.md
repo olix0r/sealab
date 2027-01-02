@@ -523,8 +523,8 @@ With multiple NAMEs, each realm is updated in its own call, just as with `realm 
 A call removes everything it names or nothing, and refuses any key that the realm does not have.
 It is refused while something uses what it would remove: a word named by a daemon or running task, a tether used by a running task, or a bind while something running can reach it.
 `unbind` also refuses a served name, which disappears with its daemon or task: remove the daemon, or stop the task.
-With a NAME, `realm unbind` also refuses an inward bind whose path still leads to a served name or a realm.
-To remove such a bind, run `realm unbind` with no NAME inside a task of that realm that has `/sys/realm`.
+With a NAME, `realm unbind` removes an inward bind as it removes a bind of the maker, also when its path still leads to a served name or a realm.
+An inward bind with an empty target stays while a daemon or task of that realm serves its name.
 With no NAME, removing a name is accepted while tasks are running.
 Removing a bind takes effect on the next ask: any open connection stays open until one end closes it.
 If unbinding would cause a realm below to lose something it has, the call is refused and the message says what to unbind there first; however, a root name can be unbound even while a realm has it.

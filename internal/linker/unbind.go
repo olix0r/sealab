@@ -290,16 +290,11 @@ func (l *Linker) unbindRealm(x, b *child, in unbindInput) (*unboundOutput, error
 	if to, ok := l.lostBelow(x, had.bound, bound); ok {
 		return nil, service.Errorf(service.InvalidArgument, "a realm below holds the name %s, which would lead nowhere", to)
 	}
+	// While a daemon or a task of the realm serves it, an inward name with the
+	// empty target stands for the served name, and goes with them.
 	for _, key := range t.binds {
-		to, ok := x.rec.Own[key]
-		if !ok {
-			continue
-		}
-		switch {
-		case to == "" && slices.Contains(served, key):
+		if to, ok := x.rec.Own[key]; ok && to == "" && slices.Contains(served, key) {
 			return nil, service.Errorf(service.InvalidArgument, "the inward name /%s stands for a daemon or a task of the realm that serves it: remove the daemon or stop the task first", key)
-		case to != "" && l.offers(x, to, true):
-			return nil, service.Errorf(service.InvalidArgument, "the inward name /%s still serves: its path ./%s leads to a served name or to a realm, and unbind takes it when nothing is there", key, to)
 		}
 	}
 	if err := l.checkBelowLocked(x.id, x.held.up, bound, had.bound); err != nil {

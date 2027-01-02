@@ -407,21 +407,83 @@ func TestUnbindWithNoRealmTakesInwardNamesOnly(t *testing.T) {
 	}
 }
 
-// An inward name that still serves stays in a named realm, and the refusal
-// says why.
-func TestUnbindOfAnInwardNameThatServesIsRefused(t *testing.T) {
+// The maker takes an inward name that still serves from a named realm, which
+// may run no task to take it.
+func TestUnbindTakesAnInwardNameThatServes(t *testing.T) {
 	f := newRootFixture(t)
 	root := rootCaller(f.l)
 	id := newNamed(t, root, `{"name":"top"}`)
-	callOK(t, root, realmSvc+"/New", `{"name":"top/kid"}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","bind":{"/k":"./kid"}}`)
-	kept := readRecordMap(t, f.l, id)
-	wantSays(t, unbindRefused(t, root, "top", `{"bind":["/k"]}`, http.StatusBadRequest, service.InvalidArgument), "/k", "./kid")
-	if got := readRecordMap(t, f.l, id); !jsonEqual(got, kept) {
-		t.Errorf("a refused call left the record %v, want %v", got, kept)
+	callOK(t, root, realmSvc+"/New", `{"name":"top/kid","images":{"img":"img"}}`)
+	callOK(t, root, taskSvc+"/NewDaemon", `{"name":"box","realm":"top/kid","image":"img","args":["run"],"serve":["box"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","bind":{"/k":"./kid","/box":"./kid/box"}}`)
+	unbound(t, root, "top", `{"bind":["/k","/box"]}`)
+	if got := readRecordMap(t, f.l, id)["own"]; got != nil {
+		t.Errorf("the record holds the inward names %v", got)
 	}
-	callOK(t, root, realmSvc+"/Remove", `{"realm":"top/kid"}`)
-	waitFor(t, func() bool { return unbind(t, root, "top", `{"bind":["/k"]}`).status == http.StatusOK })
+}
+
+// Each other refusal of a removal holds for an inward name that serves.
+func TestUnbindKeepsAnInwardNameThatServesAndIsInUse(t *testing.T) {
+	for _, c := range []struct {
+		name, takes string
+		use         func(t *testing.T, f *rootFixture, root caller)
+		says        string
+	}{
+		{"a task reaches it", "/k", func(t *testing.T, f *rootFixture, _ caller) {
+			f.taskIn(t, "top")
+		}, "no removal of a bind that it reaches"},
+		{"a task of a realm below reaches it", "/s/k", func(t *testing.T, f *rootFixture, root caller) {
+			callOK(t, root, realmSvc+"/Bind", `{"realm":"top","bind":{"/s/k":"./kid","/s/j":"./kid"}}`)
+			newNamed(t, root, `{"name":"top/user","bind":["/s"]}`)
+			f.taskIn(t, "top/user")
+		}, "runs in the realm top/user: no removal of a bind that it reaches"},
+		{"a realm below holds it", "/k", func(t *testing.T, _ *rootFixture, root caller) {
+			newNamed(t, root, `{"name":"top/user","bind":["/k"]}`)
+		}, "top/user --bind /k"},
+		{"a held realm needs it", "/k", func(t *testing.T, f *rootFixture, root caller) {
+			holdByReconcile(t, f.fr, f.l, newNamed(t, root, `{"name":"top/low","bind":["/k"]}`))
+		}, "a realm below holds the name k,"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newRootFixture(t)
+			root := rootCaller(f.l)
+			id := newNamed(t, root, `{"name":"top"}`)
+			callOK(t, root, realmSvc+"/New", `{"name":"top/kid"}`)
+			callOK(t, root, realmSvc+"/Bind", `{"realm":"top","bind":{"/k":"./kid"}}`)
+			c.use(t, f, root)
+			kept := readRecordMap(t, f.l, id)
+			wantSays(t, unbindRefused(t, root, "top", `{"bind":["`+c.takes+`"]}`, http.StatusBadRequest, service.InvalidArgument), c.says)
+			if got := readRecordMap(t, f.l, id); !jsonEqual(got, kept) {
+				t.Errorf("a refused call left the record %v, want %v", got, kept)
+			}
+		})
+	}
+}
+
+// The maker takes no inward name that serves from a locked realm. A locked
+// realm below that holds the name refuses the call as each holder does, and one
+// that holds a path above the name refuses it by its lock.
+func TestTheLockKeepsAnInwardNameThatServes(t *testing.T) {
+	for _, c := range []struct {
+		name, locked      string
+		made, held, takes string
+		status            int
+		code, says        string
+	}{
+		{"up", "up", `{"/k":"./kid"}`, "/k", "/k", http.StatusForbidden, service.PermissionDenied, ""},
+		{"up/user holds the name", "up/user", `{"/k":"./kid"}`, "/k", "/k", http.StatusBadRequest, service.InvalidArgument, ""},
+		{"up/user holds a path above it", "up/user", `{"/s/k":"./kid","/s/j":"./kid"}`, "/s", "/s/k", http.StatusForbidden, service.PermissionDenied, "the change reaches a realm below that is locked"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newTreeFixture(t)
+			callOK(t, f.task, "/sys/realm/New", `{"name":"up","images":{"img":"img"}}`)
+			callOK(t, f.task, "/sys/realm/New", `{"name":"up/kid"}`)
+			callOK(t, f.task, "/sys/realm/Bind", `{"realm":"up","bind":`+c.made+`}`)
+			callOK(t, f.task, "/sys/realm/New", `{"name":"up/user","images":{"img":"img"},"bind":["`+c.held+`"]}`)
+			f.lockBelow(t, "top/"+c.locked, daemonStopped)
+			wantSays(t, unbindRefused(t, f.task, "up", `{"bind":["`+c.takes+`"]}`, c.status, c.code), c.says)
+		})
+	}
 }
 
 // A name that a daemon serves is no bind to take away.

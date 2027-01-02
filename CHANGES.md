@@ -10,6 +10,15 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2027-01-02: `sealab realm unbind NAME` takes an inward name that still serves
+
+### New
+
+`sealab realm unbind NAME --bind /PATH` takes an inward name of the realm NAME, also when its path leads to a served name or to a realm.
+Before, only a task of that realm took such a name.
+The name goes by the rules of a bind of the maker: for example, a running task that reaches the path refuses the call.
+`sealab realm bind NAME --exact` still keeps such a name.
+
 ## 2027-01-02: a `Bind` checks the volume service with one step at each realm
 
 ### New
