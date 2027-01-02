@@ -210,7 +210,7 @@ Connection termination:
   From 2 seconds after the task exits, the tether drops the connection along with any data that the receiver has not taken.
 - The connection can end before the task exits: the caller may close the connection or its write side, a send may fail, or an incoming frame may be invalid (a kind other than 0 or 5, or a length above 1 MiB).
   In that case, the tether drops unsent frames and continues writing task output to the two files; this is not a fault.
-  The tether sends SIGTERM to the task once, and sends SIGKILL if the task is still running 10 seconds later, because PID 1 in a task ignores SIGTERM unless it installs a handler.
+  The tether sends SIGTERM to the task once, and sends SIGKILL if the task is still running 10 seconds later, because a program can ignore SIGTERM.
   When sending that SIGTERM, the tether writes `sealab: the call ended; the task is stopped` to standard error, unless the tether also received SIGTERM to stop the task.
   The task's standard input remains open unless an empty kind 5 frame already arrived, because closing it would signal to the task that its input was complete.
 - After a failed start, the tether sends whatever bytes the pipes contained.

@@ -923,7 +923,7 @@ bin/sealab service list
 The task runs as container root, which maps to the host user who owns the key file and its directory.
 Because every task in the realm reads the key, the realm runs only this daemon.
 The program uses the certificate authorities in its image, which come from the host that built it.
-On a host where the Runner has `--sealab-image` set and provides a bundle, the program also uses the certificate authorities of the host running it (`docs/reference/images.md`, "The certificates of the host").
+On a host where the Runner provides a bundle, the program also uses the certificate authorities of the host running it (`docs/reference/images.md`, "The certificates of the host").
 
 Because the daemon starts a new task whenever the task ends, a service whose key does not exist yet serves at a later start.
 Run `sealab daemon stop --realm anthropic anthropic` to stop the service, and `sealab daemon start --realm anthropic anthropic` to start it.

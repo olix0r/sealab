@@ -21,6 +21,7 @@ An entry point whose first word has the base name `sealab-proxy` still runs the 
 The images `base` and `agent` have no entry point, and `tinker` starts its program with `sealab proxy /s/tinker -- COMMAND`.
 So a task of `tinker` needs the service at `/s/tinker`, and `SEALAB_PROXY_TINKER_SERVICE` does not choose another path for it.
 A task whose program is not found or cannot start ends with the status 1 and a line of `catatonit`, and not with 127 or 126.
+Where the entry point is `sealab-proxy` or `sealab proxy`, as in `tinker`, the status is still 127 or 126, with a line of the proxy.
 When the caller of an attached task leaves, the program gets SIGTERM, also where its image has another `STOPSIGNAL`.
 The Runner sets `SSL_CERT_FILE` and `GIT_SSL_CAINFO` to its file of certificates when the task has that file, each only where neither the task, the realm nor the image sets it.
 A command that Claude Code runs has no address for OTLP, since Claude Code removes the `OTEL_` variables: `sealab.span` needs none, and another exporter uses `sealab proxy /s/telemetry -- COMMAND`.

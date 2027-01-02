@@ -55,6 +55,7 @@ No program of sealab stands in front of it.
 podman's `--init` is process 1 (PID 1) of every task, with and without the mount.
 It is `catatonit` of the host: it starts that command, passes each signal on to it, reaps every process that the task leaves, and ends with the command's status, or 128 plus the number of the signal that ended it.
 If the program is not found or cannot start, the task exits with status 1, and its log has a line such as `ERROR (catatonit:363): failed to exec pid1: No such file or directory`.
+Where the entry point is `sealab-proxy` or `sealab proxy`, the proxy looks for the program that it runs: the task then exits with status 127 if that program is not found, or 126 if it cannot start, and its log has a line of the proxy.
 If an image defines neither an entry point nor a command and you do not pass arguments, starting the task fails with `invalid_argument`: `the image names no command: give one after --`.
 
 A stop sends the program the image's `STOPSIGNAL`, or SIGTERM when the image names none.

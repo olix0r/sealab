@@ -454,9 +454,9 @@ func TestAContainerThatFailsStaysListedWithItsOwnExitCodeUntilStop(t *testing.T)
 	e.assertNothingLeft(t, id, container{})
 }
 
-// podman itself exits with 125 when it cannot make the container, and with
-// 126 or 127 when it cannot run the command. A task reports that status as
-// its exit code.
+// podman itself exits with 125 when it cannot make the container. podman's
+// init exits with 1 when it cannot run the command. A task reports that status
+// as its exit code.
 func TestARunThatCannotStartIsFailedWithPodmansExitCode(t *testing.T) {
 	t.Parallel()
 	e := testPodman(t)
@@ -466,7 +466,7 @@ func TestARunThatCannotStartIsFailedWithPodmansExitCode(t *testing.T) {
 	}
 	for args, want := range map[string]int{
 		missing:                     125,
-		testImage + " /no/such/cmd": 127,
+		testImage + " /no/such/cmd": 1,
 	} {
 		f := strings.Fields(args)
 		id := e.newRun(t)

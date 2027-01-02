@@ -18,7 +18,7 @@ Keeping that last line in the log ensures that both the log and `sealab task lis
 When the harness runs, the task exits with the harness's exit status: 0 if the agent answered, or 1 if it failed.
 When the harness reports an error in its result event, the front writes that error to standard output so a script can read the error text and the exit status together.
 Any non-JSON line from the harness goes to standard error.
-If the proxy exits before the front starts, the proxy's own exit status takes precedence (see "The proxy").
+If the entry point of an image is `sealab-proxy` and that proxy exits before the front starts, the task exits with the proxy's own status (see "The proxy").
 Before starting the harness, the front exits with status 1 if the realm holds no service at the path of the kind `anthropic`, or with status 2 if the front rejects the task or a variable (see "The fronts").
 
 A Codex agent starts the same way, using `codex` instead of `claude` in a realm with `/s/responses` (see "The Codex CLI").

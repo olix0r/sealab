@@ -150,10 +150,11 @@ sub post {
 	my ($status) = <$sock> =~ m{^HTTP/1\.1 (\d+)};
 	return $status // "none";
 }
-socket(my $m, AF_UNIX, SOCK_STREAM, 0) && connect($m, pack_sockaddr_un($ENV{ANTHROPIC_UNIX_SOCKET})) or die "the model's address: $!\n";
+my ($m, $o);
+socket($m, AF_UNIX, SOCK_STREAM, 0) && connect($m, pack_sockaddr_un($ENV{ANTHROPIC_UNIX_SOCKET})) or die "the model's address: $!\n";
 my $model = post($m, "/v1/messages", '{"messages":"sealabtask"}');
 my ($port) = ($ENV{OTEL_EXPORTER_OTLP_ENDPOINT} // "") =~ /:(\d+)$/ or die "no address of OTLP\n";
-socket(my $o, AF_INET, SOCK_STREAM, 0) && connect($o, pack_sockaddr_in($port, inet_aton("127.0.0.1"))) or die "the address of OTLP: $!\n";
+socket($o, AF_INET, SOCK_STREAM, 0) && connect($o, pack_sockaddr_in($port, inet_aton("127.0.0.1"))) or die "the address of OTLP: $!\n";
 my $trace = post($o, "/v1/traces", '{"resourceSpans":[]}');
 for (glob("/proc/[0-9]*/cmdline")) { open(my $f, "<", $_) or next; local $/; my $l = <$f>; $l =~ tr/\0/ /; print STDERR "process: $l\n" }
 print "{\"type\":\"result\",\"result\":\"model $model telemetry $trace\"}\n";

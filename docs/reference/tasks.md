@@ -205,7 +205,7 @@ A task killed by the kernel, such as at the memory limit, exits with status 137.
 Stopping a task sends SIGTERM and then SIGKILL 10 seconds later, so a stopped task most often exits with 143, with its own status if it handles SIGTERM, or with 137 if SIGKILL ended it.
 podman's init passes the signal on to the program, so a program with no handler ends at once.
 An image that names a `STOPSIGNAL` gets that signal in place of SIGTERM (`docs/reference/images.md`, "What runs").
-A task whose program is not found or cannot start exits with status 1 (`docs/reference/images.md`, "What runs").
+A task whose program is not found or cannot start exits with status 1, or with 127 or 126 where the entry point of its image is `sealab-proxy` or `sealab proxy` (`docs/reference/images.md`, "What runs").
 A task with no exit status (such as one stopped before it ran) returns 1, as does a task removed during the wait.
 An interrupt ends `task wait` with status 130 without stopping the task, whereas an interrupt ends `task run` with status 130 and ends the task with its call.
 When an interrupt ends a wait or a follow, the message names the task.

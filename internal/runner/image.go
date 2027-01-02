@@ -17,7 +17,7 @@ import (
 
 // podmanMounts are the paths that podman mounts at in a task beside those that
 // the Runner names, with the flags of podmanArgs.
-var podmanMounts = []string{"/dev", "/dev/shm", "/dev/pts", "/dev/mqueue", "/proc", "/sys", "/tmp", "/var/tmp", "/run", "/run/secrets", "/run/.containerenv", "/etc/hosts", "/etc/hostname", "/etc/resolv.conf"}
+var podmanMounts = []string{"/dev", "/dev/shm", "/dev/pts", "/dev/mqueue", "/proc", "/sys", "/tmp", "/var/tmp", "/run", "/run/secrets", "/run/.containerenv", "/run/podman-init", "/etc/hosts", "/etc/hostname", "/etc/resolv.conf"}
 
 // checkBound bounds each ask of an image.
 const checkBound = time.Minute

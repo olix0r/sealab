@@ -637,7 +637,7 @@ Nix does not fetch any harness that the description does not include.
 When no harness is stated, an agent image includes the harnesses its package builds and Nix fetches those: all three for `dev-image`, and Claude Code for every other image unless its `sealab.lib.shellImage` call specifies others.
 Stated harnesses replace that default.
 Therefore, if your description runs a harness without using its fragment, declare that harness alongside the fragments: for example, a description that serves Anthropic with its own daemon and adds the `openai` fragment sets `services.sealab.harnesses = [ "claude" ];`.
-Dropping a fragment also drops its harness: the old service's realm stays because a switch does not remove realms, while the images lose the program so any task that runs it exits with status 127.
+Dropping a fragment also drops its harness: the old service's realm stays because a switch does not remove realms, while the images lose the program, so any task that runs it exits with status 1, or with status 127 when `services.sealab.sealabImage` is true, because the front of the mount then finds no program.
 An image that a caller changed with `override` stays as it is.
 
 The `git` fragment defines the git service for one remote so that a task without a key or network can clone, fetch, and push (`docs/reference/git.md`):
