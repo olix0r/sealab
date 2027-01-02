@@ -1258,3 +1258,35 @@ func TestAFullLineTakesARepair(t *testing.T) {
 		t.Errorf("a repair beside %d repairs: %v", len(h.q.st.Line), err)
 	}
 }
+
+// The gate tells of main alone, so a queue of another branch does not ask it.
+func TestAQueueOfAnotherBranchLandsWhileMainFails(t *testing.T) {
+	h := newHarness(t)
+	h.stop()
+	h.commit("next", nil)
+	h.cfg.Main = "next"
+	h.gate.says(mainFails)
+	h.start()
+	id := h.commit("dev/x", map[string]string{"x.go": "package a\n"})
+	if a := h.merge(mergeInput{Commit: id, Message: "x"}); a.Result != merged || a.Main != h.tip("next") {
+		t.Errorf("%+v", a)
+	}
+}
+
+// A repair is still one after a new start of the queue.
+func TestANewStartKeepsTheRepair(t *testing.T) {
+	h := newHarness(t)
+	h.gate.says(mainFails)
+	hold := make(chan struct{})
+	h.gate.hold = hold
+	id := h.commit("dev/x", map[string]string{"x.go": "package a\n"})
+	h.ask(mergeInput{Commit: id, RepairsMain: true})
+	await(t, "call", func() bool { return len(h.gate.calls()) == 1 })
+	h.stop()
+	close(hold)
+	h.start()
+	// This call does not say that it repairs: the state must.
+	if a := h.merge(mergeInput{Commit: id}); a.Result != merged || a.Main != id {
+		t.Errorf("%+v", a)
+	}
+}

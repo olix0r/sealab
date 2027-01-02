@@ -17,7 +17,7 @@ type testedMain struct {
 type mainRun struct {
 	Commit   string       `json:"commit" jsonschema:"The full id of the commit."`
 	At       time.Time    `json:"at" jsonschema:"When the gate knew it."`
-	Failures []failedTest `json:"failures" jsonschema:"The tests that failed, as failures of the result gives them."`
+	Failures []failedTest `json:"failures" jsonschema:"The first 50 tests that failed, each with the package and the test that the result gives."`
 }
 
 type failedTest struct {
@@ -68,6 +68,10 @@ func (g *gate) note(ctx context.Context, r Result, tip bool) {
 	if isNewest {
 		run := &mainRun{Commit: r.Commit, At: now, Failures: []failedTest{}}
 		for _, f := range r.Failures {
+			// An entry that names neither only speaks of the others.
+			if len(run.Failures) == maxFailures || f.Package == "" && f.Test == "" {
+				continue
+			}
 			run.Failures = append(run.Failures, failedTest{f.Package, f.Test})
 		}
 		g.st.MainRun = run

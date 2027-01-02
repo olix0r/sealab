@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -367,10 +368,17 @@ func TestAMachineThatWaitedForTheOtherLaneKeepsItsTime(t *testing.T) {
 	id := h.commit("change", map[string]string{"x": "x"})
 	h.start(t)
 	await(t, "the machine of main", func() bool { return len(h.machineTasks()) == 1 })
-	began := time.Now()
 	answer := h.ask(t, id)
-	await(t, "the suite of the check", func() bool { return len(h.suites()) == 2 })
-	time.Sleep(3 * time.Second)
+	await(t, "the check that waits for the machine", func() bool {
+		h.g.parts.mu.Lock()
+		defer h.g.parts.mu.Unlock()
+		return h.g.parts.waits == 1
+	})
+	h.g.mu.Lock()
+	before := h.g.st.Queue[0].Deadline
+	h.g.mu.Unlock()
+	// The gate counts the wait in whole seconds.
+	time.Sleep(2 * time.Second)
 	if n := len(h.machineTasks()); n != 1 {
 		t.Fatalf("%d machines in one realm", n)
 	}
@@ -380,9 +388,15 @@ func TestAMachineThatWaitedForTheOtherLaneKeepsItsTime(t *testing.T) {
 	}
 	args := h.machineTasks()[1]["args"].([]any)
 	deadline, err := time.Parse(time.RFC3339, args[len(args)-1].(string))
-	if err != nil || deadline.Sub(began) < machineLimit+time.Second {
-		t.Errorf("the machine ends %v after the start of the check: %v", deadline.Sub(began), err)
+	if err != nil || deadline.Sub(before) < 2*time.Second {
+		t.Errorf("the wait moved the end of the machine by %v: %v", deadline.Sub(before), err)
 	}
+}
+
+// wholePass is a result of the commit that passed whole.
+func wholePass(commit string) Result {
+	covers := wholeCovers()
+	return Result{Commit: commit, Result: passed, Covers: &covers}
 }
 
 // A run that started on an older main takes no newer record away.
@@ -395,12 +409,8 @@ func TestARunOfAnOlderMainKeepsTheNewerRecord(t *testing.T) {
 	if err := h.g.git.fetch(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	pass := func(commit string) Result {
-		covers := wholeCovers()
-		return Result{Commit: commit, Result: passed, Covers: &covers}
-	}
-	h.g.note(t.Context(), pass(newer), true)
-	h.g.note(t.Context(), pass(older), true)
+	h.g.note(t.Context(), wholePass(newer), true)
+	h.g.note(t.Context(), wholePass(older), true)
 	if l := h.listed(t); l.Tested == nil || l.Tested.Commit != newer {
 		t.Errorf("tested: %+v", l.Tested)
 	}
@@ -450,5 +460,69 @@ func TestACallOfCheckGoesFirst(t *testing.T) {
 	<-left
 	if !takes(main, "main-machine", "machine") {
 		t.Error("the run of main has no machine after the call left")
+	}
+}
+
+// A commit that main does not have says nothing of main, whatever it passed.
+func TestOnlyACommitOfMainIsTested(t *testing.T) {
+	h := laneHarness(t, ownRealms)
+	h.cfg.AfterMerge = false
+	id := h.commit("change", map[string]string{"x": "x"})
+	h.start(t)
+	if err := h.g.git.fetch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h.g.note(t.Context(), wholePass(id), true)
+	if l := h.listed(t); l.Tested != nil {
+		t.Errorf("tested: %+v", l.Tested)
+	}
+}
+
+func TestACallOfCheckJoinsTheRunOfMain(t *testing.T) {
+	h := laneHarness(t, ownRealms)
+	release := h.holdSuites()
+	main := h.git("rev-parse", "main")
+	h.start(t)
+	await(t, "the run of main", func() bool { return len(h.suites()) == 1 })
+	answer := h.ask(t, main)
+	time.Sleep(500 * time.Millisecond)
+	if n := len(h.suites()); n != 1 {
+		t.Errorf("%d suites of one commit", n)
+	}
+	close(release)
+	if res := <-answer; res.Result != passed {
+		t.Errorf("the check: %+v", res)
+	}
+}
+
+// A run of the tip that gave no result does not run again at the next look.
+func TestARunOfMainWithNoResultWaits(t *testing.T) {
+	h := laneHarness(t, ownRealms)
+	h.tasks.end = "stopped"
+	h.start(t)
+	await(t, "the run of main", func() bool { return len(h.suites()) == 1 })
+	time.Sleep(500 * time.Millisecond)
+	if n := len(h.suites()); n != 1 {
+		t.Errorf("%d runs", n)
+	}
+}
+
+// main_failed has the bound of a result, and no entry that names no test.
+func TestMainFailedHasFiftyTests(t *testing.T) {
+	h := laneHarness(t, ownRealms)
+	h.cfg.AfterMerge = false
+	h.start(t)
+	if err := h.g.git.fetch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r := wholePass(h.git("rev-parse", "main"))
+	r.Result, r.Failures = failed, []Failure{{Text: "20 more failures: Log has them"}}
+	for i := range maxFailures + 20 {
+		r.Failures = append(r.Failures, Failure{Package: "p", Test: fmt.Sprintf("Test%d", i)})
+	}
+	h.g.note(t.Context(), r, true)
+	f := h.listed(t).MainFailed
+	if f == nil || len(f.Failures) != maxFailures || f.Failures[0].Test != "Test0" || f.Failures[maxFailures-1].Test != "Test49" {
+		t.Errorf("main_failed: %+v", f)
 	}
 }

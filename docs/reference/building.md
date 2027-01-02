@@ -344,7 +344,8 @@ A pass counts for each commit on `main`.
 A failure counts only for a run of the second lane, or for a commit that was the tip of `main`.
 A later pass of the same commit or of a newer one takes `main_failed` away, also a pass without `-race` after a failure with it.
 Both stay across a restart of the gate.
-With `--after-merge=false`, `main_failed` stays until the run of the day, or a call of `Check` with `full=true` on the tip, passes.
+With `--after-merge=false`, `main_failed` stays until a run passes that is the run of the day, or that a call of `Check` starts on the failed commit or a newer commit of `main`.
+When the gate keeps a whole result for that commit, the call starts a run only with `again=true`.
 
 Each lane has its own files in each volume that a run of it writes beside the other lane: the directory of the run, `gocache` and `target` in `work`, the directory of the machine in `vm`, and the crates in `crates`.
 The files of the first lane are where they are in the volume, and those of the second are in the directory `main` of the volume.
@@ -363,7 +364,7 @@ So a commit that sets out to deceive the gate can also forge the result of anoth
 
 When a whole run of `main` fails, the gate files the item `main-fails` for `sealab`.
 The item names each failed test, and in how many of the runs since the last whole run of `main` the test was left out.
-The next whole run of `main` that passes closes the item.
+Only a run of the day that passes closes the item, because only that run has `-race`.
 
 ### What a run does
 
@@ -893,8 +894,8 @@ When the queue restarts, it goes on where it was.
 To deploy a new build of the queue, stop the daemon, run the build command again, and start the daemon:
 
 ```
-sealab daemon stop --realm sealab/merge/merge merge
-sealab daemon start --realm sealab/merge/merge merge
+sealab daemon stop --realm sealab/merge/queue merge
+sealab daemon start --realm sealab/merge/queue merge
 ```
 
 ## A version
