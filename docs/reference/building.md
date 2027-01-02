@@ -982,7 +982,7 @@ On Ubuntu, a Nix build user cannot open `/dev/kvm`, so the machines would run wi
 It is the flake's `dev-image` check, available only on `x86_64-linux`, and does not require a machine: `nix build .#checks.x86_64-linux.dev-image`.
 It does not start a container.
 
-`nix/work-env-test.sh` runs the `work-env` script with stand-in programs in place of `sealab` and `podman`, and checks the realm text for a track (see "The work environment").
+`nix/work-env-test.sh` runs the `work-env` script with stand-in programs in place of `sealab` and `podman`, and checks the realm texts for a track (see "The work environment").
 It is the flake's `work-env` check: `nix build .#checks.x86_64-linux.work-env`.
 
 `nix/switch-test.sh` uses a stand-in program in place of `sealab`, without a machine, to test the `nix/switch.sh` queue, its tethers, when it starts and stops telemetry, and what it reports for a refused realm and for the Linker build.
@@ -1050,7 +1050,8 @@ sealab realm bind --image dev=localhost/sealab-dev:dev
 
 ### The work environment
 
-Work on sealab runs in one realm under `sealab` for each *track* (a line of work): `sealab/TRACK`.
+Work on sealab runs in one realm under `sealab/team` for each *track* (a line of work): `sealab/team/TRACK`.
+So `sealab realm list` and `sealab top` show the services of the project in `sealab` apart from its work in `sealab/team`.
 On the host, run this command in the checkout to create or update a track's realm:
 
 ```
@@ -1059,12 +1060,13 @@ nix run .#work-env -- TRACK
 
 TRACK must start with a lowercase letter followed by lowercase letters or digits, with a maximum length of 44 bytes.
 It cannot contain `-` because `src.TRACK` is a volume name.
+The volume name also sets the maximum length; a realm path has none.
 
 The root already has:
 
 - The `sealab` realm, with `/s/agy`, `/s/git`, `/s/messages`, `/s/telemetry`, `/sys/realm`, `/sys/service`, and `/sys/task`.
 - The names from before, `/git`, `/s/antigravity`, and `/telemetry/write`, in that realm too.
-  The text of a track states them, because `realm apply` removes a bind that its text omits.
+  The texts of `sealab/team` and of a track state them, because `realm apply` removes a bind that its text omits.
 - The `/deps/go` and `/deps/crates` tethers and the `trace` volume in that realm.
 
 These commands on the host make the tethers, and give them to `sealab`:
@@ -1082,13 +1084,21 @@ The command performs these steps, preserving anything that already exists:
 2. It binds the word `dev` to `localhost/sealab-dev:dev` in the root, and binds `dev` in the `sealab` realm.
    The word points to the `dev` tag rather than HASH: each commit produces a new image because its `sealab` binary includes the commit, and the Linker refuses to change a word's source while a task runs in a realm that has that word.
    The bind of this step reads the image again, so a running task keeps its current image and the next task uses the new one.
-3. It creates the `src.TRACK` volume, owned by `sealab`.
-4. For a new realm, it creates the `TRACK` directory in the `trace` volume using a temporary `sealab/TRACK-setup` realm, which it then removes.
-5. It applies the text of `nix/work-env.json` to the `sealab` realm using `sealab realm apply` without `--replace` (see `docs/reference/realms.md`, "A realm's inside as a text").
-6. If the clone does not exist yet, it clones `sealab::s/git` to `/vol/src/sealab` with git.
+3. For a new track, it creates the `team/TRACK` directory in the `trace` volume using a temporary `sealab/TRACK-setup` realm, which it then removes.
+4. It makes or changes the realm `sealab/team`, with the text `sealab` of `nix/work-env.json`.
+5. It creates the `src.TRACK` volume, owned by `sealab/team`.
+6. It makes or changes the realm of the track, with the text `sealab/team` of `nix/work-env.json`.
+7. If the clone does not exist yet, it clones `sealab::s/git` to `/vol/src/sealab` with git.
    If the clone does not have `.jj`, it runs `jj git init --colocate` in the clone.
 
-The realm has one image, `dev`, for every task: agents of any harness, plain commands, Go, and Rust.
+Each of steps 4 and 6 is `sealab realm apply` without `--replace` (see `docs/reference/realms.md`, "A realm's inside as a text").
+`apply` acts in the realm of its task, so step 4 runs in a task of `sealab` and step 6 in a task of `sealab/team`.
+
+The realm `sealab/team` holds what each track needs and lends it: the word `dev`, the names above, the two tethers, and the part `trace/team` of the `trace` volume as its volume `trace`.
+It has no daemons, variables, or limits of its own, and no work runs in it: its one task is the short `apply` of step 6.
+The limits of `sealab` and of each track apply.
+
+The realm of a track has one image, `dev`, for every task: agents of any harness, plain commands, Go, and Rust.
 The word `dev` replaces the `agent`, `work`, and `base` words used in other realms.
 The image holds the modules of `go.mod`.
 The realm holds `/deps/go`, so `go get MODULE@VERSION` fetches any other module (`docs/reference/agents.md`, "Go modules for a realm").
@@ -1099,15 +1109,16 @@ The realm has `/s/agy` for `agy` and `/s/messages` for `claude`.
 `images/agent/Containerfile` defines each harness version and the checksums for `claude` and `agy` via `ARG`, which the flake reads (`nix/packages.nix`, `containerArg`), while the two checksums for `codex` are in `nix/packages.nix`.
 A commit that changes those values produces a new image, and running `nix run .#work-env -- TRACK` in that checkout loads it.
 
-`nix run .#work-env -- --text TRACK` prints the realm text and does nothing else.
-The text specifies the exact state of `sealab/TRACK`: any variable, word, or volume that the realm has but the text omits is removed.
-To see what an existing realm has, run `sealab realm show sealab/TRACK` on the host.
+`nix run .#work-env -- --text TRACK` prints the two texts, each under the realm that it applies to, and does nothing else.
+The texts specify the exact state of `sealab/team` and of `sealab/team/TRACK`: any variable, word, or volume that a stated realm has but its text omits is removed.
+To see what an existing realm has, run `sealab realm show sealab/team/TRACK` on the host.
 
 The command exits with status 3 if any difference remains, and lists each remaining difference:
 
-- While a task runs in `sealab/TRACK` or in a realm below it, the Linker refuses any change that removes something from the realm, leaving the realm unchanged.
-- While a realm below `sealab/TRACK` has something that the text removes, such as the `agent` word or the `gomod` volume of an earlier team, the Linker refuses the change even when no task is running.
-  The `work` and `review` realms from an earlier team are examples of this: after reading their reports, remove them with `sealab realm remove sealab/TRACK/work` and `sealab realm remove sealab/TRACK/review`.
+- While a task runs in `sealab/team/TRACK` or in a realm below it, the Linker refuses any change that removes something from the realm, leaving the realm unchanged.
+- While a task runs in any track, the Linker likewise refuses such a change of `sealab/team`.
+- While a realm below `sealab/team/TRACK` has something that the text removes, such as the `agent` word or the `gomod` volume of an earlier team, the Linker refuses the change even when no task is running.
+  The `work` and `review` realms from an earlier team are examples of this: after reading their reports, remove them with `sealab realm remove sealab/team/TRACK/work` and `sealab realm remove sealab/team/TRACK/review`.
 
 Run the command again after those tasks have ended and those realms are removed.
 
@@ -1124,8 +1135,12 @@ The next run of `work-env` moves the tag and the word to the image of its checko
 To remove a track, remove its realm (which stops its tasks), and then remove its volume:
 
 ```
-sealab realm remove sealab/TRACK
-sealab volume remove --realm sealab src.TRACK
+sealab realm remove sealab/team/TRACK
+sealab volume remove --realm sealab/team src.TRACK
 ```
 
-The track's records remain in the `TRACK` directory of the `trace` volume.
+The track's records remain in the `team/TRACK` directory of the `trace` volume.
+
+A track that an older checkout made is the realm `sealab/TRACK`, with the volume `src.TRACK` of `sealab` and its records in `trace/TRACK`.
+`work-env` neither moves nor removes them.
+To remove such a track, run `sealab realm remove sealab/TRACK`, and then `sealab volume remove --realm sealab src.TRACK`.

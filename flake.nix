@@ -82,7 +82,7 @@
       );
 
       # `nix run .#work-env -- TRACK`, on the host, makes or changes the realm
-      # of a track of work on sealab (`nix/work-env.nix`).
+      # of a track of work on sealab, below `sealab/team` (`nix/work-env.nix`).
       apps = lib.genAttrs systems (system: {
         work-env = {
           type = "app";
@@ -170,7 +170,7 @@
       };
 
       # The script of `work-env` with programs in place of `sealab` and
-      # `podman`, and its text of a track's realm (`nix/work-env-test.sh`). It
+      # `podman`, and its texts of the team's realm and of a track's (`nix/work-env-test.sh`). It
       # needs no machine.
       checks.x86_64-linux.work-env =
         let
